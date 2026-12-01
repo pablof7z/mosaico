@@ -25,6 +25,29 @@ fn output_text(output: &Output) -> String {
     )
 }
 
+struct DaemonCleanup<'a> {
+    binary: &'a Path,
+    home: &'a Path,
+    mosaico_home: &'a Path,
+}
+
+impl Drop for DaemonCleanup<'_> {
+    fn drop(&mut self) {
+        if !self.mosaico_home.join("daemon.sock").exists() {
+            return;
+        }
+        let output = run(
+            self.binary,
+            self.home,
+            self.mosaico_home,
+            &["daemon", "stop"],
+        );
+        if !std::thread::panicking() {
+            assert!(output.status.success(), "{}", output_text(&output));
+        }
+    }
+}
+
 #[test]
 fn binary_outside_checkout_installs_statuses_and_uninstalls_skill_and_hooks() {
     let temp = tempfile::tempdir().unwrap();
@@ -36,6 +59,11 @@ fn binary_outside_checkout_installs_statuses_and_uninstalls_skill_and_hooks() {
 
     let binary = bin_dir.join("mosaico");
     std::fs::copy(env!("CARGO_BIN_EXE_mosaico"), &binary).unwrap();
+    let _daemon = DaemonCleanup {
+        binary: &binary,
+        home: &home,
+        mosaico_home: &mosaico_home,
+    };
 
     let install = run(
         &binary,
@@ -150,6 +178,11 @@ fn explicit_confirmed_purge_removes_only_mosaico_state() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_mosaico"), &binary).unwrap();
     std::fs::write(home.join("keep.txt"), "keep").unwrap();
+    let _daemon = DaemonCleanup {
+        binary: &binary,
+        home: &home,
+        mosaico_home: &mosaico_home,
+    };
 
     let setup = run(
         &binary,
@@ -184,6 +217,11 @@ fn scoped_uninstall_removes_one_harness_and_its_wrapper_only() {
     let binary = temp.path().join("mosaico");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_mosaico"), &binary).unwrap();
+    let _daemon = DaemonCleanup {
+        binary: &binary,
+        home: &home,
+        mosaico_home: &mosaico_home,
+    };
 
     let zshrc = home.join(".zshrc");
     std::fs::write(&zshrc, "export EDITOR=vim\n").unwrap();
