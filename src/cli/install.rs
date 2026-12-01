@@ -1,5 +1,6 @@
 //! Detect local agent harnesses and wire Mosaico hooks, plugins, and skills.
 
+mod agy;
 mod args;
 mod config;
 mod device_config;
@@ -39,7 +40,7 @@ fn print_setup_guide() {
     println!("Mosaico is not installed in any supported agent harness.\n");
     println!("Set it up with:\n\n  mosaico setup\n");
     println!(
-        "This detects Claude Code, Codex, OpenCode, Grok, Goose, Hermes, Kimi, and Pi and lets you choose integrations."
+        "This detects Claude Code, Codex, OpenCode, Grok, Goose, Hermes, Kimi, Pi, and AGY and lets you choose integrations."
     );
     println!("Use `mosaico setup --all` to install every detected harness.");
 }
@@ -114,6 +115,7 @@ async fn apply_install(
             "hermes" if opts.uninstall => hermes::uninstall(h, opts)?,
             "hermes" => hermes::install(h, opts, true)?,
             "kimi" => kimi::install(h, opts, true)?,
+            "agy" => agy::install(h, opts, true)?,
             _ => {}
         }
     }

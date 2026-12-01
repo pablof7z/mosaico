@@ -19,6 +19,12 @@ fn kimi_acp_agent_receives_signer_and_hosted_prompt() {
     assert_acp_identity("kimi", Some("Kimi daemon delivery probe"));
 }
 
+#[test]
+fn agy_acp_agent_receives_signer_and_hosted_prompt() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    assert_acp_identity("agy", Some("AGY daemon delivery probe"));
+}
+
 fn assert_acp_identity(harness: &str, prompt: Option<&str>) {
     let home = Home::new();
     write_config(&home, false);

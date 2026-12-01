@@ -140,7 +140,7 @@ pub(crate) fn is_valid_slug(slug: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 
-fn validate_slug(slug: &str) -> Result<()> {
+pub(crate) fn validate_slug(slug: &str) -> Result<()> {
     if !is_valid_slug(slug) {
         bail!("invalid agent slug {slug:?}: use [A-Za-z0-9._-]");
     }

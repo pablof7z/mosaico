@@ -26,6 +26,7 @@ fn detect_matching(mut is_launchable: impl FnMut(&str) -> bool) -> Vec<Harness> 
         (Harness::Hermes, "hermes"),
         (Harness::Kimi, "kimi"),
         (Harness::Pi, "pi"),
+        (Harness::Agy, "agy"),
     ];
     candidates
         .into_iter()

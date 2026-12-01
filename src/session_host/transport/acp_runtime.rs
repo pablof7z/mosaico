@@ -35,6 +35,13 @@ impl AcpRuntime {
     /// Fold one inbound notification into the runtime and track turn lifecycle.
     pub(super) fn note_update(&mut self, method: &str, params: &Value) {
         if is_turn_end(method) {
+            if let (Some(active), Some(completed)) =
+                (self.turn_id.as_deref(), extract_turn_id(params).as_deref())
+            {
+                if active != completed {
+                    return;
+                }
+            }
             self.turn_active = false;
             self.turn_id = None;
         } else if let Some(id) = extract_turn_id(params) {

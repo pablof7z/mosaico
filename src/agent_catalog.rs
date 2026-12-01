@@ -9,10 +9,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod activation;
+mod agy;
 mod parse;
 mod removal;
 mod roots;
 pub use activation::{CodexRootConfig, NativeAgentActivation};
+use agy::{discover_agy_global, discover_agy_workspace};
 use parse::{
     discover_codex_named_profiles, discover_dir, discover_hermes_profiles, discover_kimi_profiles,
     discover_pi_profiles,
@@ -78,6 +80,7 @@ impl AgentCatalog {
             &mut profiles,
         )?;
         discover_pi_profiles(&roots.pi, AgentScope::Global, &mut profiles)?;
+        discover_agy_global(&roots.agy, &mut profiles)?;
         for workspace in workspaces {
             discover_dir(
                 &workspace.join(".codex/agents"),
@@ -105,6 +108,7 @@ impl AgentCatalog {
                 AgentScope::Workspace(workspace.clone()),
                 &mut profiles,
             )?;
+            discover_agy_workspace(workspace, &mut profiles)?;
         }
         profiles.sort_by_key(profile_key);
         validate_unique_sources(&profiles)?;

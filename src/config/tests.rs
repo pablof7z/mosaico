@@ -184,3 +184,75 @@ fn cross_project_boundary_rejects_unknown_actions() {
 
     assert!(error.to_string().contains("parsing mosaico config json"));
 }
+
+#[test]
+fn agents_blacklist_defaults_empty_and_normalizes_entries() {
+    let empty = Config::from_json_str(r#"{"relay":"wss://relay.example"}"#, "host").unwrap();
+    assert!(empty.blacklisted_agents.is_empty());
+
+    let parsed = Config::from_json_str(
+        r#"{
+          "relay": "wss://relay.example",
+          "agents": { "blacklist": [" infra-pi ", "claude", "", "claude"] }
+        }"#,
+        "host",
+    )
+    .unwrap();
+    assert_eq!(
+        parsed.blacklisted_agents,
+        BTreeSet::from(["claude".to_string(), "infra-pi".to_string()])
+    );
+}
+
+#[test]
+fn add_blacklisted_agents_persists_sorted_deduped_and_preserves_other_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{
+          "relay": "wss://relay.example",
+          "unknown": { "keep": true },
+          "agents": {
+            "behavior": { "crossProjectBoundary": { "read": "allow", "write": "warn" } }
+          }
+        }"#,
+    )
+    .unwrap();
+
+    let (list, added) =
+        add_blacklisted_agents(&path, &["infra-pi".into(), "claude".into()]).unwrap();
+    assert_eq!(list, vec!["claude", "infra-pi"]);
+    assert_eq!(added, 2);
+
+    let (repeat, added_repeat) = add_blacklisted_agents(&path, &["claude".into()]).unwrap();
+    assert_eq!(repeat, vec!["claude", "infra-pi"]);
+    assert_eq!(added_repeat, 0);
+
+    let body = std::fs::read_to_string(&path).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["unknown"]["keep"], true);
+    assert_eq!(
+        json["agents"]["behavior"]["crossProjectBoundary"]["read"],
+        "allow"
+    );
+    assert_eq!(
+        json["agents"]["blacklist"],
+        serde_json::json!(["claude", "infra-pi"])
+    );
+    let parsed = Config::from_json_str(&body, "host").unwrap();
+    assert_eq!(
+        parsed.blacklisted_agents,
+        BTreeSet::from(["claude".to_string(), "infra-pi".to_string()])
+    );
+}
+
+#[test]
+fn add_blacklisted_agents_rejects_empty_and_invalid_slugs() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("config.json");
+    std::fs::write(&path, r#"{"relay":"wss://relay.example"}"#).unwrap();
+
+    assert!(add_blacklisted_agents(&path, &[]).is_err());
+    assert!(add_blacklisted_agents(&path, &["bad slug!".into()]).is_err());
+}

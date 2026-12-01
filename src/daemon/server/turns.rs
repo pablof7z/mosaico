@@ -145,7 +145,34 @@ pub(in crate::daemon::server) async fn rpc_turn_check(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
+    let owns_lifecycle = hook_owns_lifecycle(&rec.admitted_transport);
+    let inbox_only = params
+        .get("inbox_only")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let now = now_secs();
+    if inbox_only {
+        let skip = if !owns_lifecycle {
+            Some("managed-transport")
+        } else if state
+            .with_store(|s| s.peek_pending_for_pubkey(&rec.pubkey))?
+            .is_empty()
+        {
+            Some("no-pending-inbox")
+        } else {
+            None
+        };
+        if let Some(reason) = skip {
+            return Ok(serde_json::json!({
+                "context": serde_json::Value::Null,
+                "audit": {
+                    "kind": "turn_check",
+                    "skipped": reason,
+                    "output": { "emitted": false, "bytes": 0, "text": null },
+                },
+            }));
+        }
+    }
     let delta_since = cursor::drive_cursor_request(state, &rec, now, rec.is_working())
         .context("applying cursor turn_check projection")?;
     let mut turn = crate::turn_context::assemble_turn_check(
@@ -162,7 +189,9 @@ pub(in crate::daemon::server) async fn rpc_turn_check(
     }
     let audit = turn.receipt.to_json();
     record_hook_receipt(state, &turn);
-    work_start_reaction::publish_for_started_turn(state, &rec);
+    if owns_lifecycle {
+        work_start_reaction::publish_for_started_turn(state, &rec);
+    }
     let context = turn
         .text
         .map(serde_json::Value::String)

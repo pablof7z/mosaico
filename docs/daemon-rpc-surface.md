@@ -202,20 +202,21 @@ Returns live portable PTY state with `pty_id`, `pubkey`, `npub`, and optional
 public `handle`; private runtime ids are omitted.
 
 ### `operator_sessions`
-Returns the canonical local control projection consumed by `mosaico
-sessions`. It starts from `runtime_state='running'` rows in the daemon-owned `sessions` table,
-but exposes only `pubkey`, `npub`, and the current public `handle`; the private
-runtime row id never crosses this RPC boundary. Each row joins agent/harness
-state, workspace-grouped joined channels, filesystem bindings, local host, and
-an optional typed endpoint `{id, kind, live, attachable, cwd, command}` whose
-liveness and attachability are projected by its owning transport. Remote
-relay-only status rows are intentionally
-excluded; they remain observable through `who` and cannot be killed by this
-machine. A local managed-RPC row may additionally contain `native_outcome`
-with `{outcome, delivery_kind, delivery_event_id, native_thread_id,
-native_turn_id, error_message, error_details, finished_at}`. This diagnostic is
-separate from `state`; a failed native turn never invents a fifth presence
-state.
+Returns the canonical local control projection consumed by the operator home TUI.
+Accepts optional `{"running_only": true}` to return only currently running
+sessions (plus live unbound PTY supervisors); when omitted or `false`, includes
+stopped local sessions as well. It exposes only `pubkey`, `npub`, and the
+current public `handle`; the private runtime row id never crosses this RPC
+boundary. Each row joins agent/harness state, workspace-grouped joined channels,
+filesystem bindings, local host, and an optional typed endpoint
+`{id, kind, live, attachable, cwd, command}` whose liveness and attachability
+are projected by its owning transport. Remote relay-only status rows are
+intentionally excluded; they remain observable through `who` and cannot be
+killed by this machine. A local managed-RPC row may additionally contain
+`native_outcome` with `{outcome, delivery_kind, delivery_event_id,
+native_thread_id, native_turn_id, error_message, error_details, finished_at}`.
+This diagnostic is separate from `state`; a failed native turn never invents a
+fifth presence state.
 
 ### `pty_send`
 Sends keystrokes or text to a portable PTY session.

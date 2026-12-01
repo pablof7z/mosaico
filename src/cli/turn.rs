@@ -20,11 +20,16 @@ pub(super) enum EmitFormat {
     /// Pending fabric context becomes that denial reason and therefore the
     /// next model-step input.
     KimiStopBlock,
+    /// Antigravity CLI injects hidden system context via `injectSteps[].systemMessage.systemMessage`.
+    AgyInjectSteps,
+    /// Antigravity CLI Stop hook continues once via `{"decision":"continue","reason":"..."}`.
+    AgyStopContinue,
 }
 
 pub(super) struct HookContextResult {
     pub(super) context: Option<String>,
     pub(super) audit: serde_json::Value,
+    pub(super) emitted: bool,
 }
 
 // ── turn-start / turn-check / turn-end ───────────────────────────────────────
@@ -49,6 +54,7 @@ pub(super) async fn turn_start(
                     "skipped": "empty-session-id",
                     "output": { "emitted": true, "bytes": notice.len(), "text": notice },
                 }),
+                emitted: true,
             });
         }
         return Ok(HookContextResult {
@@ -58,6 +64,7 @@ pub(super) async fn turn_start(
                 "skipped": "empty-session-id",
                 "output": { "emitted": false, "bytes": 0, "text": null },
             }),
+            emitted: false,
         });
     }
     let params = crate::cli::rpc_params(serde_json::json!({
@@ -81,6 +88,7 @@ pub(super) async fn turn_start(
                         "daemon_rpc_error": format!("{e:#}"),
                         "output": { "emitted": true, "bytes": notice.len(), "text": notice },
                     }),
+                    emitted: true,
                 });
             }
             eprintln!("[mosaico] turn-start hook skipped: {e:#}");
@@ -91,6 +99,7 @@ pub(super) async fn turn_start(
                     "daemon_rpc_error": format!("{e:#}"),
                     "output": { "emitted": false, "bytes": 0, "text": null },
                 }),
+                emitted: false,
             });
         }
     };
@@ -105,11 +114,13 @@ pub(super) async fn turn_start(
         return Ok(HookContextResult {
             context: Some(ctx),
             audit: v["audit"].clone(),
+            emitted: true,
         });
     }
     Ok(HookContextResult {
         context: None,
         audit: v["audit"].clone(),
+        emitted: false,
     })
 }
 
@@ -130,21 +141,27 @@ pub(super) async fn turn_check(
                 "skipped": "daemon-inhibited",
                 "output": { "emitted": false, "bytes": 0, "text": null },
             }),
+            emitted: false,
         });
     }
     match super::run_hook_blocking(move || {
-        let params = crate::cli::rpc_params(serde_json::json!({ "harness_session": session }));
+        let params = crate::cli::rpc_params(serde_json::json!({
+            "harness_session": session,
+            "inbox_only": matches!(emit, EmitFormat::AgyStopContinue),
+        }));
         let v = crate::daemon::blocking::call_no_spawn("turn_check", params)?;
         if let Some(ctx) = v["context"].as_str() {
             emit_context(ctx, emit);
             return Ok(HookContextResult {
                 context: Some(ctx.to_string()),
                 audit: v["audit"].clone(),
+                emitted: true,
             });
         }
         Ok(HookContextResult {
             context: None,
             audit: v["audit"].clone(),
+            emitted: false,
         })
     })
     .await
@@ -159,6 +176,7 @@ pub(super) async fn turn_check(
                     "daemon_rpc_error": format!("{e:#}"),
                     "output": { "emitted": false, "bytes": 0, "text": null },
                 }),
+                emitted: false,
             })
         }
     }
@@ -189,6 +207,19 @@ pub(super) fn render_context_output(content: &str, emit: EmitFormat) -> String {
             }
         })
         .to_string(),
+        EmitFormat::AgyInjectSteps => serde_json::json!({
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": content,
+                }
+            }]
+        })
+        .to_string(),
+        EmitFormat::AgyStopContinue => serde_json::json!({
+            "decision": "continue",
+            "reason": content,
+        })
+        .to_string(),
     }
 }
 
@@ -211,53 +242,5 @@ pub(super) async fn turn_end(session: String) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hook_specific_context_uses_additional_context_envelope() {
-        let rendered = render_context_output(
-            "fabric snapshot",
-            EmitFormat::HookSpecificAdditionalContext {
-                hook_event_name: "UserPromptSubmit",
-            },
-        );
-        let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
-
-        assert_eq!(
-            parsed["hookSpecificOutput"]["hookEventName"],
-            "UserPromptSubmit"
-        );
-        assert_eq!(
-            parsed["hookSpecificOutput"]["additionalContext"],
-            "fabric snapshot"
-        );
-        assert!(parsed.get("systemMessage").is_none());
-    }
-
-    #[test]
-    fn plain_context_stays_plain_text() {
-        assert_eq!(
-            render_context_output("fabric snapshot", EmitFormat::PlainText),
-            "fabric snapshot"
-        );
-    }
-
-    #[test]
-    fn context_object_is_consumable_by_hermes_plugins() {
-        let rendered = render_context_output("fabric snapshot", EmitFormat::ContextObject);
-        let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
-        assert_eq!(parsed, serde_json::json!({"context": "fabric snapshot"}));
-    }
-
-    #[test]
-    fn kimi_stop_context_uses_native_block_contract() {
-        let rendered = render_context_output("new fabric message", EmitFormat::KimiStopBlock);
-        let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
-        assert_eq!(parsed["hookSpecificOutput"]["permissionDecision"], "deny");
-        assert_eq!(
-            parsed["hookSpecificOutput"]["permissionDecisionReason"],
-            "new fabric message"
-        );
-    }
-}
+#[path = "turn/tests.rs"]
+mod tests;

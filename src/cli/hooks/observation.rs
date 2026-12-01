@@ -158,6 +158,8 @@ fn harness_from_process(command: &str, args: &str) -> Option<&'static str> {
         || node_script_is_pi(args)
     {
         Some("pi")
+    } else if executable_basename(command) == "agy" {
+        Some("agy")
     } else {
         None
     }

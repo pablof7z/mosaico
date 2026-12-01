@@ -1,7 +1,7 @@
 use super::{
     admission,
     hosted::{ConversationOpen, HostedOpenRequest, HostedPlacement, HostedPresentation},
-    source::resolve_harness_source,
+    source::{resolve_harness_source, resolve_harness_source_with_catalog},
     workspace_abs_path, ResumeRequest,
 };
 use crate::daemon::server::DaemonState;
@@ -70,11 +70,14 @@ async fn resume_session_record(
         rec.observed_harness
     );
     let abs_path = workspace_abs_path(state, root, None)?;
-    let source = resolve_harness_source(
+    let catalog = state.agent_catalog();
+    let source = resolve_harness_source_with_catalog(
         harness,
         &rec.agent_slug,
         Some(&rec.admitted_transport),
         request.intent,
+        Some(&catalog),
+        Some(std::path::Path::new(&abs_path)),
     )?;
     let identity = resume_identity(state, rec, harness.as_str())?;
     let preset = source.preset.clone();

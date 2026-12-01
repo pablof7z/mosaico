@@ -9,11 +9,17 @@ fn write(path: &Path, body: &str) {
 }
 
 fn rows(home: &Path, installed: &[Harness], catalog: &AgentCatalog) -> Vec<AgentRow> {
-    AgentInventory::build(home, installed, catalog, Some(home))
-        .agents
-        .into_iter()
-        .map(project)
-        .collect()
+    AgentInventory::build(
+        home,
+        installed,
+        catalog,
+        Some(home),
+        &std::collections::BTreeSet::new(),
+    )
+    .agents
+    .into_iter()
+    .map(project)
+    .collect()
 }
 
 #[test]

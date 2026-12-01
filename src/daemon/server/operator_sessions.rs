@@ -1,7 +1,10 @@
 //! Canonical local-session projection for the unified operator home.
 
+mod format;
+
 use super::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::state::OperatorSessionAux;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
 struct OperatorEndpoint {
@@ -9,10 +12,24 @@ struct OperatorEndpoint {
     live: bool,
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+struct OperatorSessionsParams {
+    #[serde(default)]
+    running_only: bool,
+}
+
 const TRANSPORT_PROCESS: &str = "process";
 const TRANSPORT_HARNESS: &str = "harness";
 
-pub(super) fn rpc_operator_sessions(state: &Arc<DaemonState>) -> Result<serde_json::Value> {
+pub(super) fn rpc_operator_sessions(
+    state: &Arc<DaemonState>,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let params: OperatorSessionsParams = if params.is_null() {
+        OperatorSessionsParams::default()
+    } else {
+        serde_json::from_value(params.clone()).context("operator_sessions params")?
+    };
     let endpoints = crate::pty::read_all_metadata()
         .into_iter()
         .map(|metadata| {
@@ -20,25 +37,68 @@ pub(super) fn rpc_operator_sessions(state: &Arc<DaemonState>) -> Result<serde_js
             (metadata.id.clone(), OperatorEndpoint { metadata, live })
         })
         .collect::<HashMap<_, _>>();
-    let sessions = state.with_store(|store| project_sessions(store, &state.host(), &endpoints))?;
+    let sessions = state.with_store(|store| {
+        project_sessions_filtered(store, &state.host(), &endpoints, params.running_only)
+    })?;
     Ok(serde_json::json!({ "sessions": sessions }))
 }
 
+#[cfg(test)]
 fn project_sessions(
     store: &Store,
     host: &str,
     endpoints: &HashMap<String, OperatorEndpoint>,
+) -> Result<Vec<serde_json::Value>> {
+    project_sessions_filtered(store, host, endpoints, false)
+}
+
+fn project_sessions_filtered(
+    store: &Store,
+    host: &str,
+    endpoints: &HashMap<String, OperatorEndpoint>,
+    running_only: bool,
 ) -> Result<Vec<serde_json::Value>> {
     let channels = store
         .list_channels()?
         .into_iter()
         .map(|channel| (channel.channel_h.clone(), channel))
         .collect::<HashMap<_, _>>();
-    let mut rows = Vec::new();
+    let sessions = if running_only {
+        store.list_running_sessions()?
+    } else {
+        store.list_sessions()?
+    };
+    let aux = (!running_only && sessions.len() > 64)
+        .then(|| store.load_operator_session_aux())
+        .transpose()?;
+    let workspace_paths = match &aux {
+        Some(aux) => aux.workspace_paths.clone(),
+        None => store
+            .list_workspace_bindings()?
+            .into_iter()
+            .map(|binding| (binding.channel_h, binding.abs_path))
+            .collect(),
+    };
+    let mut channel_roots = HashMap::<String, String>::new();
+    let mut rows = Vec::with_capacity(sessions.len());
     let mut projected_endpoints = HashSet::new();
     let statuses = latest_statuses(store)?;
-    for rec in store.list_sessions()? {
-        let workspaces = session_workspaces(store, &rec.pubkey, &channels)?;
+    for rec in sessions {
+        let route_ids = match &aux {
+            Some(aux) => aux.routes.get(&rec.pubkey).cloned().unwrap_or_default(),
+            None => store
+                .list_session_routes(&rec.pubkey)?
+                .into_iter()
+                .map(|(channel_id, _)| channel_id)
+                .collect(),
+        };
+        let workspaces = format::session_workspaces(
+            store,
+            &route_ids,
+            &channels,
+            &workspace_paths,
+            &mut channel_roots,
+        )?;
         let (endpoint, transport, takeover) = if rec.is_running() {
             match crate::session_host::transport::hosted_endpoint_for(store, &rec)? {
                 crate::session_host::transport::HostedEndpoint::Resolved {
@@ -55,9 +115,12 @@ fn project_sessions(
                 }
                 crate::session_host::transport::HostedEndpoint::Unhosted => {
                     let resumable = rec.child_pid.is_some()
-                        && store
-                            .native_resume_locator(&rec.pubkey, &rec.observed_harness)?
-                            .is_some();
+                        && has_native_resume(
+                            store,
+                            aux.as_ref(),
+                            &rec.pubkey,
+                            &rec.observed_harness,
+                        )?;
                     (
                         None,
                         if rec.child_pid.is_some() {
@@ -87,21 +150,28 @@ fn project_sessions(
         };
         let npub = crate::idref::npub(&rec.pubkey)
             .with_context(|| format!("invalid session pubkey {}", rec.pubkey))?;
-        let handle = store
-            .handle_for_pubkey(&rec.pubkey)?
-            .unwrap_or_else(|| rec.agent_slug.clone());
+        let handle = match &aux {
+            Some(aux) => aux.handles.get(&rec.pubkey).cloned(),
+            None => store.handle_for_pubkey(&rec.pubkey)?,
+        }
+        .unwrap_or_else(|| rec.agent_slug.clone());
         let resumable = !rec.is_running()
             && rec.recovery_state != crate::state::RecoveryState::Revoked
-            && store
-                .native_resume_locator(&rec.pubkey, &rec.observed_harness)?
-                .is_some();
+            && has_native_resume(store, aux.as_ref(), &rec.pubkey, &rec.observed_harness)?;
         let latest_status = statuses.get(&rec.pubkey);
         let presence = crate::session_presence::local(store, &rec, latest_status);
-        let native_outcome = store
-            .latest_native_turn_attempt(&rec.pubkey, rec.runtime_generation)?
-            .map(native_outcome_value);
+        let native_outcome = match &aux {
+            Some(aux) => aux
+                .latest_attempts
+                .get(&rec.pubkey)
+                .cloned()
+                .map(format::native_outcome_value),
+            None => store
+                .latest_native_turn_attempt(&rec.pubkey, rec.runtime_generation)?
+                .map(format::native_outcome_value),
+        };
         rows.push(serde_json::json!({
-            "pubkey": rec.pubkey.clone(),
+            "pubkey": rec.pubkey,
             "npub": npub,
             "handle": handle,
             "agent": rec.agent_slug,
@@ -132,22 +202,31 @@ fn project_sessions(
         .collect::<Vec<_>>();
     unbound.sort_by(|left, right| left.metadata.id.cmp(&right.metadata.id));
     for endpoint in unbound {
-        rows.push(unbound_endpoint_value(store, host, endpoint)?);
+        rows.push(format::unbound_endpoint_value(
+            store,
+            host,
+            endpoint,
+            &channels,
+            &workspace_paths,
+            &mut channel_roots,
+        )?);
     }
     Ok(rows)
 }
 
-fn native_outcome_value(row: crate::state::NativeTurnAttempt) -> serde_json::Value {
-    serde_json::json!({
-        "outcome": row.outcome.as_str(),
-        "delivery_kind": row.delivery_kind.as_str(),
-        "native_thread_id": row.native_thread_id,
-        "native_turn_id": row.native_turn_id,
-        "delivery_event_id": row.delivery_event_id,
-        "error_message": row.error_message,
-        "error_details": row.error_details,
-        "finished_at": row.finished_at,
-    })
+fn has_native_resume(
+    store: &Store,
+    aux: Option<&OperatorSessionAux>,
+    pubkey: &str,
+    harness: &str,
+) -> Result<bool> {
+    match aux {
+        Some(aux) => Ok(aux
+            .native_resumes
+            .get(pubkey)
+            .is_some_and(|recorded| recorded == harness)),
+        None => Ok(store.native_resume_locator(pubkey, harness)?.is_some()),
+    }
 }
 
 fn latest_statuses(store: &Store) -> Result<HashMap<String, crate::state::Status>> {
@@ -161,110 +240,6 @@ fn latest_statuses(store: &Store) -> Result<HashMap<String, crate::state::Status
         }
     }
     Ok(latest)
-}
-
-fn session_workspaces(
-    store: &Store,
-    pubkey: &str,
-    channels: &HashMap<String, crate::state::Channel>,
-) -> Result<Vec<serde_json::Value>> {
-    let mut grouped = BTreeMap::<String, Vec<String>>::new();
-    for (channel_id, _) in store.list_session_routes(pubkey)? {
-        let root_id = crate::daemon::workspace_path::WorkspacePathResolver::new(store)
-            .root_for_channel(&channel_id)?;
-        grouped.entry(root_id).or_default().push(channel_id);
-    }
-    grouped
-        .into_iter()
-        .map(|(root_id, channel_ids)| workspace_value(store, &root_id, &channel_ids, channels))
-        .collect()
-}
-
-fn unbound_endpoint_value(
-    store: &Store,
-    host: &str,
-    endpoint: &OperatorEndpoint,
-) -> Result<serde_json::Value> {
-    let meta = &endpoint.metadata;
-    let workspace_name = store
-        .get_channel(&meta.root)?
-        .as_ref()
-        .and_then(crate::state::Channel::human_name)
-        .unwrap_or(&meta.root)
-        .to_string();
-    let workspace_path = crate::daemon::workspace_path::WorkspacePathResolver::new(store)
-        .path_for_channel(&meta.root)?
-        .or_else(|| Some(meta.cwd.clone()));
-    Ok(serde_json::json!({
-        "pubkey": "",
-        "npub": "",
-        "handle": meta.agent,
-        "agent": meta.agent,
-        "workspaces": [{
-            "id": meta.root,
-            "name": workspace_name,
-            "path": workspace_path,
-            "channels": [{"id": meta.root, "name": workspace_name}],
-        }],
-        "title": meta.command.join(" "),
-        "activity": meta.cwd,
-        "state": crate::session_state::SessionState::Suspended,
-        "state_since": 0,
-        "running": true,
-        "resumable": false,
-        "created_at": 0,
-        "last_seen": 0,
-        "turn_count": 0,
-        "busy_seconds": 0,
-        "turn_started_at": 0,
-        "host": host,
-        "harness": meta.agent,
-        "transport": "pty",
-        "child_pid": meta.supervisor_pid,
-        "bound": false,
-        "takeover": null,
-        "native_outcome": null,
-        "endpoint": {
-            "id": meta.id,
-            "kind": "pty",
-            "live": endpoint.live,
-            "attachable": endpoint.live,
-            "cwd": meta.cwd,
-            "command": meta.command,
-        },
-    }))
-}
-
-fn workspace_value(
-    store: &Store,
-    root_id: &str,
-    channel_ids: &[String],
-    channels: &HashMap<String, crate::state::Channel>,
-) -> Result<serde_json::Value> {
-    Ok(serde_json::json!({
-        "id": root_id,
-        "name": channel_name(channels.get(root_id), root_id),
-        "path": crate::daemon::workspace_path::WorkspacePathResolver::new(store)
-            .path_for_channel(root_id)?,
-        "channels": channel_ids
-            .iter()
-            .map(|id| channel_value(id, channels.get(id)))
-            .collect::<Vec<_>>(),
-    }))
-}
-
-fn channel_value(id: &str, channel: Option<&crate::state::Channel>) -> serde_json::Value {
-    serde_json::json!({
-        "id": id,
-        "name": channel_name(channel, id),
-    })
-}
-
-fn channel_name(channel: Option<&crate::state::Channel>, fallback: &str) -> String {
-    channel
-        .and_then(crate::state::Channel::human_name)
-        .unwrap_or(fallback)
-        .to_string()
 }
 
 #[cfg(test)]

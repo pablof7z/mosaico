@@ -67,6 +67,7 @@ fn inventory_projects_pi_profiles_as_launchable_pi_agents() {
         &[Harness::Pi],
         &catalog,
         None,
+        &std::collections::BTreeSet::new(),
     );
 
     let agent = inventory.find("architect-pi").expect("pi profile agent");

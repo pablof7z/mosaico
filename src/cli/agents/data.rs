@@ -25,11 +25,15 @@ pub(in crate::cli) struct AgentRow {
 }
 
 impl AgentRow {
-    pub(in crate::cli) fn fuzzy_score(&self, input: &str) -> Option<i64> {
+    pub(in crate::cli) fn fuzzy_score_with(
+        &self,
+        matcher: &SkimMatcherV2,
+        input: &str,
+        input_lower: &str,
+    ) -> Option<i64> {
         if input.is_empty() {
             return Some(0);
         }
-        let matcher = SkimMatcherV2::default().ignore_case();
         [
             (self.slug.as_str(), 4_000),
             (self.description.as_str(), 2_000),
@@ -38,7 +42,7 @@ impl AgentRow {
         .into_iter()
         .filter_map(|(field, priority)| {
             let score = matcher.fuzzy_match(field, input)?;
-            let exact = i64::from(field.to_lowercase().contains(&input.to_lowercase())) * 10_000;
+            let exact = i64::from(contains_ignore_case(field, input_lower)) * 10_000;
             Some(score + exact + priority)
         })
         .max()
@@ -57,12 +61,27 @@ impl AgentRow {
     }
 }
 
-pub(super) fn load() -> Result<Vec<AgentRow>> {
+pub(super) async fn load() -> Result<Vec<AgentRow>> {
     let cwd = std::env::current_dir()?;
     let inventory: crate::agent_inventory::AgentInventory = serde_json::from_value(
-        crate::daemon::blocking::call("agent_inventory", serde_json::json!({ "cwd": cwd }))?,
+        crate::cli::daemon_call_async("agent_inventory", serde_json::json!({ "cwd": cwd })).await?,
     )?;
     Ok(inventory.agents.into_iter().map(project).collect())
+}
+
+pub(in crate::cli) fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let needle = needle_lower.as_bytes();
+        haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+    } else {
+        haystack.to_lowercase().contains(needle_lower)
+    }
 }
 
 fn project(agent: crate::agent_inventory::Agent) -> AgentRow {
@@ -118,6 +137,7 @@ pub(in crate::cli) fn harness_name(harness: Harness) -> &'static str {
         Harness::Hermes => "Hermes",
         Harness::Kimi => "Kimi",
         Harness::Pi => "Pi",
+        Harness::Agy => "AGY",
         Harness::Unknown => "Unknown",
     }
 }

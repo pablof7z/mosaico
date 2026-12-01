@@ -181,3 +181,70 @@ async fn submitted_app_server_delivery_steers_an_active_turn() {
 
     transport.kill(&endpoint).await.unwrap();
 }
+
+#[tokio::test]
+async fn agy_acp_surfaces_auth_and_session_load_errors_without_registering_endpoint() {
+    let scratch = tempfile::tempdir().unwrap();
+    let script = r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  test -n "$id" || continue
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\n' "$id"
+      ;;
+    *'"method":"session/load"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32002,"message":"Conversation not found"}}\n' "$id"
+      ;;
+  esac
+done"#;
+    let driver = crate::harness::driver::lookup(
+        crate::session::Harness::Agy,
+        crate::harness::Transport::Acp,
+    )
+    .unwrap();
+    let spec = LaunchSpec {
+        slug: "agy".into(),
+        native_agent: None,
+        root: "test-root".into(),
+        abs_path: scratch.path().to_string_lossy().into_owned(),
+        group: Some("test-root".into()),
+        ephemeral: false,
+        session_name: None,
+        base_command: vec!["sh".into(), "-c".into(), script.into()],
+        pubkey: "0".repeat(64),
+        agent_nsec: String::new(),
+        prepared: crate::session_host::transport::PreparedLaunch {
+            pty: Default::default(),
+            rpc: Some(crate::session_host::transport::RpcLaunchSpec {
+                driver,
+                argv: vec!["sh".into(), "-c".into(), script.into()],
+                extra_env: vec![],
+                harness: crate::session::Harness::Agy,
+            }),
+        },
+    };
+    let transport = RpcTransport::new(TransportKind::Acp);
+
+    let auth_err = transport.launch(&spec).await.unwrap_err();
+    assert!(
+        format!("{auth_err:#}").contains("Authentication required"),
+        "expected surfaced auth error, got: {auth_err:#}"
+    );
+
+    let load_err = transport
+        .resume(
+            &spec,
+            &crate::session_host::transport::ResumeSpec {
+                native_id: "stale-conv-id".into(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{load_err:#}").contains("Conversation not found"),
+        "expected surfaced session/load error, got: {load_err:#}"
+    );
+}

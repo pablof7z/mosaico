@@ -18,6 +18,10 @@ pub(super) fn preflight_selection(selected: &InstallSelection<'_>) -> Result<()>
             super::kimi::preflight(harness)?;
             continue;
         }
+        if harness.id == "agy" {
+            super::agy::preflight(harness)?;
+            continue;
+        }
         if !matches!(harness.id, "claude-code" | "codex" | "grok") {
             continue;
         }

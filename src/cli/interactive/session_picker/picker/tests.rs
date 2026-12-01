@@ -10,6 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 mod agents;
 mod project_filter;
+mod refresh;
 mod render;
 
 fn session_choice(handle: &str, activity: &str, attachable: bool) -> SessionChoice {

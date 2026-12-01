@@ -49,6 +49,7 @@ impl Harness {
             "hermes" => "hermes",
             "kimi" => "kimi",
             "pi" => "pi",
+            "agy" => "agy",
             _ => unreachable!("unknown installer harness {}", self.id),
         }
     }
@@ -110,6 +111,12 @@ pub fn harnesses() -> Result<Vec<Harness>> {
             config_path: pi_agent_dir.join("extensions/mosaico"),
             detected: available.contains(&crate::session::Harness::Pi),
         },
+        Harness {
+            id: "agy",
+            display: "AGY",
+            config_path: home.join(".gemini/config/hooks.json"),
+            detected: available.contains(&crate::session::Harness::Agy),
+        },
     ])
 }
 
@@ -157,6 +164,10 @@ fn pi_agent_dir(pi_agent_dir: Option<String>, home: &std::path::Path) -> PathBuf
 
 pub(super) fn claude_detected() -> Result<bool> {
     Ok(crate::config::detect_available_harnesses()?.contains(&crate::session::Harness::ClaudeCode))
+}
+
+pub(super) fn agy_detected() -> Result<bool> {
+    Ok(crate::config::detect_available_harnesses()?.contains(&crate::session::Harness::Agy))
 }
 
 /// The hook signature we dedupe by: `mosaico harness hook <host> --type <type>`.

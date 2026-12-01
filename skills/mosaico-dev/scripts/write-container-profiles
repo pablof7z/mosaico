@@ -119,6 +119,20 @@ profile_contract() {
       TRANSPORT=pi-rpc
       PRESET_ARGS_JSON="${MOSAICO_DEV_PI_RPC_ARGS_JSON:-[]}"
       ;;
+    agy)
+      AGENT_SLUG=agy
+      HARNESS=agy
+      TRANSPORT=pty
+      PRESET_ARGS_JSON="${MOSAICO_DEV_AGY_ARGS_JSON:-[]}"
+      AGENT_PROFILE="${MOSAICO_DEV_AGY_PROFILE:-}"
+      ;;
+    agy-acp)
+      AGENT_SLUG=agy
+      HARNESS=agy
+      TRANSPORT=acp
+      PRESET_ARGS_JSON="${MOSAICO_DEV_AGY_ACP_ARGS_JSON:-[]}"
+      AGENT_PROFILE="${MOSAICO_DEV_AGY_PROFILE:-}"
+      ;;
     opencode)
       AGENT_SLUG=opencode
       HARNESS=opencode
@@ -147,7 +161,7 @@ profile_contract() {
       PRESET_ARGS_JSON="${MOSAICO_DEV_OPENCODE_OLLAMA_ARGS_JSON:-${default_opencode_args}}"
       ;;
     *)
-      printf 'unsupported profile %s; expected claude|claude-acp|codex|codex-app-server|grok|goose|goose-acp|hermes|hermes-acp|kimi|kimi-acp|pi|pi-rpc|opencode|opencode-acp|codex-ollama|opencode-ollama\n' "${profile}" >&2
+      printf 'unsupported profile %s; expected claude|claude-acp|codex|codex-app-server|grok|goose|goose-acp|hermes|hermes-acp|kimi|kimi-acp|pi|pi-rpc|agy|agy-acp|opencode|opencode-acp|codex-ollama|opencode-ollama\n' "${profile}" >&2
       exit 2
       ;;
   esac

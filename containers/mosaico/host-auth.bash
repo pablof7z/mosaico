@@ -271,6 +271,41 @@ stage_pi_state() {
     "${STATE_DIR}/home/.pi/agent/settings.json" optional
 }
 
+prewarm_agy_trust() {
+  local settings="${STATE_DIR}/home/.gemini/antigravity-cli/settings.json"
+  local tmp="${settings}.tmp"
+  mkdir -p "$(dirname "${settings}")"
+  if [[ ! -f "${settings}" ]]; then
+    printf '{"trustedWorkspaces":["/workspace"]}\n' >"${settings}"
+    chmod 600 "${settings}"
+    return 0
+  fi
+  if command -v jq >/dev/null 2>&1 \
+    && jq '(.trustedWorkspaces //= []) | .trustedWorkspaces |= ((. + ["/workspace"]) | unique)' \
+      "${settings}" >"${tmp}" 2>/dev/null; then
+    mv "${tmp}" "${settings}"
+    chmod 600 "${settings}"
+  else
+    rm -f "${tmp}"
+  fi
+}
+
+stage_agy_state() {
+  mkdir -p "${STATE_DIR}/home/.gemini/antigravity-cli" \
+    "${STATE_DIR}/home/.gemini/config/agents"
+  prewarm_agy_trust
+  if [[ "${HOST_AUTH}" != "1" || "${AGENT}" != "agy" ]]; then
+    return 0
+  fi
+  # AGY owns provider login and OAuth tokens. Keep credentials isolated per lab
+  # profile (authenticate via `agy-login` or GEMINI_API_KEY) and seed only
+  # non-credential config/agents once.
+  stage_auth_copy_once "${HOST_HOME}/.gemini/config/config.json" \
+    "${STATE_DIR}/home/.gemini/config/config.json" optional
+  stage_auth_dir_copy_once "${HOST_HOME}/.gemini/config/agents" \
+    "${STATE_DIR}/home/.gemini/config/agents" optional
+}
+
 build_host_auth_mounts() {
   HOST_AUTH_MOUNTS=()
   case "${AGENT}" in
@@ -294,6 +329,9 @@ build_host_auth_mounts() {
       ;;
     pi)
       add_required_auth_dir_mount "${HOST_HOME}/.pi/agent" "/host-auth/pi"
+      ;;
+    agy)
+      # AGY uses isolated writable provider state; authenticate via agy-login or GEMINI_API_KEY.
       ;;
     opencode)
       add_required_auth_dir_mount \
@@ -350,6 +388,10 @@ stage_opencode_auth() {
 }
 
 stage_host_auth() {
+  if [[ "${AGENT}" == "agy" ]]; then
+    stage_agy_state
+    return 0
+  fi
   if [[ "${HOST_AUTH}" != "1" ]]; then
     return 0
   fi

@@ -10,6 +10,8 @@ pub(super) enum HookOutputFormat {
     HookSpecificAdditionalContext,
     /// Hermes plugin hooks consume a compact `{"context":"..."}` object.
     ContextObject,
+    /// Antigravity CLI injects model-visible context via `injectSteps[].systemMessage.systemMessage`.
+    AgyInjectSteps,
 }
 
 pub(super) struct HostDef {
@@ -88,6 +90,14 @@ static HOOK_HOSTS: &[HostDef] = &[
         output_format: HookOutputFormat::PlainText,
         requires_harness_session: true,
     },
+    HostDef {
+        name: "agy",
+        agent_slug: "agy",
+        session_id_fields: &["conversationId"],
+        session_id_env: None,
+        output_format: HookOutputFormat::AgyInjectSteps,
+        requires_harness_session: true,
+    },
 ];
 
 pub(super) fn find_hook_host(name: &str) -> Option<&'static HostDef> {
@@ -109,6 +119,9 @@ pub(super) fn emit_format(host: &HostDef, hook_type: &str) -> EmitFormat {
     if host.name == "kimi" && hook_type == "stop" {
         return EmitFormat::KimiStopBlock;
     }
+    if host.name == "agy" && hook_type == "stop" {
+        return EmitFormat::AgyStopContinue;
+    }
     if host.name == "claude-code" && hook_type == "post-tool-use" {
         return EmitFormat::HookSpecificAdditionalContext {
             hook_event_name: "PostToolUse",
@@ -122,6 +135,7 @@ pub(super) fn emit_format(host: &HostDef, hook_type: &str) -> EmitFormat {
             }
         }
         HookOutputFormat::ContextObject => EmitFormat::ContextObject,
+        HookOutputFormat::AgyInjectSteps => EmitFormat::AgyInjectSteps,
     }
 }
 
@@ -189,6 +203,33 @@ mod tests {
         assert_eq!(
             kimi["hookSpecificOutput"]["permissionDecisionReason"],
             "fabric"
+        );
+
+        let agy_pre = render_context_output(
+            "fabric",
+            emit_format(find_hook_host("agy").unwrap(), "pre-invocation"),
+        );
+        let agy_pre: serde_json::Value = serde_json::from_str(&agy_pre).unwrap();
+        assert_eq!(
+            agy_pre,
+            serde_json::json!({
+                "injectSteps": [{
+                    "systemMessage": { "systemMessage": "fabric" }
+                }]
+            })
+        );
+
+        let agy_stop = render_context_output(
+            "fabric",
+            emit_format(find_hook_host("agy").unwrap(), "stop"),
+        );
+        let agy_stop: serde_json::Value = serde_json::from_str(&agy_stop).unwrap();
+        assert_eq!(
+            agy_stop,
+            serde_json::json!({
+                "decision": "continue",
+                "reason": "fabric"
+            })
         );
     }
 }

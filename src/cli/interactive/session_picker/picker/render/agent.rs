@@ -1,9 +1,32 @@
-use super::{caret, MUTED};
+use super::{caret, ACCENT, MUTED};
 use crate::cli::agents::{AgentKind, AgentRow};
+use crate::session::Harness;
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
 };
+
+pub(super) fn header_spans(
+    harness_label: &'static str,
+    harness_filter: Option<Harness>,
+    selected_count: usize,
+) -> Vec<Span<'static>> {
+    let harness_color = harness_filter
+        .map(crate::console_style::harness_ratatui_color)
+        .unwrap_or(ACCENT);
+    let mut spans = vec![
+        Span::raw("  Harness: "),
+        Span::styled(harness_label, Style::default().fg(harness_color)),
+    ];
+    if selected_count > 0 {
+        spans.push(Span::raw("  Selected: "));
+        spans.push(Span::styled(
+            selected_count.to_string(),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ));
+    }
+    spans
+}
 
 pub(super) fn kind_label(kind: AgentKind) -> &'static str {
     match kind {

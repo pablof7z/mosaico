@@ -61,6 +61,44 @@ fn detects_only_the_exact_pi_executable_basename() {
 }
 
 #[test]
+fn detects_only_the_exact_agy_cli_executable_basename() {
+    assert_eq!(harness_from_process("agy", "agy"), Some("agy"));
+    assert_eq!(
+        harness_from_process(
+            "/Users/dev/.local/bin/agy",
+            "/Users/dev/.local/bin/agy --agent reviewer"
+        ),
+        Some("agy")
+    );
+    assert_eq!(
+        harness_from_process(
+            "antigravity",
+            "/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+        ),
+        None
+    );
+    assert_eq!(
+        harness_from_process("mosaico", "mosaico harness hook agy --type pre-invocation"),
+        None
+    );
+}
+
+#[test]
+fn extract_user_prompt_reads_agy_last_user_input() {
+    let payload = serde_json::json!({
+        "hookEventName": "PreInvocation",
+        "conversationId": "conv-123",
+        "invocationNum": 0,
+        "initialNumSteps": 1,
+        "lastUserInput": "Remember cedar-pty-418."
+    });
+    assert_eq!(
+        crate::cli::hooks::prompt::extract_user_prompt(payload.as_object()).as_deref(),
+        Some("Remember cedar-pty-418.")
+    );
+}
+
+#[test]
 fn extract_agent_flag_absent_when_no_flag() {
     let a = argv(&["claude", "--dangerously-skip-permissions"]);
     assert_eq!(extract_agent_flag(&a), None);

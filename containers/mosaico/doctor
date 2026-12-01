@@ -15,7 +15,7 @@ validate_mosaico_configs() {
         all(.value | to_entries[];
           (.key == "claude-code" or .key == "codex" or .key == "opencode" or
             .key == "grok" or .key == "goose" or .key == "hermes" or .key == "kimi" or
-            .key == "pi") and
+            .key == "pi" or .key == "agy") and
           (.value | type == "object") and
           (((.value | keys) - ["pty", "acp", "app-server", "pi-rpc"]) | length) == 0 and
           all(.value[]; type == "array" and all(.[]; type == "string" and length > 0))
@@ -32,7 +32,8 @@ validate_mosaico_configs() {
       (.slug | type == "string" and length > 0) and
       (.harness == "claude-code" or .harness == "codex" or
         .harness == "opencode" or .harness == "grok" or .harness == "goose" or
-        .harness == "hermes" or .harness == "kimi" or .harness == "pi") and
+        .harness == "hermes" or .harness == "kimi" or .harness == "pi" or
+        .harness == "agy") and
       (.created_at | type == "number") and
       ((.byline == null) or (.byline | type == "string")) and
       ((.profile == null) or (.profile | type == "string" and length > 0)) and
@@ -70,6 +71,7 @@ echo "goose: $(goose --version)"
 echo "hermes: $(hermes --version | head -1)"
 echo "kimi: $(kimi --version)"
 echo "pi: $(pi --version)"
+echo "agy: $(agy --version)"
 echo "opencode: $(opencode --version)"
 echo "node: $(node --version)"
 echo "claude-acp-adapter: $(command -v claude-agent-acp)"
@@ -78,7 +80,8 @@ opencode acp --help >/dev/null 2>&1
 goose acp --help >/dev/null 2>&1
 hermes acp --check >/dev/null 2>&1
 kimi acp --help >/dev/null 2>&1
-echo "rpc harnesses: claude acp adapter, codex app-server, opencode acp, goose acp, hermes acp, kimi acp, pi rpc"
+agy acp --help >/dev/null 2>&1
+echo "rpc harnesses: claude acp adapter, codex app-server, opencode acp, goose acp, hermes acp, kimi acp, pi rpc, agy acp"
 echo "nak: $(nak --version 2>/dev/null | head -1)"
 echo "ollama_host: ${OLLAMA_HOST}"
 echo "host_auth: ${HOST_AUTH}"
@@ -146,6 +149,12 @@ case "${AGENT}" in
     test -s "${PI_CODING_AGENT_DIR}/auth.json"
     HARNESS=pi
     ;;
+  agy)
+    test -s "${HOME}/.gemini/antigravity-cli/settings.json"
+    jq -e '.trustedWorkspaces | index("/workspace") != null' \
+      "${HOME}/.gemini/antigravity-cli/settings.json" >/dev/null
+    HARNESS=agy
+    ;;
   opencode)
     test -f "${XDG_DATA_HOME}/opencode/auth.json"
     HARNESS=opencode
@@ -181,6 +190,11 @@ case "${AGENT}" in
     kimi doctor >/dev/null
     ;;
   pi) test -f "${PI_CODING_AGENT_DIR}/extensions/mosaico.ts" ;;
+  agy)
+    test -f "${HOME}/.gemini/config/hooks.json"
+    jq -e 'has("mosaico")' "${HOME}/.gemini/config/hooks.json" >/dev/null
+    test -e "${HOME}/.gemini/config/skills/mosaico"
+    ;;
   opencode) test -f "${XDG_CONFIG_HOME}/opencode/plugin/mosaico.ts" ;;
 esac
 echo "${AGENT} auth/hooks: mounted"

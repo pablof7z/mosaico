@@ -26,10 +26,15 @@ impl HomeChoice {
         }
     }
 
-    pub(super) fn fuzzy_score(&self, query: &str) -> Option<i64> {
+    pub(super) fn fuzzy_score_with(
+        &self,
+        matcher: &fuzzy_matcher::skim::SkimMatcherV2,
+        query: &str,
+        query_lower: &str,
+    ) -> Option<i64> {
         match self {
-            Self::Session(choice) => choice.row.fuzzy_score(query),
-            Self::Agent(row) => row.fuzzy_score(query),
+            Self::Session(choice) => choice.row.fuzzy_score_with(matcher, query, query_lower),
+            Self::Agent(row) => row.fuzzy_score_with(matcher, query, query_lower),
         }
     }
 
@@ -53,6 +58,7 @@ async fn run(initial_tab: Option<picker::PickerTab>) -> Result<()> {
         .and_then(|cwd| crate::daemon::workspace_path::channel_for_path(&cwd).ok());
     let mut focus = None;
     let mut tab = initial_tab;
+    let mut harness_filter = None;
     loop {
         let choices = load_choices().await?;
         if !interactive {
@@ -66,6 +72,7 @@ async fn run(initial_tab: Option<picker::PickerTab>) -> Result<()> {
             focus.as_deref(),
             tab,
             project_filter.as_deref(),
+            &mut harness_filter,
         )
         .await?
         {
@@ -116,23 +123,28 @@ async fn run(initial_tab: Option<picker::PickerTab>) -> Result<()> {
                     crate::cli::agents::delete_inventory_row(&row, scope).await?;
                 }
             }
+            picker::PickerAction::Blacklist { slugs, next_focus } => {
+                focus = next_focus;
+                tab = Some(picker::PickerTab::Agents);
+                crate::cli::agents::blacklist_agents(&slugs).await?;
+            }
             picker::PickerAction::Cancel => return Ok(()),
         }
     }
 }
 
 async fn load_choices() -> Result<Vec<HomeChoice>> {
-    let mut choices = data::fetch_sessions()
-        .await?
-        .into_iter()
-        .map(|row| HomeChoice::Session(SessionChoice { row }))
-        .collect::<Vec<_>>();
-    choices.extend(
+    let (sessions, agents) = tokio::try_join!(
+        data::fetch_live_sessions(),
         crate::cli::agents::ordered_inventory()
-            .await?
+    )?;
+    let mut choices = Vec::with_capacity(sessions.len() + agents.len());
+    choices.extend(
+        sessions
             .into_iter()
-            .map(HomeChoice::Agent),
+            .map(|row| HomeChoice::Session(SessionChoice { row })),
     );
+    choices.extend(agents.into_iter().map(HomeChoice::Agent));
     Ok(choices)
 }
 

@@ -32,6 +32,8 @@ Commands:
   kimi [args]              Run Kimi Code in its durable isolated profile.
   kimi-login               Authenticate the durable isolated Kimi profile.
   pi [args]                Run Pi in its durable isolated profile.
+  agy [args]               Run Antigravity CLI in its durable isolated profile.
+  agy-login                Authenticate the durable isolated AGY profile.
   opencode [args]          Run isolated OpenCode using the opencode profile.
   opencode-auth [args]     Run isolated `opencode providers`.
   opencode-ollama [args]   Run isolated OpenCode with an Ollama model.
@@ -65,6 +67,7 @@ agent_for_profile() {
     hermes*) echo "hermes" ;;
     kimi*) echo "kimi" ;;
     pi*) echo "pi" ;;
+    agy*) echo "agy" ;;
     *) echo "opencode" ;;
   esac
 }
@@ -148,6 +151,8 @@ prepare_state() {
     "${STATE_DIR}/home/.kimi-code/agents" \
     "${STATE_DIR}/home/.kimi-code/credentials" \
     "${STATE_DIR}/home/.pi/agent/extensions" \
+    "${STATE_DIR}/home/.gemini/config" \
+    "${STATE_DIR}/home/.gemini/antigravity-cli" \
     "${STATE_DIR}/home/.config/opencode" \
     "${STATE_DIR}/home/.config/goose" \
     "${STATE_DIR}/home/.local/share" \
@@ -224,6 +229,7 @@ container_run() {
     ANTHROPIC_BASE_URL \
     CLAUDE_CODE_OAUTH_TOKEN \
     CLAUDE_CODE_ORGANIZATION_UUID \
+    GEMINI_API_KEY \
     XAI_API_KEY \
     NOUS_API_KEY \
     OPENAI_API_KEY \
@@ -281,7 +287,7 @@ with_mosaico() {
   container_run readonly bash -c '
     set -euo pipefail
     cargo build >/dev/null
-    if [[ "$1" == "claude-code" || "$1" == "codex" || "$1" == "grok" || "$1" == "goose" || "$1" == "hermes" || "$1" == "kimi" || "$1" == "pi" || "$1" == "opencode" ]]; then
+    if [[ "$1" == "claude-code" || "$1" == "codex" || "$1" == "grok" || "$1" == "goose" || "$1" == "hermes" || "$1" == "kimi" || "$1" == "pi" || "$1" == "agy" || "$1" == "opencode" ]]; then
       mosaico setup --harness "$1" >/dev/null
     fi
     shift
@@ -298,7 +304,7 @@ with_mosaico_direct() {
   container_run readonly bash -c '
     set -euo pipefail
     cargo build >/dev/null
-    if [[ "$1" == "claude-code" || "$1" == "codex" || "$1" == "grok" || "$1" == "goose" || "$1" == "hermes" || "$1" == "kimi" || "$1" == "pi" || "$1" == "opencode" ]]; then
+    if [[ "$1" == "claude-code" || "$1" == "codex" || "$1" == "grok" || "$1" == "goose" || "$1" == "hermes" || "$1" == "kimi" || "$1" == "pi" || "$1" == "agy" || "$1" == "opencode" ]]; then
       mosaico setup --harness "$1" >/dev/null
     fi
     shift
@@ -315,7 +321,7 @@ with_mosaico_hosted() {
   container_run readonly bash -c '
     set -euo pipefail
     cargo build >/dev/null
-    if [[ "$1" == "claude-code" || "$1" == "codex" || "$1" == "grok" || "$1" == "goose" || "$1" == "hermes" || "$1" == "kimi" || "$1" == "pi" || "$1" == "opencode" ]]; then
+    if [[ "$1" == "claude-code" || "$1" == "codex" || "$1" == "grok" || "$1" == "goose" || "$1" == "hermes" || "$1" == "kimi" || "$1" == "pi" || "$1" == "agy" || "$1" == "opencode" ]]; then
       mosaico setup --harness "$1" >/dev/null
     fi
     shift
@@ -402,6 +408,15 @@ main() {
     pi)
       select_command_profile pi pi
       with_mosaico_direct pi pi "$@"
+      ;;
+    agy)
+      select_command_profile agy agy
+      with_mosaico_direct agy agy "$@"
+      ;;
+    agy-login)
+      select_command_profile agy agy
+      HOST_AUTH=0
+      container_run readonly agy acp --login "$@"
       ;;
     kimi-login)
       select_command_profile kimi kimi

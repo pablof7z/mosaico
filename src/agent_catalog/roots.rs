@@ -11,6 +11,7 @@ pub struct DiscoveryRoots {
     pub kimi: PathBuf,
     pub shared_agents: PathBuf,
     pub pi: PathBuf,
+    pub agy: PathBuf,
 }
 
 impl DiscoveryRoots {
@@ -24,6 +25,7 @@ impl DiscoveryRoots {
             kimi: home.join(".kimi-code/agents"),
             shared_agents: home.join(".agents/agents"),
             pi: home.join(".pi"),
+            agy: home.join(".gemini/config/agents"),
         }
     }
 

@@ -99,4 +99,16 @@ async fn snapshot_owns_agents_and_workspaces_independently() {
             ("project", "Project work"),
         ]
     );
+
+    state.cfg.write().unwrap().blacklisted_agents =
+        std::collections::BTreeSet::from(["codex".to_string(), "global".to_string()]);
+    let filtered = backend_profile_snapshot(&state).unwrap();
+    assert_eq!(
+        filtered
+            .agents
+            .iter()
+            .map(|agent| agent.slug.as_str())
+            .collect::<Vec<_>>(),
+        ["project"]
+    );
 }

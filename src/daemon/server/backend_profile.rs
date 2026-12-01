@@ -154,6 +154,7 @@ pub(in crate::daemon::server) fn backend_profile_snapshot(
     })?;
     let catalog = state.agent_catalog();
     let installed_harnesses = state.installed_harnesses();
+    let blacklist = state.config().blacklisted_agents;
     let mut failures = Vec::new();
     let mut agents = BTreeMap::<String, String>::new();
     merge_inventory(
@@ -163,6 +164,7 @@ pub(in crate::daemon::server) fn backend_profile_snapshot(
             &installed_harnesses,
             &catalog,
             None,
+            &blacklist,
         ),
         &mut failures,
     );
@@ -174,6 +176,7 @@ pub(in crate::daemon::server) fn backend_profile_snapshot(
                 &installed_harnesses,
                 &catalog,
                 Some(std::path::Path::new(&binding.abs_path)),
+                &blacklist,
             ),
             &mut failures,
         );

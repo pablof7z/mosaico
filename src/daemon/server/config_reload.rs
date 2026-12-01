@@ -67,6 +67,7 @@ async fn reload(state: &Arc<DaemonState>) -> Result<bool> {
         return Ok(false);
     }
 
+    let blacklist_changed = previous.blacklisted_agents != next.blacklisted_agents;
     if runtime_changed(&previous, &next) {
         reload_nostr_runtime(state, &next, next_backend_keys).await?;
         // Backoff earned against the previous relay must not delay the new one.
@@ -84,6 +85,9 @@ async fn reload(state: &Arc<DaemonState>) -> Result<bool> {
         install_config(state, provider, next);
     }
     reconcile_managed_admins(state);
+    if blacklist_changed {
+        state.schedule_backend_profile_refresh();
+    }
     Ok(true)
 }
 

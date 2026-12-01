@@ -5,6 +5,16 @@ impl DaemonState {
         Self::new_for_test_with(Vec::new(), "wss://relay.invalid".to_string()).await
     }
 
+    pub(crate) fn set_blacklisted_agents_for_test(
+        &self,
+        slugs: impl IntoIterator<Item = impl Into<String>>,
+    ) {
+        self.cfg
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .blacklisted_agents = slugs.into_iter().map(Into::into).collect();
+    }
+
     pub(crate) async fn new_for_test_with_whitelisted(
         whitelisted_pubkeys: Vec<String>,
     ) -> Arc<DaemonState> {
@@ -30,6 +40,7 @@ impl DaemonState {
             mosaico_private_key: Some(backend_key.clone()),
             per_session_rooms: false,
             cross_project_boundary: crate::config::CrossProjectBoundary::default(),
+            blacklisted_agents: std::collections::BTreeSet::new(),
             attachment_receive_directory,
         };
         let nostr = Arc::new(crate::nostr_runtime::NostrRuntime::new(&relay).unwrap());

@@ -10,7 +10,7 @@ use std::io::IsTerminal as _;
 
 use args::AgentAction;
 pub(in crate::cli) use args::AgentsArgs;
-pub(in crate::cli) use data::{harness_name, AgentKind, AgentRow};
+pub(in crate::cli) use data::{contains_ignore_case, harness_name, AgentKind, AgentRow};
 pub(in crate::cli) use delete::DeleteScope;
 
 pub(in crate::cli) async fn agents(args: AgentsArgs) -> Result<()> {
@@ -37,8 +37,8 @@ async fn interactive() -> Result<()> {
 }
 
 pub(in crate::cli) async fn ordered_inventory() -> Result<Vec<AgentRow>> {
-    let mut rows =
-        usage::ordered_rows(data::load()?, &usage::fetch(crate::util::now_secs()).await?);
+    let (loaded, usage) = tokio::try_join!(data::load(), usage::fetch(crate::util::now_secs()))?;
+    let mut rows = usage::ordered_rows(loaded, &usage);
     // Native-profile-only agents (no Mosaico agent config yet) come after
     // configured and generic launch targets. The sort is stable within groups.
     rows.sort_by_key(|row| row.kind == AgentKind::NativeProfile);
@@ -55,8 +55,14 @@ pub(in crate::cli) async fn delete_inventory_row(row: &AgentRow, scope: DeleteSc
     delete::delete(row, scope).await
 }
 
+pub(in crate::cli) async fn blacklist_agents(slugs: &[String]) -> Result<()> {
+    crate::cli::daemon_call_async("agent_blacklist", serde_json::json!({ "slugs": slugs })).await?;
+    Ok(())
+}
+
 async fn list() -> Result<()> {
-    let rows = usage::ordered_rows(data::load()?, &usage::fetch(crate::util::now_secs()).await?);
+    let (loaded, usage) = tokio::try_join!(data::load(), usage::fetch(crate::util::now_secs()))?;
+    let rows = usage::ordered_rows(loaded, &usage);
     if rows.is_empty() {
         println!("No configured or installed agents.");
         return Ok(());

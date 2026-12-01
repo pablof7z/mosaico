@@ -93,3 +93,79 @@ fn managed_resume_can_preserve_admitted_transport() {
         crate::session_host::transport::TransportKind::Pty
     );
 }
+
+#[test]
+fn agy_selects_pty_for_interactive_and_acp_for_managed_with_presets() {
+    let (_root, home, _env) = isolated_home();
+    write(
+        &home.join("presets.json"),
+        r#"{"lab":{"agy":{"pty":["--mode","auto"],"acp":["--sandbox"]}}}"#,
+    );
+    crate::identity::add_local_agent(&home, "agy-lab", "agy", None, Some("lab"), 1).unwrap();
+
+    let interactive = resolve_harness_source(
+        crate::session::Harness::Agy,
+        "agy-lab",
+        None,
+        LaunchIntent::Interactive,
+    )
+    .unwrap();
+    assert_eq!(interactive.command, ["agy", "--mode", "auto"]);
+    assert_eq!(
+        interactive.transport.kind(),
+        crate::session_host::transport::TransportKind::Pty
+    );
+
+    let managed = resolve_harness_source(
+        crate::session::Harness::Agy,
+        "agy-lab",
+        None,
+        LaunchIntent::Managed,
+    )
+    .unwrap();
+    assert_eq!(managed.command, ["agy", "acp", "--sandbox"]);
+    assert_eq!(
+        managed.transport.kind(),
+        crate::session_host::transport::TransportKind::Acp
+    );
+
+    let resumed_pty = resolve_harness_source(
+        crate::session::Harness::Agy,
+        "agy-lab",
+        Some("pty"),
+        LaunchIntent::Managed,
+    )
+    .unwrap();
+    assert_eq!(
+        resumed_pty.transport.kind(),
+        crate::session_host::transport::TransportKind::Pty
+    );
+}
+
+#[tokio::test]
+async fn blacklisted_agent_is_unknown_for_fresh_launch() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (root, home, mut env) = isolated_home();
+    let bin = root.path().join(".local/bin");
+    let codex_bin = bin.join("codex");
+    write(&codex_bin, "#!/bin/sh\n");
+    std::fs::set_permissions(&codex_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.set_var("PATH", &bin);
+    std::fs::create_dir_all(&home).unwrap();
+    crate::identity::add_local_agent(&home, "reviewer", "codex", None, None, 1).unwrap();
+    let state = crate::daemon::server::DaemonState::new_for_test().await;
+    state.refresh_agent_catalog().unwrap();
+    state.set_blacklisted_agents_for_test(["reviewer", "codex"]);
+
+    for slug in ["reviewer", "codex"] {
+        let error =
+            resolve_agent_source(&state, slug, root.path(), LaunchIntent::Interactive, None)
+                .err()
+                .expect("blacklisted agent must not resolve for fresh launch");
+        assert!(
+            UnknownAgent::is_cause_of(&error),
+            "expected UnknownAgent for {slug}, got: {error:#}"
+        );
+    }
+}

@@ -256,6 +256,27 @@ static DRIVERS: &[HarnessDriver] = &[
         turn: TurnModel::InteractivePty,
         profile: ProfileMechanism::Unsupported,
     },
+    // ── Antigravity CLI (AGY) ────────────────────────────────────────────
+    HarnessDriver {
+        harness: Harness::Agy,
+        transport: Transport::Acp,
+        base_argv: &["agy", "acp"],
+        base_env: &[],
+        resume: ResumeMechanism::AcpSessionLoad,
+        steer: SteerPrimitive::None,
+        turn: TurnModel::RpcTurn,
+        profile: ProfileMechanism::CliFlag { flag: "--agent" },
+    },
+    HarnessDriver {
+        harness: Harness::Agy,
+        transport: Transport::Pty,
+        base_argv: &["agy"],
+        base_env: &[],
+        resume: ResumeMechanism::AppendFlag("--conversation"),
+        steer: SteerPrimitive::PtyPaste,
+        turn: TurnModel::InteractivePty,
+        profile: ProfileMechanism::CliFlag { flag: "--agent" },
+    },
 ];
 
 /// Look up the driver for a `(harness, transport)` pair. `None` for invalid

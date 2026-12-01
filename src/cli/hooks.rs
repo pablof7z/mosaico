@@ -2,16 +2,19 @@ use super::turn::{turn_check, turn_start};
 use super::*;
 use std::path::PathBuf;
 
+mod agy;
 mod applicability;
 mod hook_forensics;
 mod kimi_stop;
 mod observation;
 mod pre_tool;
+mod prompt;
 mod registry;
 
 use observation::{
     find_ancestor_harness, find_direct_agent_invocation, harness_for_process, report_observation,
 };
+use prompt::{extract_user_prompt, note_empty_session_id};
 use registry::{find_hook_host, HostDef};
 
 // ── hook adapter registry ─────────────────────────────────────────────────────
@@ -114,7 +117,7 @@ async fn hook_dispatch(
     let env_slug = agent_env_slug();
     let (agent_slug, profile): (String, Option<String>) = match &env_slug {
         Some(s) => (s.clone(), None),
-        None if matches!(host.name, "claude-code" | "kimi") => {
+        None if matches!(host.name, "claude-code" | "kimi" | "agy") => {
             find_direct_agent_invocation(host.name)
                 .map(|slug| (slug.clone(), Some(slug)))
                 .unwrap_or_else(|| (host.agent_slug.to_string(), None))
@@ -131,35 +134,13 @@ async fn hook_dispatch(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    // Turn hooks resolve identity from `sid`; an empty `sid` skips fabric
-    // injection entirely. When the harness DID send a session-id field but it
-    // resolved empty (malformed payload), that is a silent awareness drop for
-    // the whole turn — emit a loud forensic note mirroring session-start's
-    // `missing-session-id`, rather than a quiet no-op. (session-start has its own
-    // dedicated handling below, so it is excluded here.)
-    if sid.is_empty()
-        && matches!(hook_type.as_str(), "user-prompt-submit" | "post-tool-use")
-        && obj
-            .map(|o| host.session_id_fields.iter().any(|f| o.contains_key(*f)))
-            .unwrap_or(false)
-    {
-        eprintln!(
-            "[mosaico] session-id field(s) present but empty for host {} ({:?}); \
-             fabric injection skipped this turn",
-            host.name, host.session_id_fields
-        );
-        call_log.note(
-            "empty-session-id",
-            serde_json::json!({
-                "host": host.name,
-                "hook_type": hook_type,
-                "fields_tried": host.session_id_fields,
-            }),
-        );
-    }
+    note_empty_session_id(host, &hook_type, &sid, obj, call_log);
 
     match hook_type.as_str() {
         "session-start" => {
+            if host.name == "agy" && !agy::check_session_start(obj, call_log) {
+                return Ok(());
+            }
             let has_pty_anchor = std::env::var("MOSAICO_PTY_SESSION")
                 .ok()
                 .filter(|s| !s.is_empty())
@@ -368,6 +349,21 @@ async fn hook_dispatch(
                 println!("{output}");
             }
         }
+        "pre-invocation" | "stop" if host.name == "agy" => {
+            let args = agy::DispatchArgs {
+                hook_type: &hook_type,
+                host,
+                sid: &sid,
+                agent_slug: &agent_slug,
+                cwd: &cwd,
+                resume_id,
+                profile,
+                obj,
+                emit,
+                call_log,
+            };
+            agy::dispatch(args).await?;
+        }
         "stop" => kimi_stop::run(host, &sid, emit, call_log).await?,
         other => {
             // Fail open: unknown hook types are ignored so future harness
@@ -376,20 +372,4 @@ async fn hook_dispatch(
         }
     }
     Ok(())
-}
-
-/// Harness user-prompt text used to corroborate PTY inject acceptance.
-fn extract_user_prompt(obj: Option<&serde_json::Map<String, serde_json::Value>>) -> Option<String> {
-    let obj = obj?;
-    for key in ["prompt", "userPrompt", "user_prompt", "content", "message"] {
-        if let Some(text) = obj
-            .get(key)
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return Some(text.to_string());
-        }
-    }
-    None
 }

@@ -147,7 +147,7 @@ fn valid_profile_dir_name(name: &str) -> bool {
     })
 }
 
-fn modified_at(path: &Path) -> Option<u64> {
+pub(super) fn modified_at(path: &Path) -> Option<u64> {
     std::fs::metadata(path)
         .and_then(|metadata| metadata.modified())
         .ok()
@@ -199,7 +199,7 @@ fn parse_profile(
         Harness::ClaudeCode => Some(parse_claude(&body, path)?),
         Harness::Opencode => parse_opencode(&body, path)?,
         Harness::Kimi => parse_kimi(&body, path)?,
-        Harness::Grok | Harness::Goose | Harness::Hermes | Harness::Pi | Harness::Unknown => None,
+        _ => None,
     };
     let Some((slug, use_criteria)) = parsed else {
         return Ok(None);
@@ -299,7 +299,7 @@ fn parse_kimi(body: &str, path: &Path) -> Result<Option<(String, String)>> {
     Ok(Some((name.to_string(), description.to_string())))
 }
 
-fn markdown_frontmatter(body: &str, path: &Path) -> Result<BTreeMap<String, String>> {
+pub(super) fn markdown_frontmatter(body: &str, path: &Path) -> Result<BTreeMap<String, String>> {
     let frontmatter = body
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---"))

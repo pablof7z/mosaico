@@ -129,7 +129,11 @@ fn log_path(parsed_json: Option<&Value>) -> Option<PathBuf> {
         return Some(PathBuf::from(trimmed));
     }
     let session_id = parsed_json
-        .and_then(|v| v["session_id"].as_str())
+        .and_then(|v| {
+            v["session_id"]
+                .as_str()
+                .or_else(|| v["conversationId"].as_str())
+        })
         .filter(|s| !s.is_empty());
     let dir = match session_id {
         Some(id) => crate::config::mosaico_home().join("sessions").join(id),

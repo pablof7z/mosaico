@@ -243,6 +243,8 @@ mod mcp_actors;
 mod members;
 mod message_search;
 mod nip29_view;
+mod operator_projection;
+pub(crate) use operator_projection::OperatorSessionAux;
 mod session_signers;
 pub(crate) use message_search::{
     MessageSearchHit, MessageSearchPosition, MessageSearchQuery, MESSAGE_SEARCH_DEFAULT_LIMIT,

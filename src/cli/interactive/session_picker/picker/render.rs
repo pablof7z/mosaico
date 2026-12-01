@@ -67,6 +67,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &PickerState) {
             Span::raw("  Project: "),
             Span::styled(state.project_label(), Style::default().fg(ACCENT)),
         ]);
+    } else {
+        title.extend(agent::header_spans(
+            state.harness_label(),
+            state.harness_filter,
+            state.selected_agents.len(),
+        ));
     }
     frame.render_widget(Paragraph::new(Line::from(title)), title_area);
 
@@ -210,7 +216,7 @@ fn help(state: &PickerState) -> &'static str {
             }
         }
         HomeChoice::Agent(_) => {
-            "enter launch · ctrl-e edit · ctrl-d delete · ctrl-space select · ←/→ sessions · type search · ↑↓ · esc"
+            "enter launch · ctrl-h harness · ctrl-a all · ctrl-x blacklist · ctrl-e edit · ctrl-d delete · ctrl-space select · ←/→ sessions · type search · ↑↓ · esc"
         }
     }
 }

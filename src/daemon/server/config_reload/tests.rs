@@ -199,3 +199,43 @@ async fn managed_child_of_an_external_group_inherits_the_observed_parent_admins(
         }]
     );
 }
+
+#[tokio::test]
+async fn reload_updates_blacklisted_agents_and_restores_on_removal() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("mosaico");
+    std::fs::create_dir_all(&home).unwrap();
+    let path = home.join("config.json");
+    let state = DaemonState::new_for_test().await;
+    let key = state.backend_keys().secret_key().to_secret_hex();
+    let relay = state.config().relay;
+    let mut env = crate::test_env::EnvGuard::set("MOSAICO_HOME", &home);
+    env.set_var("MOSAICO_CONFIG", &path);
+    env.set_var("MOSAICO_ISOLATED_HOME_OK", "1");
+
+    replace(
+        &path,
+        &serde_json::json!({
+            "relay": relay,
+            "mosaicoPrivateKey": key,
+            "agents": { "blacklist": ["claude", "infra-pi"] }
+        })
+        .to_string(),
+    );
+    assert!(reload(&state).await.unwrap());
+    assert!(state.config().blacklisted_agents.contains("claude"));
+    assert!(state.config().blacklisted_agents.contains("infra-pi"));
+
+    replace(
+        &path,
+        &serde_json::json!({
+            "relay": state.config().relay,
+            "mosaicoPrivateKey": key,
+            "agents": { "blacklist": ["infra-pi"] }
+        })
+        .to_string(),
+    );
+    assert!(reload(&state).await.unwrap());
+    assert!(!state.config().blacklisted_agents.contains("claude"));
+    assert!(state.config().blacklisted_agents.contains("infra-pi"));
+}

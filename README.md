@@ -82,6 +82,7 @@ Follow [the install guide](docs/install.md).
     <td align="center" width="110"><img src="docs/images/logos/grok.png" width="48" alt="Grok"><br><sub><b>Grok</b></sub></td>
     <td align="center" width="110"><strong>Kimi Code</strong></td>
     <td align="center" width="110"><strong>Pi</strong></td>
+    <td align="center" width="110"><strong>AGY</strong></td>
   </tr>
 </table>
 

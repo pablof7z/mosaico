@@ -23,6 +23,7 @@ fn catalog_expands_profiles_and_includes_generic_agents() {
         &[Harness::ClaudeCode, Harness::Codex],
         &catalog,
         None,
+        &BTreeSet::new(),
     );
     assert!(inventory.find("writer-claude").is_some());
     assert!(inventory.find("writer-codex").is_some());
@@ -43,13 +44,60 @@ fn durable_agent_carries_canonical_harness_and_preset() {
     )
     .unwrap();
     let catalog = AgentCatalog::discover(&DiscoveryRoots::for_user_home(home.path()), &[]).unwrap();
-    let inventory = AgentInventory::build(home.path(), &[Harness::Codex], &catalog, None);
+    let inventory = AgentInventory::build(
+        home.path(),
+        &[Harness::Codex],
+        &catalog,
+        None,
+        &BTreeSet::new(),
+    );
     let writer = inventory.find("writer").unwrap();
     assert_eq!(writer.harness, Harness::Codex);
     assert!(matches!(
         &writer.source,
         AgentSource::Durable { preset: Some(name), .. } if name == "unrestricted"
     ));
+}
+
+#[test]
+fn blacklist_excludes_generic_native_durable_and_preserves_conflict_slugs() {
+    let home = tempfile::tempdir().unwrap();
+    write(
+        &home.path().join(".codex/agents/writer.toml"),
+        "name='writer'\ndescription='Writes with Codex'\ndeveloper_instructions='Write'",
+    );
+    write(
+        &home.path().join(".claude/agents/writer.md"),
+        "---\nname: writer\ndescription: Writes with Claude\n---\nWrite",
+    );
+    write(&home.path().join(".pi/infra/settings.json"), "{}");
+    crate::identity::add_local_agent(home.path(), "claude", "claude-code", None, None, 10).unwrap();
+    crate::identity::add_local_agent(home.path(), "planner", "codex", None, None, 10).unwrap();
+
+    let catalog = AgentCatalog::discover(&DiscoveryRoots::for_user_home(home.path()), &[]).unwrap();
+    let blacklist = BTreeSet::from([
+        "claude".to_string(),
+        "infra-pi".to_string(),
+        "planner".to_string(),
+        "writer-claude".to_string(),
+    ]);
+    let inventory = AgentInventory::build(
+        home.path(),
+        &[Harness::ClaudeCode, Harness::Codex, Harness::Pi],
+        &catalog,
+        None,
+        &blacklist,
+    );
+
+    assert!(inventory.find("claude").is_none());
+    assert!(inventory.find("infra-pi").is_none());
+    assert!(inventory.find("planner").is_none());
+    assert!(inventory.find("writer-claude").is_none());
+    // Sibling conflicted slug stays `writer-codex` (does not silently rename to `writer`).
+    assert!(inventory.find("writer-codex").is_some());
+    assert!(inventory.find("writer").is_none());
+    assert!(inventory.find("codex").is_some());
+    assert!(inventory.find("pi").is_some());
 }
 
 #[test]

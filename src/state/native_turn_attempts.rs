@@ -6,7 +6,7 @@
 use super::*;
 
 const MAX_DIAGNOSTIC_CHARS: usize = 500;
-const COLS: &str = "id, pubkey, runtime_generation, delivery_kind, delivery_event_id, \
+pub(super) const COLS: &str = "id, pubkey, runtime_generation, delivery_kind, delivery_event_id, \
     native_thread_id, native_turn_id, outcome, error_message, error_details, \
     started_at, finished_at";
 
@@ -113,7 +113,7 @@ pub struct FinishNativeTurnAttempt<'a> {
     pub finished_at: u64,
 }
 
-fn row_to_attempt(row: &rusqlite::Row) -> rusqlite::Result<NativeTurnAttempt> {
+pub(super) fn row_to_attempt(row: &rusqlite::Row) -> rusqlite::Result<NativeTurnAttempt> {
     let delivery_kind = row.get::<_, String>(3)?;
     let outcome = row.get::<_, String>(7)?;
     Ok(NativeTurnAttempt {

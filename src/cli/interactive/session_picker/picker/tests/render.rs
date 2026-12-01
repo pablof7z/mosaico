@@ -115,3 +115,49 @@ fn keeps_takeover_confirmation_visible() {
         .collect::<String>();
     assert!(footer.starts_with("[y] take over  [n] cancel"), "{footer}");
 }
+
+#[test]
+fn agents_header_shows_active_harness_filter_and_help_hints() {
+    let mut picker = state(vec![
+        agent("codex", AgentKind::Generic),
+        HomeChoice::Agent(AgentRow {
+            slug: "infra-pi".into(),
+            agent_slug: "infra-pi".into(),
+            description: "Pi infra profile".into(),
+            harness: Harness::Pi,
+            profile: None,
+            preset: None,
+            per_session_key: None,
+            kind: AgentKind::NativeProfile,
+            native_profile: None,
+        }),
+    ]);
+    let mut terminal = terminal();
+    let completed = terminal
+        .draw(|frame| crate::cli::interactive::session_picker::picker::render::draw(frame, &picker))
+        .unwrap();
+    let title: String = completed.buffer.content()[..100]
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    let footer: String = completed.buffer.content()[1100..1200]
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(title.contains("Harness: All"), "{title}");
+    assert!(footer.contains("ctrl-h harness"), "{footer}");
+    assert!(footer.contains("ctrl-a all"), "{footer}");
+    assert!(footer.contains("ctrl-x blacklist"), "{footer}");
+
+    picker.handle_key(ctrl(KeyCode::Char('h')), 10);
+    picker.handle_key(ctrl(KeyCode::Char('a')), 10);
+    let completed = terminal
+        .draw(|frame| crate::cli::interactive::session_picker::picker::render::draw(frame, &picker))
+        .unwrap();
+    let title: String = completed.buffer.content()[..100]
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(title.contains("Harness: Codex"), "{title}");
+    assert!(title.contains("Selected: 1"), "{title}");
+}

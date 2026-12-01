@@ -40,6 +40,8 @@ bash containers/mosaico/run codex-ollama
 bash containers/mosaico/run goose
 bash containers/mosaico/run kimi-login
 bash containers/mosaico/run kimi
+bash containers/mosaico/run agy-login
+bash containers/mosaico/run agy
 
 bash containers/mosaico/run opencode
 bash containers/mosaico/run opencode-ollama ollama/qwen2.5-coder:7b
@@ -79,6 +81,7 @@ codex-app-server -> Codex app-server JSON-RPC
 opencode-acp     -> native OpenCode ACP
 goose-acp        -> native Goose ACP
 kimi-acp         -> native Kimi Code ACP
+agy-acp          -> native Antigravity CLI (AGY) ACP
 ```
 
 Each generated profile writes `/state/mosaico/presets.json` plus a keyless
@@ -124,6 +127,15 @@ OAuth credentials are deliberately not copied because Kimi refresh tokens
 rotate; run `bash containers/mosaico/run kimi-login` once to authenticate the
 durable isolated profile. Host session history is not imported. Interactive
 named agents launch with `kimi --agent`; Kimi ACP has no named-agent selector.
+
+AGY keeps authentication and conversation storage inside its isolated profile
+home (`~/.gemini/antigravity-cli`). Run `bash containers/mosaico/run agy-login`
+(or pass `GEMINI_API_KEY`) to authenticate a disposable profile; workspace trust
+for `/workspace` is prewarmed automatically. `mosaico setup --harness agy`
+manages the `"mosaico"` hook group in `~/.gemini/config/hooks.json` and links
+the bundled skill at `~/.gemini/config/skills/mosaico`. Both interactive PTY
+(`agy`) and managed ACP (`agy acp`) support native custom-agent activation via
+`--agent <name>`.
 
 All agent profiles build the current checkout and run
 `mosaico setup --harness <name>` inside the isolated home before launching

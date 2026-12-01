@@ -1,6 +1,11 @@
+#[path = "data_parse.rs"]
+mod parse;
+
 use crate::session_state::SessionState;
 use anyhow::Result;
 use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
+
+pub(in crate::cli) use parse::rows_from_value;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::cli) struct WorkspaceGroup {
@@ -109,7 +114,35 @@ impl SessionRow {
         if input.is_empty() {
             return Some(0);
         }
-        let workspaces = self
+        let matcher = SkimMatcherV2::default().ignore_case();
+        let input_lower = input.to_lowercase();
+        self.fuzzy_score_with(&matcher, input, &input_lower)
+    }
+
+    pub(in crate::cli) fn fuzzy_score_with(
+        &self,
+        matcher: &SkimMatcherV2,
+        input: &str,
+        input_lower: &str,
+    ) -> Option<i64> {
+        if input.is_empty() {
+            return Some(0);
+        }
+        let direct = [
+            (self.handle.as_str(), 4_000),
+            (self.agent.as_str(), 3_000),
+            (self.title.as_str(), 1_000),
+            (self.activity.as_str(), 1_000),
+            (self.host.as_str(), 500),
+            (self.harness.as_str(), 500),
+            (self.cwd.as_deref().unwrap_or_default(), 500),
+            (self.npub.as_str(), 750),
+            (self.pubkey.as_str(), 250),
+        ]
+        .into_iter()
+        .filter_map(|(field, priority)| score_field(matcher, input, input_lower, field, priority))
+        .max();
+        let workspace = self
             .workspaces
             .iter()
             .flat_map(|workspace| {
@@ -123,30 +156,25 @@ impl SessionRow {
                             .flat_map(|channel| [channel.id.as_str(), channel.name.as_str()]),
                     )
             })
-            .collect::<Vec<_>>()
-            .join(" ");
-        [
-            (self.handle.as_str(), 4_000),
-            (self.agent.as_str(), 3_000),
-            (self.title.as_str(), 1_000),
-            (self.activity.as_str(), 1_000),
-            (workspaces.as_str(), 2_000),
-            (self.host.as_str(), 500),
-            (self.harness.as_str(), 500),
-            (self.cwd.as_deref().unwrap_or_default(), 500),
-            (self.npub.as_str(), 750),
-            (self.pubkey.as_str(), 250),
-        ]
-        .into_iter()
-        .filter_map(|(field, priority)| score_field(input, field, priority))
-        .max()
+            .filter_map(|field| score_field(matcher, input, input_lower, field, 2_000))
+            .max();
+        direct.max(workspace)
     }
 }
 
-fn score_field(input: &str, field: &str, priority: i64) -> Option<i64> {
-    let matcher = SkimMatcherV2::default().ignore_case();
+fn score_field(
+    matcher: &SkimMatcherV2,
+    input: &str,
+    input_lower: &str,
+    field: &str,
+    priority: i64,
+) -> Option<i64> {
+    if field.is_empty() {
+        return None;
+    }
     let score = matcher.fuzzy_match(field, input)?;
-    let exact_bonus = i64::from(field.to_lowercase().contains(&input.to_lowercase())) * 10_000;
+    let exact_bonus =
+        i64::from(crate::cli::agents::contains_ignore_case(field, input_lower)) * 10_000;
     Some(score + exact_bonus + priority)
 }
 
@@ -155,130 +183,26 @@ pub(in crate::cli) async fn fetch_sessions() -> Result<Vec<SessionRow>> {
     Ok(rows_from_value(&value))
 }
 
-pub(in crate::cli) fn rows_from_value(value: &serde_json::Value) -> Vec<SessionRow> {
-    let mut rows = value["sessions"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(parse_row)
-        .collect::<Vec<_>>();
-    rows.sort_by(|a, b| {
-        state_rank(b.state)
-            .cmp(&state_rank(a.state))
-            .then_with(|| b.endpoint_live.cmp(&a.endpoint_live))
-            .then_with(|| a.handle.to_lowercase().cmp(&b.handle.to_lowercase()))
-            .then_with(|| a.pubkey.cmp(&b.pubkey))
-    });
-    rows
+pub(in crate::cli) async fn fetch_live_sessions() -> Result<Vec<SessionRow>> {
+    let value = crate::cli::daemon_call_async(
+        "operator_sessions",
+        serde_json::json!({ "running_only": true }),
+    )
+    .await?;
+    Ok(rows_from_value(&value))
 }
 
-fn parse_row(value: &serde_json::Value) -> Option<SessionRow> {
-    let pubkey = value["pubkey"].as_str()?.to_string();
-    let npub = value["npub"].as_str()?.to_string();
-    let endpoint = value.get("endpoint").filter(|value| !value.is_null());
-    let takeover = value.get("takeover").filter(|value| !value.is_null());
-    let (takeover_available, turn_open, takeover_turn_count) = match takeover {
-        Some(takeover) => (
-            true,
-            takeover["turn_open"].as_bool()?,
-            takeover["turn_count"].as_u64()?,
-        ),
-        None => (false, false, 0),
-    };
-    let workspaces = value["workspaces"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(parse_workspace)
-        .collect::<Vec<_>>();
-    let cwd = endpoint
-        .and_then(|endpoint| endpoint["cwd"].as_str())
-        .map(str::to_string)
-        .or_else(|| {
-            workspaces
-                .iter()
-                .find_map(|workspace| workspace.path.clone())
-        });
-    let state = value["state"]
-        .as_str()
-        .and_then(SessionState::parse)
-        .unwrap_or_default();
-    Some(SessionRow {
-        pubkey,
-        npub,
-        handle: value["handle"].as_str().unwrap_or("?").to_string(),
-        agent: value["agent"].as_str().unwrap_or("?").to_string(),
-        workspaces,
-        title: value["title"].as_str().unwrap_or("").to_string(),
-        activity: value["activity"].as_str().unwrap_or("").to_string(),
-        state,
-        state_since: value["state_since"].as_u64().unwrap_or(0),
-        running: value["running"]
-            .as_bool()
-            .unwrap_or(state != SessionState::Offline),
-        resumable: value["resumable"].as_bool().unwrap_or(false),
-        created_at: value["created_at"].as_u64().unwrap_or(0),
-        last_seen: value["last_seen"].as_u64().unwrap_or(0),
-        busy_seconds: value["busy_seconds"].as_u64().unwrap_or(0),
-        turn_started_at: value["turn_started_at"].as_u64().unwrap_or(0),
-        host: value["host"].as_str().unwrap_or("").to_string(),
-        harness: value["harness"].as_str().unwrap_or("").to_string(),
-        pty_id: endpoint
-            .filter(|endpoint| endpoint["attachable"].as_bool().unwrap_or(false))
-            .and_then(|endpoint| endpoint["id"].as_str())
-            .map(str::to_string),
-        endpoint_live: endpoint
-            .and_then(|endpoint| endpoint["live"].as_bool())
-            .unwrap_or(false),
-        endpoint_attachable: endpoint
-            .and_then(|endpoint| endpoint["attachable"].as_bool())
-            .unwrap_or(false),
-        cwd,
-        transport: value["transport"].as_str().unwrap_or("").to_string(),
-        takeover_available,
-        turn_open,
-        turn_count: value["turn_count"].as_u64().unwrap_or(takeover_turn_count),
-        native_outcome: parse_native_outcome(value.get("native_outcome")),
-    })
-}
-
-fn parse_native_outcome(value: Option<&serde_json::Value>) -> Option<NativeOutcomeRow> {
-    let value = value.filter(|value| !value.is_null())?;
-    Some(NativeOutcomeRow {
-        outcome: value["outcome"].as_str()?.to_string(),
-        error_message: value["error_message"].as_str().unwrap_or("").to_string(),
-    })
-}
-
-fn state_rank(state: SessionState) -> u8 {
-    match state {
-        SessionState::Working => 3,
-        SessionState::Idle => 2,
-        SessionState::Suspended => 1,
-        SessionState::Offline => 0,
-    }
-}
-
-fn parse_workspace(value: &serde_json::Value) -> Option<WorkspaceGroup> {
-    Some(WorkspaceGroup {
-        id: value["id"].as_str()?.to_string(),
-        name: value["name"].as_str().unwrap_or("").to_string(),
-        path: value["path"].as_str().map(str::to_string),
-        channels: value["channels"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|channel| {
-                Some(ChannelRef {
-                    id: channel["id"].as_str()?.to_string(),
-                    name: channel["name"].as_str().unwrap_or("").to_string(),
-                })
-            })
-            .collect(),
-    })
+pub(in crate::cli) async fn fetch_sessions_with(
+    client: &mut crate::daemon::client::Client,
+    running_only: bool,
+) -> Result<Vec<SessionRow>> {
+    let value = client
+        .call(
+            "operator_sessions",
+            serde_json::json!({ "running_only": running_only }),
+        )
+        .await?;
+    Ok(rows_from_value(&value))
 }
 
 #[cfg(test)]

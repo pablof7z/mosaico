@@ -38,6 +38,7 @@ fn conflict_selector_is_forwarded_for_daemon_side_realization() {
         ],
         &catalog,
         Some(root.path()),
+        &std::collections::BTreeSet::new(),
     );
     let selection = resolve_from_inventory("writer-codex", &inventory).unwrap();
 

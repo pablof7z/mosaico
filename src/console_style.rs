@@ -14,6 +14,7 @@ pub(crate) fn harness_color_index(harness: Harness) -> u8 {
         Harness::Hermes => 214,
         Harness::Kimi => 135,
         Harness::Pi => 220,
+        Harness::Agy => 39,
         Harness::Unknown => 245,
     }
 }

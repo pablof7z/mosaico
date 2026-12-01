@@ -119,6 +119,7 @@ pub fn supports_native_agent(harness: Harness, transport: Transport) -> bool {
             | (Harness::Opencode, Transport::Pty)
             | (Harness::Hermes, Transport::Pty | Transport::Acp)
             | (Harness::Kimi, Transport::Pty)
+            | (Harness::Agy, Transport::Pty | Transport::Acp)
     )
 }
 

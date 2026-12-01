@@ -1,5 +1,6 @@
 use super::*;
 
+mod agy_install;
 mod context_contracts;
 mod harness_inventory;
 mod pi_install;

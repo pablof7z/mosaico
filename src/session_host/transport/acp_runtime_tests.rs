@@ -52,3 +52,14 @@ fn pi_only_settles_after_all_follow_up_work() {
     rt.note_update("agent_settled", &json!({}));
     assert_eq!(rt.steer_state(), SteerState::Idle);
 }
+
+#[test]
+fn stale_completion_for_other_turn_does_not_clear_active_turn() {
+    let mut rt = AcpRuntime::default();
+    rt.note_update("turn/started", &json!({ "turn": { "id": "turn-2" } }));
+    assert_eq!(rt.steer_state(), SteerState::Ready("turn-2".into()));
+    rt.note_update("turn/completed", &json!({ "turn": { "id": "turn-1" } }));
+    assert_eq!(rt.steer_state(), SteerState::Ready("turn-2".into()));
+    rt.mark_turn_finished();
+    assert_eq!(rt.steer_state(), SteerState::Idle);
+}

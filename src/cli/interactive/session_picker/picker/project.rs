@@ -126,3 +126,41 @@ impl ProjectPicker {
             .map(move |(relative, &index)| (self.offset + relative, &self.options[index]))
     }
 }
+
+impl super::PickerState {
+    pub(super) fn handle_project_key(&mut self, key: crossterm::event::KeyEvent, lines: usize) {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let Some(projects) = self.project_picker.as_mut() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc => self.project_picker = None,
+            KeyCode::Enter => {
+                let project_filter = projects
+                    .visible
+                    .get(projects.cursor)
+                    .and_then(|&index| projects.options[index].id.clone());
+                self.project_picker = None;
+                self.set_project_filter(project_filter);
+            }
+            KeyCode::Up => projects.move_up(),
+            KeyCode::Down => projects.move_down(),
+            KeyCode::Backspace => {
+                projects.query.pop();
+                projects.refilter();
+            }
+            KeyCode::Char(character)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                projects.query.push(character);
+                projects.refilter();
+            }
+            _ => {}
+        }
+        if let Some(projects) = self.project_picker.as_mut() {
+            projects.ensure_visible(lines);
+        }
+    }
+}

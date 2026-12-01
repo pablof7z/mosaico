@@ -22,6 +22,7 @@ backend_command_for_profile() {
     hermes*) echo "hermes" ;;
     kimi*) echo "kimi" ;;
     pi*) echo "pi" ;;
+    agy*) echo "agy" ;;
     opencode-ollama*) echo "opencode-ollama" ;;
     opencode*) echo "opencode" ;;
     *) echo "$1" ;;
@@ -37,6 +38,7 @@ agent_slug_for_profile() {
     hermes*) echo "hermes" ;;
     kimi*) echo "kimi" ;;
     pi*) echo "pi" ;;
+    agy*) echo "agy" ;;
     opencode*) echo "opencode" ;;
     *) echo "$1" ;;
   esac

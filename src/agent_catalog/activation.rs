@@ -17,15 +17,17 @@ pub struct CodexRootConfig {
 pub(super) fn load(profile: &NativeAgentProfile) -> Result<NativeAgentActivation> {
     match profile.harness {
         Harness::Codex => load_codex(profile),
-        Harness::ClaudeCode | Harness::Opencode | Harness::Hermes | Harness::Kimi => {
-            Ok(NativeAgentActivation::NativeSelector {
-                name: if profile.harness == Harness::Kimi {
-                    profile.slug.clone()
-                } else {
-                    native_selector_name(profile)
-                },
-            })
-        }
+        Harness::ClaudeCode
+        | Harness::Opencode
+        | Harness::Hermes
+        | Harness::Kimi
+        | Harness::Agy => Ok(NativeAgentActivation::NativeSelector {
+            name: if matches!(profile.harness, Harness::Kimi | Harness::Agy) {
+                profile.slug.clone()
+            } else {
+                native_selector_name(profile)
+            },
+        }),
         Harness::Grok | Harness::Goose | Harness::Pi | Harness::Unknown => {
             anyhow::bail!(
                 "{} has no native agent activation",

@@ -14,15 +14,18 @@
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 mod attachment_directory;
 mod behavior;
+mod blacklist;
 mod document;
 mod home;
 mod management_key;
 pub(crate) mod mcp_trust;
 pub use behavior::{BoundaryAction, CrossProjectBoundary};
+pub(crate) use blacklist::add_blacklisted_agents;
 pub use harness_detection::detect as detect_available_harnesses;
 #[path = "config/harness_detection.rs"]
 mod harness_detection;
@@ -62,6 +65,8 @@ pub struct Config {
     pub per_session_rooms: bool,
     /// Cooperative guardrails for explicit structured file-tool paths.
     pub cross_project_boundary: CrossProjectBoundary,
+    /// Public agent slugs excluded from Mosaico's available agent inventory.
+    pub blacklisted_agents: BTreeSet<String>,
     /// Shared directory where received chat attachments are materialized.
     pub attachment_receive_directory: PathBuf,
 }
@@ -148,6 +153,7 @@ impl Config {
             mosaico_private_key: raw.mosaico_private_key,
             per_session_rooms: raw.per_session_rooms,
             cross_project_boundary: raw.agents.behavior.cross_project_boundary,
+            blacklisted_agents: blacklist::normalize(raw.agents.blacklist),
             attachment_receive_directory,
         })
     }

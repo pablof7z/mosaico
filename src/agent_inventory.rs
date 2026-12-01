@@ -6,7 +6,7 @@
 
 use crate::agent_catalog::{AgentCatalog, NativeAgentProfile};
 use crate::session::Harness;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -50,6 +50,7 @@ impl AgentInventory {
         installed_harnesses: &[Harness],
         catalog: &AgentCatalog,
         workspace: Option<&Path>,
+        blacklist: &BTreeSet<String>,
     ) -> Self {
         let mut inventory = Self::default();
         let mut configured = BTreeMap::new();
@@ -132,6 +133,11 @@ impl AgentInventory {
             }
         }
         inventory.add_generic_agents(installed_harnesses);
+        if !blacklist.is_empty() {
+            inventory
+                .agents
+                .retain(|agent| !blacklist.contains(&agent.slug));
+        }
         inventory.agents.sort_by(|a, b| a.slug.cmp(&b.slug));
         inventory.failures.sort();
         inventory.failures.dedup();

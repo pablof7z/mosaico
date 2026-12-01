@@ -86,11 +86,66 @@ fn pi_rpc_is_a_driver_of_the_pi_harness() {
 }
 
 #[test]
+fn agy_registers_canonical_pty_and_acp_drivers() {
+    assert_eq!(Harness::Agy.as_str(), "agy");
+    assert_eq!(Harness::Agy.agent_slug(), "agy");
+    assert_eq!(Harness::from_str("agy"), Harness::Agy);
+    assert_eq!(serde_json::to_string(&Harness::Agy).unwrap(), "\"agy\"");
+
+    let pty = driver::lookup(Harness::Agy, Transport::Pty).unwrap();
+    assert_eq!(pty.base_argv, ["agy"]);
+    assert_eq!(pty.resume, ResumeMechanism::AppendFlag("--conversation"));
+    assert_eq!(pty.steer, SteerPrimitive::PtyPaste);
+    assert_eq!(pty.turn, TurnModel::InteractivePty);
+    assert_eq!(pty.profile, ProfileMechanism::CliFlag { flag: "--agent" });
+
+    let acp = driver::lookup(Harness::Agy, Transport::Acp).unwrap();
+    assert_eq!(acp.base_argv, ["agy", "acp"]);
+    assert_eq!(acp.resume, ResumeMechanism::AcpSessionLoad);
+    assert_eq!(acp.steer, SteerPrimitive::None);
+    assert_eq!(acp.turn, TurnModel::RpcTurn);
+    assert_eq!(acp.profile, ProfileMechanism::CliFlag { flag: "--agent" });
+
+    let presets: PresetsConfig = serde_json::from_str(
+        r#"{"fast":{"agy":{"pty":["--model","gemini-2.5-flash"],"acp":["--sandbox"]}}}"#,
+    )
+    .unwrap();
+    let pty_resolved = resolve_with(
+        &presets,
+        Harness::Agy,
+        Transport::Pty,
+        Some("reviewer"),
+        Some("fast"),
+        scratch().path(),
+    )
+    .unwrap();
+    assert_eq!(
+        pty_resolved.base_argv,
+        ["agy", "--model", "gemini-2.5-flash", "--agent", "reviewer"]
+    );
+    let acp_resolved = resolve_with(
+        &presets,
+        Harness::Agy,
+        Transport::Acp,
+        Some("reviewer"),
+        Some("fast"),
+        scratch().path(),
+    )
+    .unwrap();
+    assert_eq!(
+        acp_resolved.base_argv,
+        ["agy", "acp", "--sandbox", "--agent", "reviewer"]
+    );
+}
+
+#[test]
 fn invalid_driver_cells_are_absent() {
     assert!(driver::lookup(Harness::Codex, Transport::Acp).is_none());
     assert!(driver::lookup(Harness::Grok, Transport::AppServer).is_none());
     assert!(driver::lookup(Harness::Pi, Transport::Acp).is_none());
     assert!(driver::lookup(Harness::Pi, Transport::AppServer).is_none());
+    assert!(driver::lookup(Harness::Agy, Transport::AppServer).is_none());
+    assert!(driver::lookup(Harness::Agy, Transport::PiRpc).is_none());
 }
 
 #[test]

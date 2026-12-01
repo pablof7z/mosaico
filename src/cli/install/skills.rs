@@ -1,10 +1,12 @@
 //! Install the bundled runtime skill without depending on a source checkout.
 mod bundle;
+mod fs_ops;
 
-use super::config::{claude_detected, home_dir};
+use super::config::{agy_detected, claude_detected, home_dir};
 use super::{InstallOpts, SkillHealth, SkillHealthState, SkillTargetHealth};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bundle::SKILL_FILES;
+use fs_ops::{link_skill, remove_skill, write_bundled_skill};
 use owo_colors::OwoColorize;
 use std::path::{Path, PathBuf};
 
@@ -32,13 +34,18 @@ fn skill_targets() -> Result<Vec<SkillTarget>> {
         path: agents_skill_path(&home),
         kind: SkillTargetKind::BundledCopy,
     }];
-    let claude = SkillTarget {
-        label: "claude",
-        path: home.join(".claude/skills/mosaico"),
-        kind: SkillTargetKind::AgentsSkillLink,
-    };
-    if claude_detected()? || claude.path.symlink_metadata().is_ok() {
-        targets.push(claude);
+    for (label, rel, detected) in [
+        ("claude", ".claude/skills/mosaico", claude_detected()?),
+        ("agy", ".gemini/config/skills/mosaico", agy_detected()?),
+    ] {
+        let path = home.join(rel);
+        if detected || path.symlink_metadata().is_ok() {
+            targets.push(SkillTarget {
+                label,
+                path,
+                kind: SkillTargetKind::AgentsSkillLink,
+            });
+        }
     }
     Ok(targets)
 }
@@ -243,59 +250,6 @@ fn uninstall_target(target: &SkillTarget, dry_run: bool) -> Result<()> {
     }
     remove_skill(&target.path)?;
     println!("  removed {}", target.path.display());
-    Ok(())
-}
-
-fn write_bundled_skill(target: &Path) -> Result<()> {
-    let parent = target
-        .parent()
-        .context("bundled skill target has no parent directory")?;
-    std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
-    let staging = parent.join(format!(".mosaico.install-{}", std::process::id()));
-    if staging.symlink_metadata().is_ok() {
-        remove_skill(&staging)?;
-    }
-    for (relative, contents) in SKILL_FILES {
-        let path = staging.join(relative);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
-        }
-        std::fs::write(&path, contents).with_context(|| format!("writing {}", path.display()))?;
-    }
-    if target.symlink_metadata().is_ok() {
-        remove_skill(target)?;
-    }
-    std::fs::rename(&staging, target)
-        .with_context(|| format!("installing bundled skill at {}", target.display()))?;
-    Ok(())
-}
-
-fn link_skill(link: &Path, source: &Path) -> Result<()> {
-    if let Some(parent) = link.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    if link.symlink_metadata().is_ok() {
-        remove_skill(link)?;
-    }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(source, link)
-        .with_context(|| format!("linking {} -> {}", link.display(), source.display()))?;
-    #[cfg(not(unix))]
-    anyhow::bail!("skill symlinks are only supported on Unix");
-    Ok(())
-}
-
-fn remove_skill(path: &Path) -> Result<()> {
-    let meta = path
-        .symlink_metadata()
-        .with_context(|| format!("reading {}", path.display()))?;
-    if meta.file_type().is_symlink() || meta.is_file() {
-        std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
-    } else {
-        std::fs::remove_dir_all(path).with_context(|| format!("removing {}", path.display()))?;
-    }
     Ok(())
 }
 

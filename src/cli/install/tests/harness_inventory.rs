@@ -18,7 +18,7 @@ fn installer_lists_every_supported_harness() {
     let bin = temp.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     for executable in [
-        "claude", "codex", "opencode", "grok", "goose", "hermes", "kimi", "pi",
+        "claude", "codex", "opencode", "grok", "goose", "hermes", "kimi", "pi", "agy",
     ] {
         write_executable(&bin.join(executable));
     }
@@ -36,15 +36,16 @@ fn installer_lists_every_supported_harness() {
             "goose",
             "hermes",
             "kimi",
-            "pi"
+            "pi",
+            "agy"
         ]
     );
     assert!(all.iter().all(|harness| harness.detected));
-    assert!(crate::config::detect_available_harnesses()
-        .unwrap()
-        .contains(&crate::session::Harness::Goose));
+    let detected = crate::config::detect_available_harnesses().unwrap();
+    assert!(detected.contains(&crate::session::Harness::Goose));
+    assert!(detected.contains(&crate::session::Harness::Agy));
 
     let selection = resolve_selection(&all, &opts(true, None)).unwrap();
     assert!(selection.skill);
-    assert_eq!(selection.harnesses.len(), 8);
+    assert_eq!(selection.harnesses.len(), 9);
 }

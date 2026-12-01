@@ -38,6 +38,7 @@ impl Default for CrossProjectBoundary {
 #[serde(default)]
 pub(super) struct RawAgents {
     pub(super) behavior: RawBehavior,
+    pub(super) blacklist: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]

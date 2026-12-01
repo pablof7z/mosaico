@@ -44,11 +44,12 @@ an error. Per-session agents are intentionally keyless on disk.
 | `hermes-acp` | `hermes` | `acp` | `MOSAICO_DEV_HERMES_ACP_ARGS_JSON` |
 | `kimi-acp` | `kimi` | `acp` | `MOSAICO_DEV_KIMI_ACP_ARGS_JSON` |
 | `pi-rpc` | `pi` | `pi-rpc` | `MOSAICO_DEV_PI_RPC_ARGS_JSON` |
+| `agy-acp` | `agy` | `acp` | `MOSAICO_DEV_AGY_ACP_ARGS_JSON` |
 
 Default args are `[]`. The override must be a JSON string array. Native profile
-support is driver-specific: Hermes ACP supports `--profile`; Codex app-server
-uses isolated `CODEX_HOME` composition; Claude, Goose, OpenCode, and Kimi ACP
-do not expose a supported named-profile selector.
+support is driver-specific: Hermes ACP supports `--profile`; AGY ACP supports
+`--agent`; Codex app-server uses isolated `CODEX_HOME` composition; Claude,
+Goose, OpenCode, and Kimi ACP do not expose a supported named-profile selector.
 
 ## Smoke before launch
 

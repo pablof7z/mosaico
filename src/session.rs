@@ -20,11 +20,12 @@ pub enum Harness {
     Hermes,
     Kimi,
     Pi,
+    Agy,
     Unknown,
 }
 
 impl Harness {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Opencode,
@@ -33,6 +34,7 @@ impl Harness {
         Self::Hermes,
         Self::Kimi,
         Self::Pi,
+        Self::Agy,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -45,6 +47,7 @@ impl Harness {
             Harness::Hermes => "hermes",
             Harness::Kimi => "kimi",
             Harness::Pi => "pi",
+            Harness::Agy => "agy",
             Harness::Unknown => "unknown",
         }
     }
@@ -60,6 +63,7 @@ impl Harness {
             "hermes" => Harness::Hermes,
             "kimi" => Harness::Kimi,
             "pi" => Harness::Pi,
+            "agy" => Harness::Agy,
             _ => Harness::Unknown,
         }
     }
@@ -75,6 +79,7 @@ impl Harness {
             Harness::Hermes => "hermes",
             Harness::Kimi => "kimi",
             Harness::Pi => "pi",
+            Harness::Agy => "agy",
             Harness::Unknown => "unknown",
         }
     }

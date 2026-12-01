@@ -7,6 +7,9 @@ use std::sync::{
     Arc,
 };
 
+#[path = "tests/agy.rs"]
+mod agy;
+
 struct MismatchedEndpointTransport {
     killed: Arc<AtomicBool>,
 }

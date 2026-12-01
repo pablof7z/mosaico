@@ -1,7 +1,8 @@
-use super::{PickerExit, PickerState};
+use super::{state::PickerTab, PickerExit, PickerState};
 use crate::cli::agents::DeleteScope;
 use crate::cli::interactive::session_picker::HomeChoice;
 use crossterm::event::{KeyCode, KeyEvent};
+use std::collections::BTreeSet;
 
 #[derive(Debug)]
 pub(super) enum PendingDelete {
@@ -20,6 +21,72 @@ impl PickerState {
         if !self.selected_agents.remove(&slug) {
             self.selected_agents.insert(slug);
         }
+    }
+
+    pub(super) fn toggle_select_all_visible(&mut self) {
+        if self.tab != PickerTab::Agents {
+            self.notice = Some("Selection is available on launchable agent rows".into());
+            return;
+        }
+        let visible_slugs = self
+            .visible
+            .iter()
+            .filter_map(|&index| match &self.choices[index] {
+                HomeChoice::Agent(row) => Some(row.slug.clone()),
+                HomeChoice::Session(_) => None,
+            })
+            .collect::<Vec<_>>();
+        if visible_slugs.is_empty() {
+            return;
+        }
+        let all_selected = visible_slugs
+            .iter()
+            .all(|slug| self.selected_agents.contains(slug));
+        if all_selected {
+            for slug in visible_slugs {
+                self.selected_agents.remove(&slug);
+            }
+        } else {
+            self.selected_agents.extend(visible_slugs);
+        }
+    }
+
+    pub(super) fn blacklist_agents(&mut self) -> Option<PickerExit> {
+        if self.tab != PickerTab::Agents {
+            self.notice = Some("Blacklist is available on launchable agent rows".into());
+            return None;
+        }
+        let slugs = if !self.selected_agents.is_empty() {
+            self.choices
+                .iter()
+                .filter_map(|choice| match choice {
+                    HomeChoice::Agent(row) if self.selected_agents.contains(&row.slug) => {
+                        Some(row.slug.clone())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        } else {
+            let index = self.current_agent_index()?;
+            vec![self.agent(index).slug.clone()]
+        };
+        if slugs.is_empty() {
+            return None;
+        }
+        let removed: BTreeSet<&str> = slugs.iter().map(String::as_str).collect();
+        let next_focus = self
+            .visible
+            .iter()
+            .skip(self.cursor.saturating_add(1))
+            .chain(self.visible.iter().take(self.cursor).rev())
+            .find_map(|&index| match &self.choices[index] {
+                HomeChoice::Agent(row) if !removed.contains(row.slug.as_str()) => {
+                    Some(self.choices[index].stable_id())
+                }
+                _ => None,
+            });
+        self.selected_agents.clear();
+        Some(PickerExit::Blacklist { slugs, next_focus })
     }
 
     pub(super) fn begin_delete(&mut self) {

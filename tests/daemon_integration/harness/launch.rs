@@ -22,6 +22,15 @@ case "${1:-forever}" in
       test -n "$id" || continue
       case "$line" in
         *'"method":"session/new"'*) result='{"sessionId":"test-native-session"}' ;;
+        *'"method":"session/load"'*)
+          case "$line" in
+            *'"sessionId":"stale-agy-id"'*)
+              printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32002,"message":"Conversation not found"}}\n' "$id"
+              continue
+              ;;
+            *) result='{}' ;;
+          esac
+          ;;
         *'"method":"session/prompt"'*)
           printf '%s\n' "$line" >> "$MOSAICO_HOME/captured-acp-prompts"
           if [ -n "${GOOSE_MOIM_MESSAGE_FILE:-}" ]; then
@@ -61,7 +70,7 @@ case "${1:-forever}" in
   *) exit 2 ;;
 esac
 "#;
-    for executable in ["opencode", "goose", "kimi", "grok"] {
+    for executable in ["opencode", "goose", "kimi", "grok", "agy"] {
         let shim = bin.join(executable);
         std::fs::write(&shim, body).unwrap();
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();

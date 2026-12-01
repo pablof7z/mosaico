@@ -1,6 +1,8 @@
 use super::*;
 use tempfile::TempDir;
 
+#[path = "tests/agy.rs"]
+mod agy;
 #[path = "tests/codex_named.rs"]
 mod codex_named;
 #[path = "tests/hermes.rs"]

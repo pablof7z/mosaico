@@ -43,11 +43,13 @@ pub(crate) fn local_with_extension(
     published: Option<&Status>,
     extension_delivery_live: bool,
 ) -> PublicPresence {
+    let has_delivery_path = session.is_running()
+        && (extension_delivery_live
+            || crate::session_host::session_has_live_delivery_path(store, session));
     let state = SessionState::classify(
         session.is_running(),
         session.is_working(),
-        extension_delivery_live
-            || crate::session_host::session_has_live_delivery_path(store, session),
+        has_delivery_path,
     );
     let matching = published.filter(|status| status.state == state);
     let title = if session.title.trim().is_empty() {

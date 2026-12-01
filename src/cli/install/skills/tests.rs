@@ -153,7 +153,8 @@ fn health_classifies_missing_stale_and_healthy_owned_copy() {
 fn health_reports_detected_claude_target_separately() {
     let temp = tempfile::tempdir().unwrap();
     write_executable(&temp.path().join(".local/bin/claude"));
-    let _home = EnvGuard::set("HOME", temp.path());
+    let mut env = EnvGuard::set("HOME", temp.path());
+    env.set_var("PATH", "/usr/bin:/bin");
 
     let missing = health().unwrap();
     assert_eq!(missing.targets.len(), 2);
@@ -167,4 +168,42 @@ fn health_reports_detected_claude_target_separately() {
     let partial = health().unwrap();
     assert_eq!(partial.targets[0].state, SkillHealthState::Healthy);
     assert_eq!(partial.targets[1].state, SkillHealthState::Missing);
+}
+
+#[test]
+fn install_links_and_repairs_agy_skill_when_detected() {
+    let temp = tempfile::tempdir().unwrap();
+    write_executable(&temp.path().join(".local/bin/agy"));
+    let mut env = EnvGuard::set("HOME", temp.path());
+    env.set_var("PATH", "/usr/bin:/bin");
+
+    let missing = health().unwrap();
+    assert!(missing
+        .targets
+        .iter()
+        .any(|target| target.label == "agy" && target.state == SkillHealthState::Missing));
+
+    install(&opts(false, false)).unwrap();
+
+    let agents = temp.path().join(".agents/skills/mosaico");
+    let link = temp.path().join(".gemini/config/skills/mosaico");
+    assert!(link.is_symlink());
+    assert_eq!(link.canonicalize().unwrap(), agents.canonicalize().unwrap());
+    assert!(health()
+        .unwrap()
+        .targets
+        .iter()
+        .any(|target| target.label == "agy" && target.state == SkillHealthState::Healthy));
+
+    std::fs::remove_file(&link).unwrap();
+    assert!(health()
+        .unwrap()
+        .targets
+        .iter()
+        .any(|target| target.label == "agy" && target.state == SkillHealthState::Missing));
+    repair().unwrap();
+    assert!(link.is_symlink());
+
+    install(&opts(false, true)).unwrap();
+    assert!(link.symlink_metadata().is_err());
 }

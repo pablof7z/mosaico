@@ -23,6 +23,7 @@ pub(super) struct PickerState {
     pub(super) project_filter: Option<String>,
     pub(super) project_toggle: Option<String>,
     pub(super) project_picker: Option<ProjectPicker>,
+    pub(super) harness_filter: Option<crate::session::Harness>,
     pub(super) notice: Option<String>,
     pub(super) confirmation: Option<confirmation::Confirmation>,
     pub(super) pending_delete: Option<PendingDelete>,
@@ -58,6 +59,7 @@ impl PickerState {
             project_filter: None,
             project_toggle: None,
             project_picker: None,
+            harness_filter: None,
             notice: None,
             confirmation: None,
             pending_delete: None,
@@ -120,8 +122,20 @@ impl PickerState {
             KeyCode::Char(' ') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.toggle_agent_selection()
             }
+            KeyCode::Char('a' | 'A') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.toggle_select_all_visible()
+            }
             KeyCode::Char('d' | 'D') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.begin_delete()
+            }
+            KeyCode::Char('x' | 'X') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                return self.blacklist_agents();
+            }
+            KeyCode::Char('h' | 'H')
+                if self.tab == PickerTab::Agents
+                    && key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                self.cycle_harness_filter();
             }
             KeyCode::Char('p' | 'P')
                 if self.tab == PickerTab::Sessions
@@ -203,41 +217,6 @@ impl PickerState {
             "This session has no live attachable terminal".into()
         });
         None
-    }
-
-    fn handle_project_key(&mut self, key: KeyEvent, lines: usize) {
-        let Some(projects) = self.project_picker.as_mut() else {
-            return;
-        };
-        match key.code {
-            KeyCode::Esc => self.project_picker = None,
-            KeyCode::Enter => {
-                let project_filter = projects
-                    .visible
-                    .get(projects.cursor)
-                    .and_then(|&index| projects.options[index].id.clone());
-                self.project_picker = None;
-                self.set_project_filter(project_filter);
-            }
-            KeyCode::Up => projects.move_up(),
-            KeyCode::Down => projects.move_down(),
-            KeyCode::Backspace => {
-                projects.query.pop();
-                projects.refilter();
-            }
-            KeyCode::Char(character)
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                projects.query.push(character);
-                projects.refilter();
-            }
-            _ => {}
-        }
-        if let Some(projects) = self.project_picker.as_mut() {
-            projects.ensure_visible(lines);
-        }
     }
 
     pub(super) fn current_choice(&self) -> Option<usize> {

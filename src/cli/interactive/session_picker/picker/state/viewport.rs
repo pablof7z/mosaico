@@ -68,7 +68,14 @@ impl PickerState {
                 {
                     (sessions + 1, agents)
                 }
-                HomeChoice::Agent(_) => (sessions, agents + 1),
+                HomeChoice::Agent(row)
+                    if self
+                        .harness_filter
+                        .is_none_or(|harness| row.harness == harness) =>
+                {
+                    (sessions, agents + 1)
+                }
+                HomeChoice::Agent(_) => (sessions, agents),
                 HomeChoice::Session(_) => (sessions, agents),
             })
     }

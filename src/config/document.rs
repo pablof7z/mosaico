@@ -25,5 +25,7 @@ pub(super) fn write_pretty(path: &Path, root: &Value) -> Result<()> {
         super::ensure_dir(parent)?;
     }
     let pretty = serde_json::to_string_pretty(root).context("serializing config json")?;
-    std::fs::write(path, pretty).with_context(|| format!("writing {}", path.display()))
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    std::fs::write(&tmp, pretty).with_context(|| format!("writing {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("renaming into {}", path.display()))
 }

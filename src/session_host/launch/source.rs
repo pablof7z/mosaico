@@ -48,8 +48,14 @@ pub(super) fn resolve_agent_source(
     let home = crate::config::mosaico_home();
     let catalog = state.agent_catalog();
     let installed = state.installed_harnesses();
-    let inventory =
-        crate::agent_inventory::AgentInventory::build(&home, &installed, &catalog, Some(workspace));
+    let blacklist = state.config().blacklisted_agents;
+    let inventory = crate::agent_inventory::AgentInventory::build(
+        &home,
+        &installed,
+        &catalog,
+        Some(workspace),
+        &blacklist,
+    );
     let Some(selected) = inventory.find(selector).cloned() else {
         let choices = inventory.profile_choices(selector);
         if choices.is_empty() {
@@ -140,48 +146,17 @@ pub(super) fn resolve_agent_source(
     )
 }
 
-/// Resolve only the harness-owned resume policy. A resumed
-/// session's logical agent and signer come from its persisted session row, not
-/// from the current agent inventory, so stale or removed profile bindings
-/// cannot silently change its identity.
+#[path = "source/resume.rs"]
+mod resume;
+pub(super) use resume::resolve_harness_source_with_catalog;
+
 pub(super) fn resolve_harness_source(
     harness: crate::session::Harness,
     slug: &str,
     admitted_transport: Option<&str>,
     intent: LaunchIntent,
 ) -> Result<ResolvedSource> {
-    let home = crate::config::mosaico_home();
-    let transport = match intent {
-        LaunchIntent::Interactive => desired_transport(harness, intent, false, false)?,
-        LaunchIntent::Managed => admitted_transport
-            .and_then(transport_from_str)
-            .filter(|transport| crate::harness::driver::lookup(harness, *transport).is_some())
-            .map(Ok)
-            .unwrap_or_else(|| desired_transport(harness, intent, false, false))?,
-    };
-    let preset = if crate::identity::is_configured(&home, slug) {
-        let config = crate::identity::agent_launch_config(&home, slug)?;
-        anyhow::ensure!(
-            config.harness == harness.as_str(),
-            "agent {slug:?} is configured for harness {:?}, not {}",
-            config.harness,
-            harness.as_str()
-        );
-        config.preset
-    } else {
-        None
-    };
-    let identity = crate::identity::AgentIdentity::per_session(slug, harness.as_str());
-    finish_source(
-        &home,
-        harness,
-        transport,
-        None,
-        preset.as_deref(),
-        None,
-        identity,
-        slug,
-    )
+    resolve_harness_source_with_catalog(harness, slug, admitted_transport, intent, None, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -246,7 +221,8 @@ fn desired_transport(
             crate::session::Harness::ClaudeCode
             | crate::session::Harness::Opencode
             | crate::session::Harness::Hermes
-            | crate::session::Harness::Kimi => [Some(Transport::Acp), Some(Transport::Pty)],
+            | crate::session::Harness::Kimi
+            | crate::session::Harness::Agy => [Some(Transport::Acp), Some(Transport::Pty)],
             crate::session::Harness::Grok => [Some(Transport::Pty), None],
             crate::session::Harness::Goose => [Some(Transport::Acp), None],
             crate::session::Harness::Pi => [Some(Transport::PiRpc), Some(Transport::Pty)],

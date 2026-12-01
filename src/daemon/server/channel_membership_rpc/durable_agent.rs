@@ -9,6 +9,9 @@ pub(in crate::daemon::server) fn running_durable_session(
     state: &Arc<DaemonState>,
     slug: &str,
 ) -> Option<crate::state::Session> {
+    if state.config().blacklisted_agents.contains(slug) {
+        return None;
+    }
     let home = crate::config::mosaico_home();
     let pubkey = crate::identity::keystore_entries(&home)
         .into_iter()

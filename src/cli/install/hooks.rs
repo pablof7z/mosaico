@@ -96,6 +96,7 @@ pub fn is_installed(h: &Harness) -> bool {
         "goose" => super::goose::is_installed(h),
         "hermes" => super::hermes::is_installed(h),
         "kimi" => super::kimi::is_installed(h),
+        "agy" => super::agy::is_installed(h),
         _ => false,
     }
 }
