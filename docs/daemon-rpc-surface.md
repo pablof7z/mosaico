@@ -70,10 +70,10 @@ valid public agent slugs (`[A-Za-z0-9._-]`); unknown or wrongly typed fields are
 rejected. Atomically merges the slugs into `config.json` under
 `agents.blacklist` (sorted and deduplicated, preserving all unrelated fields),
 synchronously updates the daemon's live config snapshot before returning, and
-schedules a backend profile refresh when the live blacklist changes. Existing agent files on
-disk and live/resumable sessions are left untouched. To restore a blacklisted
-agent, remove its slug from `agents.blacklist` in `config.json` (live-reloaded
-by the daemon).
+schedules a backend profile refresh when the live blacklist changes. Existing
+agent files and live or resumable sessions are preserved. To restore a
+blacklisted agent, remove its slug from `agents.blacklist` in `config.json`.
+The daemon reloads the file automatically.
 
 ### `agent_save`
 ```jsonc

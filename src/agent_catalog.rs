@@ -135,10 +135,15 @@ impl AgentCatalog {
             }
         }
 
+        let native_roles = selected
+            .values()
+            .filter(|profile| profile.harness != Harness::Pi)
+            .map(|profile| profile.slug.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
         let mut grouped = BTreeMap::<String, Vec<NativeAgentProfile>>::new();
         for profile in selected.values() {
             grouped
-                .entry(role_slug(profile, &selected).to_string())
+                .entry(role_slug(profile, &native_roles).to_string())
                 .or_default()
                 .push(profile.clone());
         }
@@ -218,14 +223,11 @@ impl AgentCatalog {
 
 fn role_slug<'a>(
     profile: &'a NativeAgentProfile,
-    selected: &BTreeMap<(String, String), NativeAgentProfile>,
+    native_roles: &std::collections::BTreeSet<&str>,
 ) -> &'a str {
     if profile.harness == Harness::Pi {
         if let Some(base) = profile.slug.strip_suffix("-pi") {
-            if selected
-                .values()
-                .any(|other| other.harness != Harness::Pi && other.slug == base)
-            {
+            if native_roles.contains(base) {
                 return base;
             }
         }

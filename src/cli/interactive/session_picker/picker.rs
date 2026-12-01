@@ -97,6 +97,7 @@ pub(super) async fn select(
     let mut state = PickerState::new(choices, initial_focus, initial_tab)
         .with_project_filter(initial_project_filter.map(str::to_owned))
         .with_harness_filter(*harness_filter);
+    state.focus(initial_focus);
     let mut last_area = Rect::new(0, 0, 0, height);
     let interaction = interaction_loop(&mut terminal, &mut state, &mut last_area).await;
     let cleanup = cleanup_terminal(&mut terminal, last_area);

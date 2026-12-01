@@ -1,3 +1,4 @@
+use super::scope::AgyScopeRejection;
 use super::*;
 
 fn none_env(_: &str) -> Option<String> {

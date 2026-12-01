@@ -79,3 +79,25 @@ fn inventory_projects_pi_profiles_as_launchable_pi_agents() {
         crate::agent_inventory::AgentSource::DetectedProfile { .. }
     ));
 }
+
+#[test]
+fn workspace_role_groups_only_the_native_profiles_available_there() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    write(&home.path().join(".pi/reviewer/settings.json"), "{}");
+    write(
+        &workspace.path().join(".codex/agents/reviewer.toml"),
+        "name='reviewer'\ndescription='Review code'\ndeveloper_instructions='Review carefully'",
+    );
+    let catalog =
+        AgentCatalog::discover(&roots(home.path()), &[workspace.path().to_path_buf()]).unwrap();
+
+    let global = catalog.capabilities(None);
+    assert_eq!(global.len(), 1);
+    assert_eq!(global[0].slug, "reviewer-pi");
+
+    let scoped = catalog.capabilities(Some(workspace.path()));
+    assert_eq!(scoped.len(), 1);
+    assert_eq!(scoped[0].slug, "reviewer");
+    assert_eq!(scoped[0].profiles.len(), 2);
+}

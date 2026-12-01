@@ -69,14 +69,18 @@ impl PickerState {
             offset: 0,
         };
         state.refilter();
-        if let Some(initial_focus) = initial_focus {
-            state.cursor = state
-                .visible
-                .iter()
-                .position(|&index| state.choices[index].stable_id() == initial_focus)
-                .unwrap_or(0);
-        }
+        state.focus(initial_focus);
         state
+    }
+
+    pub(super) fn focus(&mut self, stable_id: Option<&str>) {
+        self.cursor = stable_id
+            .and_then(|id| {
+                self.visible
+                    .iter()
+                    .position(|&index| self.choices[index].stable_id() == id)
+            })
+            .unwrap_or(0);
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent, lines: usize) -> Option<PickerExit> {
