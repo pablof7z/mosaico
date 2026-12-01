@@ -4,6 +4,8 @@
 //! The litmus test for the provider seam: everything here is what mosaico
 //! *means*, never how it travels.
 
+pub(crate) mod read_model;
+
 /// A remote observer treats a presence lease as live through this TTL.
 pub const PRESENCE_LEASE_TTL_SECS: u64 = 90;
 

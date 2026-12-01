@@ -88,6 +88,7 @@ pub(crate) fn assemble_turn_check(
     // as the old early-return did (no delta, no mentions, no warnings → None).
     let inputs = {
         let s = store.lock().expect("store mutex poisoned");
+        let headless = crate::session_host::session_is_headless(&s, rec);
         capture_inputs(
             &s,
             &FabricContextInput {
@@ -104,6 +105,7 @@ pub(crate) fn assemble_turn_check(
                 local_host: self_host,
                 forced_messages: &forced,
                 warnings: &warnings,
+                headless,
                 extension_delivery_live,
                 force: false,
             },

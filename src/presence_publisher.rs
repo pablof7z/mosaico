@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use nostr::key::Keys;
 use tokio::sync::mpsc;
 
-use crate::fabric::provider::{ConfirmedGroupScope, Nip29Provider};
+use crate::fabric_provider::{ConfirmedGroupScope, Nip29Provider};
 use crate::reconcile::{StatusOutcome, StatusReconciler};
 use crate::state::Store;
 

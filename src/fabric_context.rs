@@ -66,6 +66,8 @@ pub(crate) struct FabricContextInput<'a> {
     pub(crate) local_host: &'a str,
     pub(crate) forced_messages: &'a [FabricMessageSeed],
     pub(crate) warnings: &'a [String],
+    /// Whether ordinary session output currently has no visible presentation surface.
+    pub(crate) headless: bool,
     /// A native extension's active daemon delivery lease is a real return path
     /// even though it is not a process-hosting transport locator.
     pub(crate) extension_delivery_live: bool,
@@ -182,12 +184,14 @@ fn root_input<'a>(
         local_host,
         forced_messages: &[],
         warnings: &[],
+        headless: false,
         extension_delivery_live: false,
         force: true,
     }
 }
 
 /// The full agent-facing snapshot from the current current NIP-29 views.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_full_session_state(
     store: &Store,
     session: &Session,
@@ -195,6 +199,7 @@ pub(crate) fn render_full_session_state(
     backend_pubkey: &str,
     local_host: &str,
     now: u64,
+    headless: bool,
     extension_delivery_live: bool,
 ) -> anyhow::Result<String> {
     let (view, _) = derive_view_with_inputs(
@@ -210,6 +215,7 @@ pub(crate) fn render_full_session_state(
             local_host,
             forced_messages: &[],
             warnings: &[],
+            headless,
             extension_delivery_live,
             force: true,
         },

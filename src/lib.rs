@@ -48,6 +48,7 @@ pub(crate) mod workspace;
 pub mod cli;
 pub mod daemon;
 pub mod fabric;
+pub(crate) mod fabric_provider;
 mod presence_publisher;
 pub mod pty;
 mod reconcile;
@@ -63,5 +64,7 @@ mod who_aggregation;
 mod who_snapshot;
 mod worktree_branch;
 
+#[cfg(test)]
+mod architecture_tests;
 #[cfg(test)]
 pub(crate) mod test_env;

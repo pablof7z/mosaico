@@ -78,7 +78,7 @@ impl Nip29Provider {
     /// Croissant derives this reverse projection from the accepted child 9007;
     /// clients only verify relay truth and never race replacement-style parent
     /// metadata writes of their own.
-    pub(in crate::fabric::provider) async fn confirm_parent_lists_child(
+    pub(in crate::fabric_provider) async fn confirm_parent_lists_child(
         &self,
         parent_h: &str,
         child_h: &str,

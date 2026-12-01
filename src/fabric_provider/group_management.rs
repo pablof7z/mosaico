@@ -9,7 +9,7 @@ mod roles;
 mod topology;
 
 impl Nip29Provider {
-    pub(in crate::fabric::provider) async fn try_grant_admins_via_user_nsec(
+    pub(in crate::fabric_provider) async fn try_grant_admins_via_user_nsec(
         &self,
         group: &str,
         pubkeys: &[String],

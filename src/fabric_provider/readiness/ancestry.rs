@@ -2,7 +2,7 @@ use super::{ensure_channel_ready_inner, ChannelCtx, ChannelGate, Nip29Provider};
 use crate::fabric::nip29::readiness::ChannelReadinessError;
 use nostr::key::Keys;
 
-pub(in crate::fabric::provider) async fn stored_parent_hint(
+pub(in crate::fabric_provider) async fn stored_parent_hint(
     provider: &Nip29Provider,
     channel: &str,
 ) -> anyhow::Result<Option<String>> {

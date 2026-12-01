@@ -11,6 +11,7 @@ mod publish_gate;
 mod reactions;
 mod readiness;
 
+pub(crate) use decoding::ProductDecode;
 pub(crate) use publish_gate::{ConfirmedGroupScope, PublishScopeUnverified};
 
 use std::collections::BTreeSet;
@@ -27,8 +28,6 @@ use crate::fabric::nip29::wire::Nip29WireCodec;
 use crate::fabric::NostrEventCodec;
 use crate::nostr_runtime::NostrRuntime;
 use crate::state::Store;
-
-pub const FABRIC: &str = "nip29";
 
 /// NIP-29 product semantics. Transport remains in [`NostrRuntime`].
 pub struct Nip29Provider {
@@ -80,14 +79,6 @@ impl Nip29Provider {
             readiness: Arc::new(ChannelReadiness::default()),
             rebuilder: Mutex::new(None),
         }
-    }
-
-    pub fn name(&self) -> &'static str {
-        FABRIC
-    }
-
-    pub fn encode(&self, event: &DomainEvent) -> Result<EventBuilder> {
-        self.wire.encode(event)
     }
 
     pub fn decode(&self, event: &nostr::event::Event) -> Option<DomainEvent> {
@@ -293,7 +284,7 @@ impl Nip29Provider {
         }
     }
 
-    pub(in crate::fabric::provider) fn with_store<R>(&self, f: impl FnOnce(&Store) -> R) -> R {
+    pub(in crate::fabric_provider) fn with_store<R>(&self, f: impl FnOnce(&Store) -> R) -> R {
         let store = self.store.lock().expect("store mutex poisoned");
         f(&store)
     }

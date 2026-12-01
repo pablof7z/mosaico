@@ -8,9 +8,9 @@
 
 use nostr::prelude::Event;
 
+use crate::domain::read_model::{Message, MessageRecipient, Profile, RelayEvent, Status};
 use crate::domain::{DomainEvent, Reaction};
 use crate::fabric::nip29::wire::{KIND_CHAT, KIND_PROFILE, KIND_REACTION, KIND_STATUS};
-use crate::state::{Message, MessageRecipient, Profile, RelayEvent, Status};
 
 #[derive(Clone)]
 pub(crate) struct MessageProjection {
@@ -185,7 +185,7 @@ pub(super) fn profile_from_event(event: &Event) -> Option<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::RelayEvent;
+    use crate::domain::read_model::RelayEvent;
 
     fn relay(
         id: &str,

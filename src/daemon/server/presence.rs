@@ -7,7 +7,7 @@ pub(crate) async fn reconcile_generation(
     pubkey: &str,
     generation: u64,
     trigger: &'static str,
-    confirmed_scope: Option<crate::fabric::provider::ConfirmedGroupScope>,
+    confirmed_scope: Option<crate::fabric_provider::ConfirmedGroupScope>,
 ) {
     let session = match state.with_store(|store| store.get_session(pubkey)) {
         Ok(Some(session)) => session,
@@ -52,7 +52,7 @@ pub(crate) async fn reassert_generation(
     pubkey: &str,
     generation: u64,
     trigger: &'static str,
-    confirmed_scope: Option<crate::fabric::provider::ConfirmedGroupScope>,
+    confirmed_scope: Option<crate::fabric_provider::ConfirmedGroupScope>,
 ) {
     let session = match state.with_store(|store| store.get_session(pubkey)) {
         Ok(Some(session)) if session.runtime_generation == generation && session.is_running() => {

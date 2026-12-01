@@ -218,7 +218,7 @@ pub(in crate::daemon::server) async fn rpc_channel_leave(
         rec.runtime_generation,
         "channel_left",
         Some(
-            crate::fabric::provider::ConfirmedGroupScope::from_confirmed_removal(
+            crate::fabric_provider::ConfirmedGroupScope::from_confirmed_removal(
                 &channel,
                 &rec.pubkey,
             ),

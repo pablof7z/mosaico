@@ -7,7 +7,7 @@ use super::tail_event::TailEvent;
 use super::{socket_path, store_path};
 use crate::config::{self, Config};
 use crate::domain::{ChatMessage, DomainEvent};
-use crate::fabric::provider::Nip29Provider;
+use crate::fabric_provider::Nip29Provider;
 use crate::identity;
 use crate::runtime::{self, EngineParams};
 use crate::session::Harness;

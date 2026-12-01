@@ -15,6 +15,7 @@ pub(in crate::daemon::server) fn rpc_my_session(
     let host = state.host().clone();
     let backend_pubkey = state.backend_pubkey();
     let fabric = state.with_store(|store| {
+        let headless = crate::session_host::session_is_headless(store, &rec);
         crate::fabric_context::render_full_session_state(
             store,
             &rec,
@@ -22,6 +23,7 @@ pub(in crate::daemon::server) fn rpc_my_session(
             &backend_pubkey,
             &host,
             now_secs(),
+            headless,
             super::session_delivery::extension_delivery_live(state, &rec),
         )
     })?;

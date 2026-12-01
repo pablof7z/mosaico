@@ -1,5 +1,5 @@
 use super::*;
-use crate::fabric::provider::ConfirmedGroupScope;
+use crate::fabric_provider::ConfirmedGroupScope;
 use crate::state::ConfirmedAdmissionCommit;
 
 mod repair;

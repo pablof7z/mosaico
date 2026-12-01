@@ -3,7 +3,7 @@
 //! exclusively through [`crate::reconcile::status`] and relay-acknowledged provider writes.
 
 use crate::domain::{DomainEvent, Profile};
-use crate::fabric::provider::Nip29Provider;
+use crate::fabric_provider::Nip29Provider;
 use crate::presence_publisher::{drive, DriveMeta};
 use crate::state::{Session, Store};
 use crate::util::now_secs;

@@ -5,7 +5,7 @@ use nostr::key::Keys;
 
 use super::{PendingPublishJobs, StatusOutcome};
 use crate::domain::Status;
-use crate::fabric::provider::{ConfirmedGroupScope, Nip29Provider};
+use crate::fabric_provider::{ConfirmedGroupScope, Nip29Provider};
 use crate::reconcile::StatusEffect;
 use crate::state::Store;
 
@@ -58,7 +58,7 @@ pub(super) async fn apply_status_effects(
                         .expect("presence publish queue poisoned")
                         .supersedes(&status.agent.pubkey, outcome.revision);
                     let unverified = error
-                        .downcast_ref::<crate::fabric::provider::PublishScopeUnverified>()
+                        .downcast_ref::<crate::fabric_provider::PublishScopeUnverified>()
                         .is_some();
                     match on_failure(unverified, superseded, attempt, prior_deferrals) {
                         FailureAction::Retry => tokio::time::sleep(RETRY_DELAY).await,

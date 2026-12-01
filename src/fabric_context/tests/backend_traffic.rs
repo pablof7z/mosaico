@@ -39,6 +39,7 @@ fn backend_pubkey_excluded_from_roster_without_a_current_profile() {
             local_host: "laptop",
             forced_messages: &[],
             warnings: &[],
+            headless: false,
             extension_delivery_live: false,
             force: true,
         };
@@ -54,6 +55,7 @@ fn backend_pubkey_excluded_from_roster_without_a_current_profile() {
             local_host: "laptop",
             forced_messages: &[],
             warnings: &[],
+            headless: false,
             extension_delivery_live: false,
             force: true,
         };
@@ -130,6 +132,7 @@ fn backend_traffic_excluded_from_chatter() {
             local_host: "laptop",
             forced_messages: &[],
             warnings: &[],
+            headless: false,
             extension_delivery_live: false,
             force: false,
         };
@@ -145,6 +148,7 @@ fn backend_traffic_excluded_from_chatter() {
             local_host: "laptop",
             forced_messages: &[],
             warnings: &[],
+            headless: false,
             extension_delivery_live: false,
             force: false,
         };

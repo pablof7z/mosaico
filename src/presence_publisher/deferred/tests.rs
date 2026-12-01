@@ -123,7 +123,7 @@ async fn a_requeue_never_publishes_a_parked_status_over_a_newer_one_in_flight() 
 
 #[tokio::test]
 async fn a_group_change_requeues_a_parked_status() {
-    use crate::fabric::provider::Nip29Provider;
+    use crate::fabric_provider::Nip29Provider;
     use nostr::prelude::{EventBuilder, FinalizeEvent, Kind, Tag};
 
     let provider = Arc::new(Nip29Provider::new(
@@ -174,7 +174,7 @@ async fn a_group_change_requeues_a_parked_status() {
 /// example one that landed while a previous requeue was running).
 #[tokio::test(start_paused = true)]
 async fn a_parked_status_is_retried_without_a_group_change() {
-    use crate::fabric::provider::Nip29Provider;
+    use crate::fabric_provider::Nip29Provider;
 
     let provider = Arc::new(Nip29Provider::new(
         Arc::new(crate::nostr_runtime::NostrRuntime::new("wss://relay.invalid").unwrap()),

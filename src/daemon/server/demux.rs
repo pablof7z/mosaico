@@ -166,7 +166,7 @@ fn dispatch_inbound(state: &Arc<DaemonState>, event: &Event, first_arrival: bool
 fn finish_incoming(
     state: &Arc<DaemonState>,
     event: &Event,
-    decoded: crate::fabric::ProductDecode,
+    decoded: crate::fabric_provider::ProductDecode,
     now: u64,
     first_arrival: bool,
 ) {

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn required(decoded: &crate::fabric::ProductDecode) -> bool {
+pub(super) fn required(decoded: &crate::fabric_provider::ProductDecode) -> bool {
     matches!(
         decoded.tail.as_ref(),
         Some(DomainEvent::ChatMessage(chat)) if !chat.attachments.is_empty()
@@ -9,7 +9,7 @@ pub(super) fn required(decoded: &crate::fabric::ProductDecode) -> bool {
 
 pub(super) async fn materialize(
     state: &Arc<DaemonState>,
-    decoded: &crate::fabric::ProductDecode,
+    decoded: &crate::fabric_provider::ProductDecode,
     event: &Event,
 ) {
     let Some(DomainEvent::ChatMessage(chat)) = decoded.tail.as_ref() else {

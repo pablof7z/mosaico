@@ -20,7 +20,7 @@ impl Nip29Provider {
         .is_ok()
     }
 
-    pub(in crate::fabric::provider) async fn nip29_create_root_outcome(
+    pub(in crate::fabric_provider) async fn nip29_create_root_outcome(
         &self,
         group: &str,
         keys: &Keys,
@@ -37,7 +37,7 @@ impl Nip29Provider {
         }
     }
 
-    pub(in crate::fabric::provider) async fn nip29_create_subgroup_outcome(
+    pub(in crate::fabric_provider) async fn nip29_create_subgroup_outcome(
         &self,
         child: &str,
         name: &str,

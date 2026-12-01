@@ -12,7 +12,7 @@
 //! instead of a raw pubkey: their slug never rides the wire, so the only way to
 //! learn it is their `kind:0`.
 
-use crate::fabric::provider::Nip29Provider;
+use crate::fabric_provider::Nip29Provider;
 use crate::state::Store;
 use crate::util::pubkey_short;
 use nostr::key::PublicKey;

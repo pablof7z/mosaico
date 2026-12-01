@@ -11,7 +11,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use super::{PendingPublishJobs, PresencePublisher, PublishJob};
-use crate::fabric::provider::Nip29Provider;
+use crate::fabric_provider::Nip29Provider;
 
 /// Retry parked statuses at least this often even without a group change,
 /// and follow a provider replaced by configuration reload.

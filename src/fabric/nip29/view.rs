@@ -9,9 +9,9 @@ use std::sync::{Arc, RwLock};
 use nostr::prelude::Event;
 use tokio::sync::watch;
 
+use crate::domain::read_model::{Profile, RelayEvent, Status};
 use crate::group_projection::GroupProjection;
 use crate::group_snapshot::{decode_snapshots, GroupAvailability, GroupSnapshot};
-use crate::state::{Profile, RelayEvent, Status};
 
 #[path = "view/decode.rs"]
 mod decode;
