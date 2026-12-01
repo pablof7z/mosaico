@@ -1,20 +1,18 @@
 use super::*;
 
-mod advisory;
 pub(crate) mod bootstrap;
 mod channel_ready;
 mod effects;
 mod joined_channels;
 mod params;
 mod replacement;
-mod reservation;
 mod runtime;
 
 pub(crate) use bootstrap::bootstrap_hosted_session_start;
+use effects::ChannelReadyIntent;
 use params::SessionStartParams;
-pub(in crate::daemon::server) use reservation::rpc_session_start;
 
-pub(super) async fn rpc_session_start_inner(
+pub(in crate::daemon::server) async fn rpc_session_start(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
     progress: Option<InitProgress>,
@@ -170,24 +168,12 @@ pub(super) async fn rpc_session_start_inner(
     })?;
     retire_reclaimed_profile(state, reclaimed_pubkey.as_deref())?;
 
-    let request = advisory::SessionStartRequest {
-        pubkey: pubkey.clone(),
-        channel_h: channel.clone(),
-        rel_cwd: rel_cwd.clone(),
-        room_parent,
-        readiness_parent: (!readiness_parent.is_empty()).then_some(readiness_parent.clone()),
-        channel_provision_name,
-        watch_pid: p.watch_pid,
-        ring_doorbell: p.pty_session.is_some(),
-        already_running,
-    };
-    let plan = advisory::plan(&request);
     let joined = joined_channels::record(state, &pubkey, channel.clone(), p.channels, now)?;
 
-    if plan.ring_doorbell {
+    if p.pty_session.is_some() {
         crate::session_host::ring_doorbells(state.clone());
     }
-    if plan.reassert {
+    if already_running {
         if let Some(guard) = reservation.as_mut() {
             guard.disarm();
         }
@@ -198,13 +184,37 @@ pub(super) async fn rpc_session_start_inner(
         .with_store(|store| store.get_session(&pubkey))?
         .map(|session| session.lifecycle_epoch)
         .context("reserved session disappeared before channel readiness")?;
-    effects::schedule_channel_ready(
-        state.clone(),
-        pubkey.clone(),
+    let engine = engine_params_for(
+        &state.config(),
+        prepared.identity,
+        prepared.keys,
         runtime_generation,
-        lifecycle_epoch,
-        plan.channel_ready,
+        &work_root,
+        &rel_cwd,
+        p.dispatch_event.filter(|value| !value.is_empty()),
+        p.watch_pid,
     );
+    progress_emit(&progress, "engine", "starting session engine");
+    spawn_session(state, engine).await?;
+
+    if let Some(guard) = reservation.as_mut() {
+        guard.disarm();
+    }
+    if !channel.is_empty() {
+        effects::schedule_channel_ready(
+            state.clone(),
+            pubkey.clone(),
+            runtime_generation,
+            lifecycle_epoch,
+            ChannelReadyIntent {
+                channel_h: channel.clone(),
+                room_parent,
+                readiness_parent: (!readiness_parent.is_empty()).then_some(readiness_parent),
+                name: channel_provision_name,
+                pubkey: pubkey.clone(),
+            },
+        );
+    }
     joined_channels::schedule_admission(
         state.clone(),
         pubkey.clone(),
@@ -213,35 +223,14 @@ pub(super) async fn rpc_session_start_inner(
         &joined,
         &channel,
     );
-
-    let spawn = plan
-        .spawn
-        .context("session_start advisory plan did not include spawn intent")?;
-    let engine = engine_params_for(
-        &state.config(),
-        prepared.identity,
-        prepared.keys,
-        runtime_generation,
-        &work_root,
-        &spawn.rel_cwd,
-        p.dispatch_event.filter(|value| !value.is_empty()),
-        spawn.watch_pid,
-    );
-    progress_emit(&progress, "engine", "starting session engine");
-    spawn_session(state, engine).await?;
-    if plan.emit_tail {
-        state.emit_tail(TailEvent::Sess {
-            ts: now_secs(),
-            channel: channel.clone(),
-            agent: p.agent,
-            session: pubkey.clone(),
-            state: "start".into(),
-            rel_cwd,
-        });
-    }
-    if let Some(guard) = reservation.as_mut() {
-        guard.disarm();
-    }
+    state.emit_tail(TailEvent::Sess {
+        ts: now_secs(),
+        channel: channel.clone(),
+        agent: p.agent,
+        session: pubkey.clone(),
+        state: "start".into(),
+        rel_cwd,
+    });
     Ok(serde_json::json!({ "pubkey": pubkey }))
 }
 fn resolve_start_channel(

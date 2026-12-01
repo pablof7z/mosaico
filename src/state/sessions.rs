@@ -300,6 +300,120 @@ impl Store {
             None => Ok(false),
         }
     }
+
+    /// Persist the caller-declared title used by local and relay status views.
+    pub fn set_session_title(&self, pubkey: &str, title: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET title=?2 WHERE pubkey=?1",
+            params![pubkey, title],
+        )?;
+        Ok(())
+    }
+
+    /// Advance the awareness cursor only if the caller still owns the value it read.
+    pub fn advance_cursor_if_current(
+        &self,
+        pubkey: &str,
+        expected: u64,
+        seen_cursor: u64,
+    ) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE sessions SET seen_cursor=?3 WHERE pubkey=?1 AND seen_cursor=?2",
+            params![pubkey, expected, seen_cursor],
+        )? == 1)
+    }
+
+    /// Claim a notice code exactly once for one runtime generation.
+    pub(crate) fn claim_session_notice(
+        &self,
+        pubkey: &str,
+        runtime_generation: u64,
+        code: &str,
+        shown_at: u64,
+    ) -> Result<bool> {
+        if pubkey.is_empty() || runtime_generation == 0 || code.is_empty() {
+            anyhow::bail!("session notice requires pubkey, generation, and code");
+        }
+        Ok(self.conn.execute(
+            "INSERT OR IGNORE INTO session_notice
+                 (pubkey, runtime_generation, code, shown_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![pubkey, runtime_generation, code, shown_at],
+        )? == 1)
+    }
+
+    /// Local sessions that carry an agent slug, without loading full rows.
+    pub(crate) fn list_named_session_pubkeys(&self) -> Result<Vec<String>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT pubkey, agent_slug FROM sessions")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                !row.get_ref(1)?.as_str()?.trim().is_empty(),
+            ))
+        })?;
+        let mut named = Vec::new();
+        for row in rows {
+            let (pubkey, is_named) = row?;
+            if is_named {
+                named.push(pubkey);
+            }
+        }
+        Ok(named)
+    }
+
+    /// Every durable local session, newest activity first.
+    pub fn list_sessions(&self) -> Result<Vec<Session>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COLS} FROM sessions
+             ORDER BY MAX(last_seen, stopped_at, created_at) DESC, pubkey ASC"
+        ))?;
+        let rows = stmt.query_map([], row_to_session)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Recent sessions that have exactly one native resume locator.
+    pub fn list_resumable_sessions(&self, limit: u32) -> Result<Vec<Session>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COLS} FROM sessions s
+             WHERE EXISTS (
+                 SELECT 1 FROM session_locators l
+                 WHERE l.pubkey=s.pubkey AND l.locator_kind=?1
+             )
+             ORDER BY s.created_at DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![LOCATOR_NATIVE_RESUME, limit], row_to_session)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn set_session_readiness_parent(&self, pubkey: &str, readiness_parent: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET readiness_parent=?2 WHERE pubkey=?1",
+            params![pubkey, readiness_parent],
+        )?;
+        Ok(())
+    }
+
+    pub fn session_readiness_parent(&self, channel_h: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT session.readiness_parent
+                   FROM sessions session
+                   JOIN session_channels membership
+                     ON membership.pubkey=session.pubkey
+                  WHERE membership.channel_h=?1
+                    AND session.readiness_parent<>''
+                  ORDER BY (session.runtime_state='running') DESC,
+                           membership.joined_at DESC,
+                           session.created_at DESC
+                  LIMIT 1",
+                [channel_h],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?)
+    }
 }
 
 fn grant_route_and_initialize_standing(

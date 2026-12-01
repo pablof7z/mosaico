@@ -17,7 +17,6 @@ mod agent_env;
 mod delivery;
 mod launch;
 mod native_discovery;
-mod registry;
 pub mod transport;
 
 pub use delivery::{deliver_spawn_prompt, inject_pending_messages_pty, ring_doorbells};
@@ -29,7 +28,14 @@ pub(crate) use launch::{
 pub(crate) use launch::{spawn_agent, LaunchIntent, SpawnRequest, UnknownAgent};
 pub use launch::{spawn_dispatched_ephemeral_agent, spawn_ephemeral_agent};
 pub(crate) use native_discovery::discover as discover_native_session;
-pub use registry::spawnable_agents;
+
+/// Returns `(slug, harness, byline)` for configured local agents.
+pub fn spawnable_agents() -> Vec<(String, String, Option<String>)> {
+    crate::identity::list_local_agents(&crate::config::mosaico_home())
+        .into_iter()
+        .map(|agent| (agent.slug, agent.harness, agent.byline))
+        .collect()
+}
 
 #[cfg(test)]
 #[path = "session_host/tests.rs"]

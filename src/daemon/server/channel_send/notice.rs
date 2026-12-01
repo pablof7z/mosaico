@@ -1,13 +1,20 @@
+use super::super::DaemonState;
+use super::TaggedRecipient;
 use crate::session_state::SessionState;
-use crate::state::Store;
+use crate::state::{Message, Store};
 use anyhow::Result;
 use serde::Serialize;
+use std::sync::Arc;
 
+#[cfg(test)]
+#[path = "notice/recipient_tests.rs"]
+mod recipient_tests;
 #[cfg(test)]
 #[path = "notice/tests.rs"]
 mod tests;
 
 const COORDINATION_GUIDE: &str = "~/.agents/skills/mosaico/references/coordination-guide.md";
+const UNHOSTED_NOTICE_CODE: &str = "unhosted_return_path";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Notice {
@@ -273,6 +280,130 @@ fn participant_candidates(
     candidates.sort_by_key(|candidate| candidate.handle.to_ascii_lowercase());
     candidates.dedup_by(|left, right| left.handle.eq_ignore_ascii_case(&right.handle));
     Ok(candidates)
+}
+
+pub(super) fn unhosted_notices(
+    state: &Arc<DaemonState>,
+    session: &crate::state::Session,
+    channel: &str,
+    expected_authors: &[String],
+    wait_intent: bool,
+    shown_at: u64,
+) -> Vec<Notice> {
+    match maybe_warn_unhosted(
+        state,
+        session,
+        channel,
+        expected_authors,
+        wait_intent,
+        shown_at,
+    ) {
+        Ok(notice) => notice.into_iter().collect(),
+        Err(error) => {
+            tracing::error!(%error, "unhosted return-path notice unavailable");
+            Vec::new()
+        }
+    }
+}
+
+pub(super) fn maybe_warn_unhosted(
+    state: &Arc<DaemonState>,
+    session: &crate::state::Session,
+    channel: &str,
+    expected_authors: &[String],
+    wait_intent: bool,
+    shown_at: u64,
+) -> Result<Option<Notice>> {
+    if !session.admitted_transport.is_empty()
+        || super::super::session_delivery::extension_delivery_live(state, session)
+        || expected_authors.is_empty()
+        || wait_intent
+        || state.has_matching_active_wait(session, channel, expected_authors)
+    {
+        return Ok(None);
+    }
+    let claimed = state.with_store(|store| {
+        store.claim_session_notice(
+            &session.pubkey,
+            session.runtime_generation,
+            UNHOSTED_NOTICE_CODE,
+            shown_at,
+        )
+    })?;
+    Ok(claimed.then(unhosted_no_return_path))
+}
+
+pub(super) fn suspension_notices(
+    store: &Store,
+    recipients: &[TaggedRecipient],
+) -> Result<Vec<Notice>> {
+    let notices = recipients
+        .iter()
+        .map(|recipient| {
+            suspension_notice(
+                store,
+                &recipient.pubkey,
+                &recipient.channel,
+                Some(&recipient.label),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(notices.into_iter().flatten().collect())
+}
+
+pub(super) fn reply_suspension_notices(store: &Store, original: &Message) -> Result<Vec<Notice>> {
+    suspension_notice(store, &original.author_pubkey, &original.channel_h, None)
+        .map(|n| n.into_iter().collect())
+}
+
+pub(super) fn suspension_notice(
+    store: &Store,
+    pubkey: &str,
+    channel: &str,
+    target_label: Option<&str>,
+) -> Result<Option<Notice>> {
+    let (state, observed_label) = recipient_presence(store, pubkey, channel)?;
+    if state != SessionState::Suspended {
+        return Ok(None);
+    }
+    let label = target_label
+        .and_then(normalize_label)
+        .or_else(|| observed_label.as_deref().and_then(normalize_label));
+    let subject = label
+        .map(|label| format!("@{label}"))
+        .unwrap_or_else(|| "This recipient".to_string());
+    Ok(Some(recipient_suspension(label, subject)))
+}
+
+fn recipient_presence(
+    store: &Store,
+    pubkey: &str,
+    channel: &str,
+) -> Result<(SessionState, Option<String>)> {
+    let local = store.get_session(pubkey)?;
+    if let Some(session) = local {
+        let published = store.get_status(pubkey, channel)?;
+        let state = crate::session_presence::local(store, &session, published.as_ref()).state;
+        let label = store
+            .session_identity(&session.pubkey)?
+            .map(|identity| identity.display_slug())
+            .or(Some(session.agent_slug));
+        return Ok((state, label));
+    }
+
+    let status = store.get_status(pubkey, channel)?;
+    Ok(match status {
+        Some(status) => (
+            crate::session_presence::remote(&status).state,
+            Some(status.slug),
+        ),
+        None => (SessionState::Offline, None),
+    })
+}
+
+fn normalize_label(label: &str) -> Option<&str> {
+    let label = label.trim().trim_start_matches('@');
+    (!label.is_empty()).then_some(label)
 }
 
 fn matching_candidates<'a>(

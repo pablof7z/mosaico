@@ -7,6 +7,25 @@ fn hook_owns_lifecycle(admitted_transport: &str) -> bool {
     matches!(admitted_transport, "" | "pty")
 }
 
+/// Advance a session's awareness cursor exactly once for the observed row.
+///
+/// The compare-and-update happens inside SQLite, so concurrent hook calls cannot
+/// both claim the same delta window.
+fn drive_cursor_request(
+    state: &Arc<DaemonState>,
+    session: &crate::state::Session,
+    at: u64,
+    working: bool,
+) -> Result<Option<u64>> {
+    let before = session.seen_cursor;
+    if !working || at <= before {
+        return Ok(None);
+    }
+    let advanced =
+        state.with_store(|store| store.advance_cursor_if_current(&session.pubkey, before, at))?;
+    Ok(advanced.then_some(before))
+}
+
 pub(in crate::daemon::server) async fn rpc_turn_start(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
@@ -108,7 +127,7 @@ pub(in crate::daemon::server) async fn rpc_turn_start(
     }
     let audit = turn.receipt.to_json();
     record_hook_receipt(state, &turn);
-    cursor::drive_cursor_request(state, &rec, turn.receipt.now.max(0) as u64, true)
+    drive_cursor_request(state, &rec, turn.receipt.now.max(0) as u64, true)
         .context("applying cursor turn_start projection")?;
     if owns_lifecycle {
         work_start_reaction::publish_for_started_turn(state, &rec);
@@ -173,7 +192,7 @@ pub(in crate::daemon::server) async fn rpc_turn_check(
             }));
         }
     }
-    let delta_since = cursor::drive_cursor_request(state, &rec, now, rec.is_working())
+    let delta_since = drive_cursor_request(state, &rec, now, rec.is_working())
         .context("applying cursor turn_check projection")?;
     let mut turn = crate::turn_context::assemble_turn_check(
         &state.store,

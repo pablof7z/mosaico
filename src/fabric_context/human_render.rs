@@ -1,9 +1,7 @@
 use crate::fabric_context::model::*;
 use crate::util::{truncate_words, CHAT_RENDER_WORD_LIMIT};
-use channel::render_channel;
 use owo_colors::OwoColorize as _;
 use std::fmt::Write as _;
-mod channel;
 pub(in crate::fabric_context) fn render_human_view(view: &FabricView, color: bool) -> String {
     let mut out = String::new();
     let agents = view
@@ -237,6 +235,25 @@ fn render_important(out: &mut String, important: &[ImportantRow], color: bool) {
         );
     }
     out.push('\n');
+}
+
+fn render_channel(out: &mut String, channel: &ChannelBlock, color: bool, indent: usize) {
+    let pad = " ".repeat(indent);
+    let name = channel.path.clone();
+    if channel.about.is_empty() {
+        let _ = writeln!(out, "{pad}{}", style(&name, color, Style::Channel));
+    } else {
+        let _ = writeln!(
+            out,
+            "{pad}{}  {}",
+            style(&name, color, Style::Channel),
+            channel.about
+        );
+    }
+    render_channel_body(out, channel, color);
+    for child in &channel.children {
+        render_channel(out, child, color, indent + 2);
+    }
 }
 
 pub(super) fn render_channel_body(out: &mut String, channel: &ChannelBlock, color: bool) {

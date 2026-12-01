@@ -12,7 +12,6 @@ mod attachments;
 mod chat_ops;
 mod claim_outcome;
 mod claim_retries;
-mod inbound_dispatch;
 mod offline_mention;
 mod route_reaction;
 mod tail_projection;
@@ -75,7 +74,7 @@ async fn apply_current(state: &Arc<DaemonState>) {
     for event in view.content() {
         apply_current_status(state, event, &hosted, &mut current_statuses);
         let first_arrival = arrival::record_before_dispatch(state, &event.id.to_hex()).await;
-        inbound_dispatch::dispatch(state, event, first_arrival);
+        dispatch_inbound(state, event, first_arrival);
     }
 
     apply_status_departures(state, &current_statuses);
@@ -138,6 +137,29 @@ fn apply_status_departures(state: &Arc<DaemonState>, current: &BTreeSet<(String,
             session: key.0,
             online_s: now.saturating_sub(tracked.first_seen),
         });
+    }
+}
+
+/// Decode synchronously, then move only attachment network I/O off the
+/// relay's global demux loop. Routing for that event remains after its files.
+fn dispatch_inbound(state: &Arc<DaemonState>, event: &Event, first_arrival: bool) {
+    tracing::debug!(
+        kind = event.kind.as_u16(),
+        id = %&event.id.to_hex()[..8],
+        from = %crate::util::pubkey_short(&event.pubkey.to_hex()),
+        "incoming event"
+    );
+    let decoded = state.with_store(|s| state.provider().decode_product_event(event, s));
+    let now = now_secs();
+    if attachments::required(&decoded) {
+        let state = state.clone();
+        let event = event.clone();
+        tokio::spawn(async move {
+            attachments::materialize(&state, &decoded, &event).await;
+            finish_incoming(&state, &event, decoded, now, first_arrival);
+        });
+    } else {
+        finish_incoming(state, event, decoded, now, first_arrival);
     }
 }
 

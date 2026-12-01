@@ -1,4 +1,26 @@
 use super::*;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct AgentUsageParams {
+    since: u64,
+}
+
+fn rpc_agent_usage(
+    state: &Arc<DaemonState>,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let params: AgentUsageParams =
+        serde_json::from_value(params.clone()).context("agent_usage params")?;
+    let rows = state.with_store(|store| store.agent_usage_since(params.since))?;
+    Ok(serde_json::json!({
+        "agents": rows.into_iter().map(|row| serde_json::json!({
+            "agent_slug": row.agent_slug,
+            "recent_uses": row.recent_uses,
+            "last_used": row.last_used,
+        })).collect::<Vec<_>>()
+    }))
+}
 
 /// Route one daemon RPC request to its handler. The single authority for
 /// method dispatch; every method name lives here so the protocol surface is
@@ -48,7 +70,7 @@ pub(super) async fn dispatch(state: &Arc<DaemonState>, req: &Request) -> Respons
         "agent_key_status" => agent_config::rpc_agent_key_status(&state.agent_config, &req.params),
         "agent_key_create" => agent_config::rpc_agent_key_create(&state.agent_config, &req.params),
         "agent_remove" => agent_config::rpc_agent_remove(&state.agent_config, &req.params),
-        "agent_usage" => agent_usage::rpc_agent_usage(state, &req.params),
+        "agent_usage" => rpc_agent_usage(state, &req.params),
         "pty_supervisor_exit" => rpc::rpc_pty_supervisor_exit(state, &req.params).await,
         "pty_presentation_changed" => {
             managed_lifecycle::rpc_pty_presentation_changed(state, &req.params)

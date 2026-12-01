@@ -3,9 +3,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use anyhow::Result;
 
 use super::{ChannelList, ChannelListEntry, ChannelListSection};
+use crate::agent_count::{MemberFactIndex, MemberFacts};
 use crate::state::{Channel, Store};
-
-mod member_facts;
 
 pub(super) enum ListMode {
     Caller {
@@ -138,7 +137,7 @@ fn capture<'a>(
     }
     for root in &roots {
         if !nodes.contains_key(root) {
-            let (hydrated, members) = member_facts::capture(store, root, &member_index)?;
+            let (hydrated, members) = capture_member_facts(store, root, &member_index)?;
             nodes.insert(
                 root.clone(),
                 Node {
@@ -159,15 +158,29 @@ fn capture<'a>(
     })
 }
 
+fn capture_member_facts(
+    store: &Store,
+    channel: &str,
+    index: &MemberFactIndex,
+) -> Result<(bool, Vec<MemberFacts>)> {
+    let hydrated = store.group_state_available(channel)?;
+    let members = store
+        .list_channel_members(channel)?
+        .iter()
+        .map(|member| index.normalize(store, member))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((hydrated, members))
+}
+
 fn node(
     store: &Store,
     channel: &Channel,
     path: String,
     activity: Option<&u64>,
     now: u64,
-    member_index: &crate::agent_count::MemberFactIndex,
+    member_index: &MemberFactIndex,
 ) -> Result<Node> {
-    let (hydrated, members) = member_facts::capture(store, &channel.channel_h, member_index)?;
+    let (hydrated, members) = capture_member_facts(store, &channel.channel_h, member_index)?;
     Ok(Node {
         path,
         about: channel.about.clone(),

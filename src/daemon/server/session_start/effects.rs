@@ -1,17 +1,22 @@
-use super::advisory::ChannelReadyIntent;
 use super::*;
 use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ChannelReadyIntent {
+    pub channel_h: String,
+    pub room_parent: Option<String>,
+    pub readiness_parent: Option<String>,
+    pub name: Option<String>,
+    pub pubkey: String,
+}
 
 pub(super) fn schedule_channel_ready(
     state: Arc<DaemonState>,
     pubkey: String,
     runtime_generation: u64,
     lifecycle_epoch: u64,
-    check: Option<ChannelReadyIntent>,
+    check: ChannelReadyIntent,
 ) {
-    let Some(check) = check else {
-        return;
-    };
     tokio::spawn(async move {
         let _lane = state.standing_sync.lock().await;
         let already_confirmed = state

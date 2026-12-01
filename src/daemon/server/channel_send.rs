@@ -10,17 +10,39 @@ mod notice;
 mod params;
 mod react;
 mod recipient;
-mod recipient_notice;
 mod reply;
-mod self_target;
 #[cfg(test)]
 mod tests;
-mod unhosted_notice;
 pub(in crate::daemon::server) use params::caller_params;
 pub(in crate::daemon::server) use react::rpc_channel_react;
 pub(in crate::daemon::server) use recipient::resolve_recipient;
 use recipient::TaggedRecipient;
 pub(in crate::daemon::server) use reply::rpc_channel_reply;
+
+pub(super) enum SelfTargetAction<'a> {
+    Reply,
+    Tag(&'a str),
+}
+
+pub(super) fn reject_self_target(
+    sender_pubkey: &str,
+    target_pubkey: &str,
+    action: SelfTargetAction<'_>,
+) -> Result<()> {
+    if sender_pubkey != target_pubkey {
+        return Ok(());
+    }
+    match action {
+        SelfTargetAction::Reply => bail!(
+            "you are trying to reply to your own message; replying to yourself is not allowed. \
+             This is probably a mistake; did you mean to reply to someone else's message?"
+        ),
+        SelfTargetAction::Tag(label) => bail!(
+            "you are trying to --tag yourself ({label}); tagging yourself is not allowed. \
+             This is probably a mistake; did you mean to tag a different agent?"
+        ),
+    }
+}
 
 const COORDINATION_GUIDE: &str = "~/.agents/skills/mosaico/references/coordination-guide.md";
 
@@ -109,7 +131,7 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
         let target = state
             .with_store(|s| resolve_recipient(s, &destination, &state.host(), label))
             .with_context(|| format!("resolving --tag {raw:?}"))?;
-        self_target::reject(&rec.pubkey, &target.pubkey, self_target::Action::Tag(label))?;
+        reject_self_target(&rec.pubkey, &target.pubkey, SelfTargetAction::Tag(label))?;
         let same_work_root = state.with_store(|s| -> Result<bool> {
             Ok(work_root_for(s, &destination)? == work_root_for(s, &target.channel)?)
         })?;
@@ -226,7 +248,7 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
     if let Some(n) = ambient_prefix_notice {
         notices.push(n);
     }
-    notices.extend(unhosted_notice::notices(
+    notices.extend(notice::unhosted_notices(
         state,
         &rec,
         &publish_scope,
@@ -234,7 +256,7 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
         p.wait_intent,
         now_secs(),
     ));
-    notices.extend(state.with_store(|store| recipient_notice::suspension_notices(store, &tagged))?);
+    notices.extend(state.with_store(|store| notice::suspension_notices(store, &tagged))?);
     let mut result = serde_json::json!({"id": crate::util::short_id(&event_id)});
     if !notices.is_empty() {
         result["notices"] = serde_json::json!(notices);

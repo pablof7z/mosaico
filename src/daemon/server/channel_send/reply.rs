@@ -1,5 +1,5 @@
 use super::super::*;
-use super::self_target;
+use super::{reject_self_target, SelfTargetAction};
 use anyhow::{bail, Context, Result};
 use nostr::key::PublicKey;
 use nostr::nips::nip19::ToBech32;
@@ -34,10 +34,10 @@ pub(in crate::daemon::server) async fn rpc_channel_reply(
         .with_store(|s| s.get_message_by_prefix(p.id.trim()))
         .with_context(|| format!("resolving reply id {:?}", p.id.trim()))?
         .with_context(|| format!("message not found for reply id {:?}", p.id.trim()))?;
-    self_target::reject(
+    reject_self_target(
         &rec.pubkey,
         &original.author_pubkey,
-        self_target::Action::Reply,
+        SelfTargetAction::Reply,
     )?;
     let reply_to = original.message_id.clone();
     let instance = state.session_instance(&rec)?;
@@ -79,7 +79,7 @@ pub(in crate::daemon::server) async fn rpc_channel_reply(
             .with_store(|store| store.set_message_attachment_dir(&published.event_id, directory)),
         None => Ok(false),
     });
-    let mut notices = super::unhosted_notice::notices(
+    let mut notices = super::notice::unhosted_notices(
         state,
         &rec,
         &original.channel_h,
@@ -88,9 +88,7 @@ pub(in crate::daemon::server) async fn rpc_channel_reply(
         now_secs(),
     );
     notices.extend(
-        state.with_store(|store| {
-            super::recipient_notice::reply_suspension_notices(store, &original)
-        })?,
+        state.with_store(|store| super::notice::reply_suspension_notices(store, &original))?,
     );
     let mut result = serde_json::json!({"id": crate::util::short_id(&published.event_id)});
     if !notices.is_empty() {

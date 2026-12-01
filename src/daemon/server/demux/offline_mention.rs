@@ -3,7 +3,6 @@ use super::super::*;
 use std::sync::Arc;
 
 mod claim;
-pub(super) mod liveness;
 mod notice;
 mod standing;
 mod target;
@@ -12,7 +11,14 @@ mod target;
 pub(super) use claim::finish_for_test;
 use claim::RecoveryOutcome;
 pub(super) use claim::{dispatch_all, drive_retries};
-use liveness::has_alive_session_for;
+
+fn has_alive_session_for(store: &crate::state::Store, mentioned_pk: &str) -> bool {
+    store
+        .get_session(mentioned_pk)
+        .ok()
+        .flatten()
+        .is_some_and(|session| session.is_running())
+}
 
 /// Spawn a local agent that was p-tagged in a kind:9 message but had no running
 /// session. The caller durably claims `(event id, mentioned_pubkey)` before
@@ -284,4 +290,35 @@ fn target_label(state: &Arc<DaemonState>, pubkey: &str, fallback: &str) -> Strin
                 .and_then(|p| (!p.name.is_empty()).then_some(p.name))
         })
         .unwrap_or_else(|| fallback.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{RegisterSession, Store};
+
+    #[test]
+    fn alive_gate_is_runtime_ownership_not_channel_membership() {
+        let store = Store::open_memory().unwrap();
+        store
+            .reserve_hook_session_for_test(&RegisterSession {
+                pubkey: "durable-pk".into(),
+                observed_harness: "codex".into(),
+                agent_slug: "chief".into(),
+                launch_channel_h: "channel-a".into(),
+                work_root: "channel-a".into(),
+                child_pid: None,
+                now: 1,
+            })
+            .unwrap();
+
+        assert!(has_alive_session_for(&store, "durable-pk"));
+        store
+            .revoke_route_and_mark_absent("durable-pk", "channel-a", 2)
+            .unwrap();
+        assert!(
+            has_alive_session_for(&store, "durable-pk"),
+            "a direct mention can ring an owned live runtime after every explicit leave"
+        );
+    }
 }

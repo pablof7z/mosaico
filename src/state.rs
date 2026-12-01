@@ -19,8 +19,19 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::Arc;
 
-mod profile;
-pub use profile::Profile;
+/// kind:0 metadata for any pubkey.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub pubkey: String,
+    pub name: String,
+    pub slug: String,
+    pub agent_slug: String,
+    pub host: String,
+    pub is_backend: bool,
+    pub agents: Vec<(String, String)>,
+    pub workspaces: Vec<String>,
+    pub updated_at: u64,
+}
 
 pub struct Store {
     conn: Connection,
@@ -266,24 +277,18 @@ mod retention;
 pub(crate) mod work_start;
 pub use retention::{RetentionPruneReport, COMPLETED_LEDGER_RETENTION_SECS};
 mod profile_retirements;
-mod session_context;
-mod session_cursor;
 mod session_lifecycle;
 mod session_native;
-mod session_notice;
 mod session_recovery;
 pub use session_lifecycle::HEADLESS_IDLE_TIMEOUT_SECS;
-mod session_resume;
 mod session_routes;
 pub use session_routes::{ConfirmedAdmissionCommit, LeavingRoute};
 mod session_standing;
 pub use session_standing::{SessionStanding, StandingState};
-mod session_title;
 mod session_ty;
 pub use session_ty::{
     PresentationState, RecoveryState, RuntimeState, Session, StopReason, WorkState,
 };
-mod session_counts;
 mod sessions;
 mod status;
 #[cfg(test)]

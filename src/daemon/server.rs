@@ -24,10 +24,8 @@ use tokio::sync::Notify;
 mod agent_blacklist;
 mod agent_config;
 mod agent_discovery;
-mod agent_usage;
 mod backend_profile;
 mod background;
-mod delivery_drive;
 mod demux;
 mod direct_mentions;
 mod group_records;
@@ -131,6 +129,13 @@ impl DaemonState {
             detail,
         ));
     }
+    pub(crate) fn drive_delivery_scan(
+        &self,
+        _trigger: &str,
+        fact: crate::reconcile::DeliveryScanFact,
+    ) -> Result<Vec<crate::reconcile::DeliveryEffect>> {
+        crate::delivery_seam::drive(&self.store, fact)
+    }
     pub(crate) fn fabric_provider(&self) -> Arc<Nip29Provider> {
         self.provider()
     }
@@ -176,7 +181,6 @@ mod config_reload;
 mod config_state;
 mod coordination_reminder;
 mod cross_project_boundary;
-mod cursor;
 mod diagnostics;
 mod engine_lifecycle;
 mod leaving;

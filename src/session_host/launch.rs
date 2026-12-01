@@ -5,16 +5,33 @@ use std::sync::Arc;
 
 mod hosted;
 mod resume;
-mod resume_request;
 mod source;
 mod spawn;
 pub(crate) use resume::{adopt_native_session, resume_agent, resume_agent_in_channel};
-pub(crate) use resume_request::ResumeRequest;
 use source::resolve_agent_source;
 pub(crate) use source::UnknownAgent;
 pub(crate) use spawn::spawn_ephemeral_agent_for_pubkey;
 pub(crate) use spawn::{spawn_agent, SpawnRequest};
 pub use spawn::{spawn_dispatched_ephemeral_agent, spawn_ephemeral_agent};
+
+#[derive(Clone, Copy)]
+pub(crate) struct ResumeRequest<'a> {
+    pub(super) intent: LaunchIntent,
+    pub(super) extra_args: &'a [String],
+}
+
+impl<'a> ResumeRequest<'a> {
+    pub(crate) fn with_args(intent: LaunchIntent, extra_args: &'a [String]) -> Self {
+        Self { intent, extra_args }
+    }
+
+    pub(crate) fn without_args(intent: LaunchIntent) -> Self {
+        Self {
+            intent,
+            extra_args: &[],
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LaunchIntent {
