@@ -52,6 +52,7 @@ Rules — enforced strictly:
 - **Never commit code reviews.** AI/codex review dumps and post-merge review notes must not be committed. Promote actionable findings into a GitHub issue or a durable doc, then discard the review.
 - **Retire executed plans.** A plan that has been implemented is no longer a source of truth — close the issue or delete the temporal detail; preserve durable lessons in the doc that owns that concept.
 - **When in doubt, fewer planning files.** The cost of a duplicate plan is divergence. If a new planning file feels necessary, justify why it cannot be a GitHub issue plus a durable doc.
+- **Keep Spec Kit drafts local.** The shared setup and constitution live in `.specify/` and `.agents/skills/speckit-*/`. Use `specs/` as local working material. Put active work in GitHub Issues and lasting contracts in the owning docs.
 
 > **Migration note.** The `Plans/` directory is empty and `M1.md` has been drained into `docs/daemon-design.md`, `docs/fabric-architecture.md`, and `docs/product-spec/`. Do not add new files under `Plans/` or new top-level plan docs; the canonical surfaces are GitHub Issues plus the durable docs.
 

@@ -14,3 +14,4 @@ state.db-wal
 state.db-shm
 .container-state/
 .vercel/
+/specs/
