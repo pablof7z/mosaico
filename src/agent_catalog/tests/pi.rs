@@ -39,7 +39,7 @@ fn ignores_pi_data_directories_and_invalid_profile_names() {
 
 #[cfg(unix)]
 #[test]
-fn follows_symlinked_pi_profiles() {
+fn deleting_symlinked_pi_profile_preserves_its_target() {
     let home = TempDir::new().unwrap();
     let external = home.path().join("elsewhere/janitor");
     write(&external.join("settings.json"), "{}");
@@ -52,6 +52,30 @@ fn follows_symlinked_pi_profiles() {
         .resolve("repo-janitor-pi", None, Some(Harness::Pi))
         .unwrap();
     assert_eq!(discovered.path, pi.join("repo-janitor"));
+    assert!(remove_native_profile(&discovered).unwrap());
+    assert!(std::fs::symlink_metadata(&discovered.path).is_err());
+    assert!(external.join("settings.json").is_file());
+}
+
+#[test]
+fn deletes_only_the_selected_pi_profile_directory() {
+    let home = TempDir::new().unwrap();
+    let pi = home.path().join(".pi");
+    let profile = pi.join("architect");
+    let sibling = pi.join("reviewer/settings.json");
+    write(&profile.join("settings.json"), "{}");
+    write(&profile.join("sessions/project/session.jsonl"), "{}");
+    write(&sibling, "{}");
+
+    let catalog = AgentCatalog::discover(&roots(home.path()), &[]).unwrap();
+    let discovered = catalog
+        .resolve("architect-pi", None, Some(Harness::Pi))
+        .unwrap();
+
+    assert!(remove_native_profile(&discovered).unwrap());
+    assert!(!profile.exists());
+    assert!(sibling.is_file());
+    assert!(!remove_native_profile(&discovered).unwrap());
 }
 
 #[test]
