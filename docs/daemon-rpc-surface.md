@@ -55,8 +55,25 @@ result: {"agents": [{"slug": "…", "agent_slug": "…", "harness": "…",
          "failures": ["…", …]}
 ```
 Daemon-owned projection of durable keystore agents and detected native/PATH
-capabilities. CLI listing and launch selection consume this RPC and never scan
-the keystore, harness configuration, or native profile directories themselves.
+capabilities, excluding any public slug listed in `config.json`
+`agents.blacklist`. CLI listing and launch selection consume this RPC and never
+scan the keystore, harness configuration, or native profile directories
+themselves.
+
+### `agent_blacklist`
+```jsonc
+params: {"slugs": ["claude", "infra-pi"]}
+result: {"blacklisted": ["claude", "infra-pi"], "added": 2}
+```
+Strict daemon-owned blacklist mutation. `slugs` is a required non-empty array of
+valid public agent slugs (`[A-Za-z0-9._-]`); unknown or wrongly typed fields are
+rejected. Atomically merges the slugs into `config.json` under
+`agents.blacklist` (sorted and deduplicated, preserving all unrelated fields),
+synchronously updates the daemon's live config snapshot before returning, and
+schedules a backend profile refresh when `added > 0`. Existing agent files on
+disk and live/resumable sessions are left untouched. To restore a blacklisted
+agent, remove its slug from `agents.blacklist` in `config.json` (live-reloaded
+by the daemon).
 
 ### `agent_save`
 ```jsonc
