@@ -73,7 +73,7 @@ pub(super) async fn rpc_dispatch(
         .publish_group(&route_channel, builder, &keys)
         .await?
         .to_hex();
-    let ack = wait_dispatch_ack(state, dispatch_event_id.clone()).await?;
+    let ack = wait_dispatch_ack(state, &route_channel, dispatch_event_id.clone()).await?;
     let body = dispatch_message_body(&p.message, &ack.pubkey)?;
     let message_event_id =
         send_dispatch_message(state, &caller, &route_channel, &body, &ack).await?;
@@ -182,6 +182,7 @@ struct DispatchAck {
 
 async fn wait_dispatch_ack(
     state: &Arc<DaemonState>,
+    route_channel: &str,
     dispatch_event_id: String,
 ) -> Result<DispatchAck> {
     let events = state
@@ -193,19 +194,51 @@ async fn wait_dispatch_ack(
         )
         .await
         .context("dispatched agent did not ACK after 30 seconds")?;
-    dispatch_ack_from_events(&events, &dispatch_event_id)
-        .context("referenced relay event was not a valid dispatch ACK")
+    let ack = dispatch_ack_from_events(&events, route_channel, &dispatch_event_id)
+        .context("referenced relay event was not a valid dispatch ACK")?;
+    let member_in_view = state
+        .with_store(|s| s.is_channel_member(route_channel, &ack.pubkey))
+        .unwrap_or(false);
+    if !member_in_view {
+        let snapshot = state
+            .provider()
+            .group_snapshot(route_channel)
+            .await
+            .context("verifying dispatch ACK membership on relay")?;
+        let member_on_relay =
+            crate::group_projection::GroupProjection::new(std::slice::from_ref(&snapshot))
+                .is_channel_member(route_channel, &ack.pubkey);
+        if !member_on_relay {
+            anyhow::bail!(
+                "refusing dispatch ACK from {}: not a member of route channel {route_channel}",
+                crate::util::pubkey_short(&ack.pubkey)
+            );
+        }
+    }
+    Ok(ack)
 }
 
 fn dispatch_ack_from_events(
     events: &[nostr::event::Event],
+    route_channel: &str,
     dispatch_event_id: &str,
 ) -> Option<DispatchAck> {
     events.iter().find_map(|event| {
-        (crate::fabric::nip29::session_dispatch::dispatch_ack_ref(event) == Some(dispatch_event_id))
-            .then(|| DispatchAck {
-                pubkey: event.pubkey.to_hex(),
+        let matches_dispatch = crate::fabric::nip29::session_dispatch::dispatch_ack_ref(event)
+            == Some(dispatch_event_id);
+        let matches_channel = event
+            .tags
+            .iter()
+            .find_map(|t| {
+                let s = t.as_slice();
+                (s.first().map(String::as_str) == Some("h"))
+                    .then(|| s.get(1).map(String::as_str))
+                    .flatten()
             })
+            .is_none_or(|h| h == route_channel);
+        (matches_dispatch && matches_channel).then(|| DispatchAck {
+            pubkey: event.pubkey.to_hex(),
+        })
     })
 }
 
@@ -216,7 +249,7 @@ async fn send_dispatch_message(
     message: &str,
     ack: &DispatchAck,
 ) -> Result<String> {
-    let instance = state.session_instance(caller);
+    let instance = state.session_instance(caller)?;
     let keys = state.session_signing_keys(&caller.pubkey)?;
     let chat = ChatMessage {
         from: instance.agent_ref(),

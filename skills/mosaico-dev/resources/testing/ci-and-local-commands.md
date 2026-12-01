@@ -81,18 +81,18 @@ just test-site
 ```sh
 just fmt-check
 just lint
-just loc-check
+just structure-check
 ```
 
-`lint` runs Clippy on all targets with warnings denied. `loc-check` also checks
-integration-helper imports. These gates constrain source quality; they do not
+`lint` runs Clippy on all targets with warnings denied. `structure-check` checks
+integration-helper imports and hosted open seams. These gates constrain source quality; they do not
 prove product behavior.
 
 ## Current GitHub Actions shape
 
 `.github/workflows/ci.yml` currently has:
 
-- `quality-gate`: formatting, LOC/helper checks, development scripts, site,
+- `quality-gate`: formatting, structure/helper checks, development scripts, site,
   Clippy, library unit tests, and hermetic real-binary integration;
 - `local-relay-integration`: pinned `nak` and the plain local relay suite;
 - `daemon-integration`: pinned Croissant/Go/`nak` and the full

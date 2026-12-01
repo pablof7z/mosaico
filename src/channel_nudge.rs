@@ -135,6 +135,23 @@ impl ChannelNudgeState {
             session.offer = None;
         }
     }
+
+    pub(crate) fn evict_session(&mut self, pubkey: &str) {
+        self.sessions.remove(pubkey);
+    }
+
+    pub(crate) fn prune_expired(&mut self, now: u64) {
+        self.sessions.retain(|_, session| {
+            let has_live_offer = session
+                .offer
+                .as_ref()
+                .is_some_and(|offer| offer.expires_at >= now);
+            let in_cooldown = session
+                .last_lottery_at
+                .is_some_and(|last| now.saturating_sub(last) < LOTTERY_COOLDOWN_SECS);
+            has_live_offer || in_cooldown
+        });
+    }
 }
 
 pub(crate) fn detect_root_conversation(

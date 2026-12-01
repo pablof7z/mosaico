@@ -77,6 +77,18 @@ impl AuthState {
         };
         let secret = secret.into_bytes();
         let public_url = public_url.trim_end_matches('/').to_string();
+        let parsed = url::Url::parse(&public_url)
+            .map_err(|e| anyhow::anyhow!("invalid --public-url {public_url:?}: {e}"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            anyhow::bail!("--public-url must use http or https");
+        }
+        let test_challenge = format!(
+            "Bearer resource_metadata=\"{public_url}/.well-known/oauth-protected-resource\", scope=\"{}\"",
+            default_scope()
+        );
+        HeaderValue::from_str(&test_challenge).map_err(|e| {
+            anyhow::anyhow!("--public-url is not valid in WWW-Authenticate header: {e}")
+        })?;
         let resource_url = format!("{public_url}{resource_path}");
         Ok(Self {
             public_url,
@@ -228,12 +240,11 @@ impl AuthState {
             self.public_url,
             default_scope()
         );
+        let header_value =
+            HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("Bearer"));
         (
             StatusCode::UNAUTHORIZED,
-            [(
-                header::WWW_AUTHENTICATE,
-                HeaderValue::from_str(&value).unwrap(),
-            )],
+            [(header::WWW_AUTHENTICATE, header_value)],
             "OAuth login required",
         )
             .into_response()

@@ -2,7 +2,7 @@
 
 **Why:** shared recipes keep red/green loops comparable and keep CI honest.
 
-**When:** any code change that needs compile, lint, LOC, unit, hermetic, or
+**When:** any code change that needs compile, lint, structure, unit, hermetic, or
 local relay/contract evidence.
 
 Prefer the repo's `just` recipes over ad-hoc cargo invocations when a recipe
@@ -15,7 +15,7 @@ exists. Full suite ownership and CI shape:
 ```bash
 just fmt-check
 just lint
-just loc-check
+just structure-check
 just test-unit
 just test-hermetic-integration
 NIP29_RELAY_BIN=/absolute/path/to/croissant just test-local-nip29

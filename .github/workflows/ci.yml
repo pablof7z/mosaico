@@ -16,7 +16,7 @@ env:
 
 jobs:
   quality-gate:
-    name: fmt · lint · loc · test
+    name: fmt · lint · structure · test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -42,8 +42,8 @@ jobs:
       - name: Formatting (just fmt-check)
         run: just fmt-check
 
-      - name: LOC ratchet (just loc-check)
-        run: just loc-check
+      - name: Structure and seam checks (just structure-check)
+        run: just structure-check
 
       - name: Obsolete Nostr architecture vocabulary (just vocabulary-check)
         run: just vocabulary-check

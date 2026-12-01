@@ -1,14 +1,10 @@
 use crate::state::Store;
 use rusqlite::Connection;
 
-#[path = "tests/migration.rs"]
-mod migration;
 #[path = "tests/rejection.rs"]
 mod rejection;
 #[path = "tests/relay_state_authority.rs"]
 mod relay_state_authority;
-#[path = "tests/session_context.rs"]
-mod session_context;
 
 fn columns(conn: &Connection, table: &str) -> Vec<String> {
     conn.prepare(&format!("PRAGMA table_info({table})"))

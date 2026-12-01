@@ -9,15 +9,18 @@ pub(in crate::daemon::server) fn parse_time(raw: &str) -> Result<u64> {
         return Ok(timestamp);
     }
     let value = raw.trim();
-    let (number, unit) = value.split_at(value.len().saturating_sub(1));
+    let Some(unit) = value.chars().next_back() else {
+        anyhow::bail!("invalid time {raw:?}; use a timestamp or duration like 2h");
+    };
+    let number = value.strip_suffix(unit).unwrap_or("");
     let amount = number
         .parse::<u64>()
         .with_context(|| format!("invalid time {raw:?}; use a timestamp or duration like 2h"))?;
     let factor = match unit {
-        "s" | "S" => 1,
-        "m" | "M" => 60,
-        "h" | "H" => 60 * 60,
-        "d" | "D" => 24 * 60 * 60,
+        's' | 'S' => 1,
+        'm' | 'M' => 60,
+        'h' | 'H' => 60 * 60,
+        'd' | 'D' => 24 * 60 * 60,
         _ => anyhow::bail!("invalid time {raw:?}; duration units are s, m, h, or d"),
     };
     Ok(now_secs().saturating_sub(

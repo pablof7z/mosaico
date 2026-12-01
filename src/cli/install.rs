@@ -9,7 +9,6 @@ mod hermes;
 mod hooks;
 mod io;
 mod kimi;
-mod onboarding;
 mod pi;
 mod selection;
 mod shell;
@@ -74,9 +73,8 @@ async fn install_with_opts(opts: InstallOpts) -> Result<()> {
 }
 
 /// Apply the install mechanics for an already-resolved selection: the mosaico
-/// skill, per-harness hooks/plugins, and the daemon restart. Shared by the
-/// scriptable text flow and the onboarding TUI so both write identical state.
-/// Device configuration is written by the caller before this runs.
+/// skill, per-harness hooks/plugins, and the daemon restart. Device
+/// configuration is written by the caller before this runs.
 async fn apply_install(
     all: &[Harness],
     selected: &selection::InstallSelection<'_>,

@@ -46,7 +46,7 @@ pub(super) async fn wait_local_agent_online(
         })
     })
     .await?;
-    Ok(state.session_instance(&rec).display_slug())
+    Ok(state.session_instance(&rec)?.display_slug())
 }
 
 pub(super) async fn wait_local_session_online(
@@ -64,7 +64,7 @@ pub(super) async fn wait_local_session_online(
         })
     })
     .await?;
-    Ok(state.session_instance(&rec).display_slug())
+    Ok(state.session_instance(&rec)?.display_slug())
 }
 
 pub(super) async fn wait_remote_agent_online(

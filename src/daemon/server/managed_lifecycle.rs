@@ -191,6 +191,9 @@ async fn stop_generation_locked(
         "lifecycle_stopped",
     )
     .await;
+    state
+        .runtime
+        .evict_session(&stopped.pubkey, stopped.runtime_generation);
     emit_stopped(state, &stopped, stopped_at);
     Ok(true)
 }

@@ -172,6 +172,9 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
     Ok(())
 }
 
+const MAX_INJECT_BYTES: usize = 16 * 1024 * 1024;
+const CLIENT_COMMAND_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
 fn handle_client(
     stream: UnixStream,
     master: &(dyn portable_pty::MasterPty + Send),
@@ -180,12 +183,14 @@ fn handle_client(
     clients: &Clients,
     backlog: &Arc<Mutex<VecDeque<u8>>>,
 ) -> Result<Option<(portable_pty::ExitStatus, crate::pty::PresentationSnapshot)>> {
+    let _ = stream.set_read_timeout(Some(CLIENT_COMMAND_READ_TIMEOUT));
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let parts = line.split_whitespace().collect::<Vec<_>>();
     match parts.as_slice() {
         ["ATTACH", rows, cols] => {
+            let _ = reader.get_ref().set_read_timeout(None);
             if let (Ok(rows), Ok(cols)) = (rows.parse::<u16>(), cols.parse::<u16>()) {
                 let _ = master.resize(PtySize {
                     rows,
@@ -199,6 +204,9 @@ fn handle_client(
         }
         ["INJECT", len] => {
             let len = len.parse::<usize>().context("invalid INJECT length")?;
+            if len > MAX_INJECT_BYTES {
+                anyhow::bail!("INJECT payload {len} bytes exceeds {MAX_INJECT_BYTES}-byte limit");
+            }
             let mut payload = vec![0_u8; len];
             reader.read_exact(&mut payload)?;
             trace_bytes("supervisor inject", &payload);

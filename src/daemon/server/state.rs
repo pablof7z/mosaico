@@ -109,6 +109,36 @@ impl SessionRuntimeState {
             pty_probe_failures: Mutex::new(HashMap::new()),
         }
     }
+
+    pub(super) fn evict_session(&self, pubkey: &str, generation: u64) {
+        self.hook_contexts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(pubkey);
+        self.channel_nudges
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .evict_session(pubkey);
+        self.extension_delivery
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .evict_session(pubkey, generation);
+        self.pty_probe_failures
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&(pubkey.to_string(), generation));
+    }
+
+    pub(super) fn prune_expired(&self, now: u64) {
+        self.channel_nudges
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prune_expired(now);
+        self.extension_delivery
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prune_expired(now);
+    }
 }
 
 /// Subscription coverage policy and its serialized apply gate.

@@ -30,11 +30,6 @@ use crate::state::Store;
 
 pub const FABRIC: &str = "nip29";
 
-#[allow(dead_code)]
-pub trait FabricProvider {
-    fn name(&self) -> &'static str;
-}
-
 /// NIP-29 product semantics. Transport remains in [`NostrRuntime`].
 pub struct Nip29Provider {
     pub wire: Nip29WireCodec,
@@ -47,6 +42,20 @@ pub struct Nip29Provider {
     pub user_nsec: Option<String>,
     pub whitelisted_pubkeys: Vec<String>,
     pub readiness: Arc<ChannelReadiness>,
+    rebuilder: Mutex<Option<tokio::task::AbortHandle>>,
+}
+
+impl Drop for Nip29Provider {
+    fn drop(&mut self) {
+        if let Some(handle) = self
+            .rebuilder
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+        {
+            handle.abort();
+        }
+    }
 }
 
 impl Nip29Provider {
@@ -69,6 +78,7 @@ impl Nip29Provider {
             user_nsec,
             whitelisted_pubkeys,
             readiness: Arc::new(ChannelReadiness::default()),
+            rebuilder: Mutex::new(None),
         }
     }
 
@@ -94,33 +104,42 @@ impl Nip29Provider {
     }
 
     /// Rebuild one complete product level after runtime wakes or NIP-40 expiry.
+    ///
+    /// Holds only a [`std::sync::Weak`] back-reference to `self` so dropping
+    /// `Nip29Provider` breaks the loop cleanly (and `Drop` aborts any parked
+    /// sleep immediately) instead of pinning old runtimes in memory.
     pub(crate) fn spawn_view_rebuilder(self: &Arc<Self>) {
-        let provider = Arc::clone(self);
+        let weak = Arc::downgrade(self);
         let mut changes = self.runtime.subscribe_changes();
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             loop {
-                let expiration = match provider.runtime.snapshot().await {
-                    Ok(snapshot) => {
-                        let expiration = snapshot.earliest_expiration;
-                        // Decoding the whole level is CPU work; keep it off
-                        // the async workers. Awaiting keeps replacements ordered.
-                        let view = Arc::clone(&provider.view);
-                        let decoded =
-                            tokio::task::spawn_blocking(move || view.replace(snapshot.events))
-                                .await;
-                        if let Err(error) = decoded {
-                            // Cancellation means the runtime is shutting down;
-                            // only a panicking decode is an error.
-                            if error.is_cancelled() {
-                                return;
+                let expiration = {
+                    let Some(provider) = weak.upgrade() else {
+                        return;
+                    };
+                    match provider.runtime.snapshot().await {
+                        Ok(snapshot) => {
+                            let expiration = snapshot.earliest_expiration;
+                            // Decoding the whole level is CPU work; keep it off
+                            // the async workers. Awaiting keeps replacements ordered.
+                            let view = Arc::clone(&provider.view);
+                            let decoded =
+                                tokio::task::spawn_blocking(move || view.replace(snapshot.events))
+                                    .await;
+                            if let Err(error) = decoded {
+                                // Cancellation means the runtime is shutting down;
+                                // only a panicking decode is an error.
+                                if error.is_cancelled() {
+                                    return;
+                                }
+                                tracing::error!(%error, "decoding complete NIP-29 view");
                             }
-                            tracing::error!(%error, "decoding complete NIP-29 view");
+                            expiration
                         }
-                        expiration
-                    }
-                    Err(error) => {
-                        tracing::error!(%error, "rebuilding complete NIP-29 view");
-                        None
+                        Err(error) => {
+                            tracing::error!(%error, "rebuilding complete NIP-29 view");
+                            None
+                        }
                     }
                 };
                 let expiration_wait = async {
@@ -138,6 +157,14 @@ impl Nip29Provider {
                 }
             }
         });
+        if let Some(previous) = self
+            .rebuilder
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .replace(handle.abort_handle())
+        {
+            previous.abort();
+        }
     }
 
     pub(crate) async fn publish_groups(

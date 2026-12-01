@@ -62,7 +62,7 @@ pub(in crate::daemon::server) async fn rpc_turn_start(
         .with_store(|s| s.get_session(&before.pubkey).ok().flatten())
         .unwrap_or(before);
 
-    let instance = state.session_instance(&rec);
+    let instance = state.session_instance(&rec)?;
     let agent_label = instance.display_slug();
 
     if owns_lifecycle {
@@ -242,8 +242,10 @@ pub(in crate::daemon::server) async fn rpc_turn_end(
     if owns_lifecycle && was_working {
         let elapsed_s = (turn_started_at > 0).then(|| now.saturating_sub(turn_started_at));
         if let Some(rec) = rec.as_ref() {
-            let agent_label = state.session_instance(rec).display_slug();
-            emit_turn_for_routes(state, rec, now, &agent_label, "idle", elapsed_s);
+            if let Ok(instance) = state.session_instance(rec) {
+                let agent_label = instance.display_slug();
+                emit_turn_for_routes(state, rec, now, &agent_label, "idle", elapsed_s);
+            }
         }
         crate::session_host::ring_doorbells(state.clone());
     }

@@ -74,10 +74,11 @@ pub(crate) fn try_push(accepted: &mut Vec<ChatAttachment>, candidate: ChatAttach
         .ok()
         .is_some_and(|url| matches!(url.scheme(), "http" | "https"));
     let valid_label = validate_label(&candidate.label).is_ok();
+    let valid_sha256 = crate::asset_hash::Sha256Hash::from_hex(&candidate.sha256).is_ok();
     let collides = accepted.iter().any(|existing| {
         candidate.label == existing.label || overlaps(&candidate.label, &existing.label)
     });
-    if !valid_url || !valid_label || collides {
+    if !valid_url || !valid_label || !valid_sha256 || collides {
         return false;
     }
     accepted.push(candidate);

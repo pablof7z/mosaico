@@ -31,7 +31,9 @@ pub async fn run() -> Result<()> {
     );
     tracing::info!(socket = %socket_path().display(), "daemon listening");
     let (cfg, backend_keys) = backend_identity::load_backend()?;
-    let mut store = Store::open(&store_path())?;
+    let db_path = store_path();
+    crate::state::confirm_reset_if_incompatible(&db_path)?;
+    let mut store = Store::open(&db_path)?;
     reconcile::leftover_startup_state(&store)?;
     let nostr = Arc::new(nostr_open::open(&cfg)?);
     let view = Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default());

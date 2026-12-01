@@ -1,13 +1,13 @@
+use super::super::{resolve_incompatible_schema, SchemaMismatch};
 use super::*;
 
-fn downgraded_without(table: &str, version: u32) -> (tempfile::TempDir, std::path::PathBuf) {
+fn stamped_db(version: u32) -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.db");
     let store = Store::open(&path).unwrap();
     drop(store);
     let conn = Connection::open(&path).unwrap();
     conn.pragma_update(None, "user_version", version).unwrap();
-    conn.execute(&format!("DROP TABLE {table}"), []).unwrap();
     (dir, path)
 }
 
@@ -19,75 +19,11 @@ fn rejected(path: &std::path::Path, message: &str) -> anyhow::Error {
 }
 
 #[test]
-fn schema_v1_is_rejected_instead_of_upgraded_in_place() {
-    let (_dir, path) = downgraded_without("session_locators", 1);
-    let error = rejected(&path, "schema v1 must be rejected");
-    assert!(error
-        .to_string()
-        .contains("schema version 1 predates automatic migrations"));
-    assert!(!table_exists(
-        &Connection::open(&path).unwrap(),
-        "session_locators"
-    ));
-}
-
-#[test]
-fn schema_v2_is_rejected_instead_of_preserving_session_id_derived_signers() {
-    let (_dir, path) = downgraded_without("session_signers", 2);
-    let error = rejected(&path, "schema v2 must be rejected");
-    assert!(error
-        .to_string()
-        .contains("schema version 2 predates automatic migrations"));
-    assert!(!table_exists(
-        &Connection::open(&path).unwrap(),
-        "session_signers"
-    ));
-}
-
-#[test]
-fn schema_v3_is_rejected_instead_of_preserving_session_keyed_inbox() {
-    let (_dir, path) = downgraded_without("event_claims", 3);
-    let error = rejected(&path, "schema v3 must be rejected");
-    assert!(error
-        .to_string()
-        .contains("schema version 3 predates automatic migrations"));
-    assert!(!table_exists(
-        &Connection::open(&path).unwrap(),
-        "event_claims"
-    ));
-}
-
-#[test]
-fn stamped_non_canonical_file_db_is_rejected() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.db");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(
-        r#"
-        CREATE TABLE identities (
-            pubkey TEXT NOT NULL,
-            base_pubkey TEXT NOT NULL,
-            ordinal INTEGER NOT NULL DEFAULT 0,
-            session_id TEXT NOT NULL DEFAULT '',
-            PRIMARY KEY (base_pubkey, ordinal)
-        );
-        CREATE TABLE project_roots (
-            channel_h TEXT PRIMARY KEY,
-            abs_path TEXT NOT NULL,
-            updated_at INTEGER NOT NULL
-        );
-        CREATE TABLE unexpected_table (id INTEGER PRIMARY KEY);
-        "#,
-    )
-    .unwrap();
-    conn.pragma_update(None, "user_version", 16u32).unwrap();
-    drop(conn);
-    let err = rejected(&path, "non-canonical schema must be rejected");
-    let text = format!("{err:#}");
-    assert!(
-        text.contains("schema 17 is missing table `sessions`"),
-        "{text}"
-    );
+fn older_schema_version_is_rejected_without_in_place_migration() {
+    let (_dir, path) = stamped_db(27);
+    let error = rejected(&path, "older schema must be rejected");
+    let text = format!("{error:#}");
+    assert!(text.contains("schema version 27 does not match"), "{text}");
 }
 
 #[test]
@@ -100,5 +36,40 @@ fn unstamped_existing_file_db_is_rejected() {
     drop(conn);
     let err = rejected(&path, "unstamped db must be rejected");
     let text = format!("{err:#}");
-    assert!(text.contains("has no schema version stamp"), "{text}");
+    assert!(text.contains("no schema version stamp"), "{text}");
+}
+
+#[test]
+fn declining_reset_keeps_incompatible_db_and_aborts() {
+    let (_dir, path) = stamped_db(27);
+    let err = resolve_incompatible_schema(&path, |mismatch| {
+        assert_eq!(
+            mismatch,
+            &SchemaMismatch::Older {
+                found: 27,
+                expected: 28
+            }
+        );
+        Ok(false)
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("aborted"), "{err:#}");
+    assert!(path.exists(), "declining reset must leave state.db intact");
+}
+
+#[test]
+fn confirming_reset_deletes_db_and_sidecars_so_fresh_open_succeeds() {
+    let (_dir, path) = stamped_db(27);
+    let wal = std::path::PathBuf::from(format!("{}-wal", path.display()));
+    let shm = std::path::PathBuf::from(format!("{}-shm", path.display()));
+    std::fs::write(&wal, b"stale-wal").unwrap();
+    std::fs::write(&shm, b"stale-shm").unwrap();
+
+    resolve_incompatible_schema(&path, |_| Ok(true)).unwrap();
+
+    assert!(!path.exists(), "old state.db must be deleted");
+    assert!(!wal.exists(), "old -wal must be deleted");
+    assert!(!shm.exists(), "old -shm must be deleted");
+    let fresh = Store::open(&path).expect("fresh open after wipe");
+    drop(fresh);
 }

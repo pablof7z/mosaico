@@ -133,7 +133,6 @@ pub(super) fn seed_runtime(home: &Path) {
         "tmp/attachments/received.bin",
         "harness-profiles/one/config.toml",
         "harness-context/goose/session.md",
-        "relay-assist/transcript.json",
         "logs/group-mgmt.log",
     ] {
         write(&home.join(path), b"runtime");

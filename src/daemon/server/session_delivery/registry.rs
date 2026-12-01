@@ -82,6 +82,24 @@ impl ActiveExtensionDeliveryRegistry {
         }
         self.leases.remove(lease_id)
     }
+
+    pub(in crate::daemon::server) fn evict_session(&mut self, pubkey: &str, generation: u64) {
+        let key = (pubkey.to_string(), generation);
+        self.waiting.remove(&key);
+        self.live_until.remove(&key);
+        self.leases
+            .retain(|_, lease| !(lease.pubkey == pubkey && lease.generation == generation));
+    }
+
+    pub(in crate::daemon::server) fn prune_expired(&mut self, now: u64) {
+        self.live_until.retain(|_, until| *until >= now);
+        let live_until = &self.live_until;
+        let waiting = &self.waiting;
+        self.leases.retain(|_, lease| {
+            let key = (lease.pubkey.clone(), lease.generation);
+            live_until.contains_key(&key) || waiting.contains_key(&key)
+        });
+    }
 }
 
 pub(super) struct ExtensionWaitGuard {

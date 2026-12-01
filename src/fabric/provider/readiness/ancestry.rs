@@ -45,6 +45,7 @@ pub(super) async fn ensure_parent(
     parent: &str,
     management_pubkey: &str,
     keys: &Keys,
+    visited: &mut std::collections::BTreeSet<String>,
 ) -> Result<Vec<String>, ChannelReadinessError> {
     let grandparent = stored_parent_hint(provider, parent)
         .await
@@ -59,7 +60,7 @@ pub(super) async fn ensure_parent(
         name: None,
     };
     if let ChannelGate::Degraded(error) =
-        ensure_channel_ready_inner(provider, parent_ctx, keys).await
+        ensure_channel_ready_inner(provider, parent_ctx, keys, visited).await
     {
         return Err(error.context(format!("parent channel {parent} readiness failed")));
     }

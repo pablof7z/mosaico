@@ -1,8 +1,31 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use rusqlite::Connection;
-use std::path::Path;
+use std::fmt;
 
 pub(super) const SCHEMA_VERSION: u32 = 28;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SchemaMismatch {
+    Unstamped,
+    Older { found: u32, expected: u32 },
+    Newer { found: u32, expected: u32 },
+}
+
+impl fmt::Display for SchemaMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unstamped => write!(f, "existing state.db has no schema version stamp"),
+            Self::Older { found, expected } => write!(
+                f,
+                "schema version {found} does not match this binary's version {expected} (no in-place migrations)"
+            ),
+            Self::Newer { found, expected } => write!(
+                f,
+                "schema version {found} is newer than this binary's version {expected}"
+            ),
+        }
+    }
+}
 
 pub(super) fn read(conn: &Connection) -> Result<u32> {
     conn.pragma_query_value(None, "user_version", |row| row.get(0))
@@ -14,7 +37,7 @@ pub(super) fn stamp(conn: &Connection) -> Result<()> {
         .context("stamping schema version")
 }
 
-pub(super) fn check_initial(conn: &Connection, path: &Path, oldest_supported: u32) -> Result<u32> {
+pub(super) fn inspect(conn: &Connection) -> Result<Option<SchemaMismatch>> {
     let version = read(conn)?;
     let has_tables = conn
         .query_row(
@@ -26,24 +49,24 @@ pub(super) fn check_initial(conn: &Connection, path: &Path, oldest_supported: u3
             |row| row.get::<_, bool>(0),
         )
         .context("checking for existing schema tables")?;
-    if version == 0 && has_tables {
-        anyhow::bail!(
-            "refusing to open {}: existing state.db has no schema version stamp; \
-             move it aside or export non-rebuildable local state before rebuilding",
-            path.display()
-        );
+
+    if version == 0 && !has_tables {
+        return Ok(None);
+    }
+    if version == 0 {
+        return Ok(Some(SchemaMismatch::Unstamped));
+    }
+    if version < SCHEMA_VERSION {
+        return Ok(Some(SchemaMismatch::Older {
+            found: version,
+            expected: SCHEMA_VERSION,
+        }));
     }
     if version > SCHEMA_VERSION {
-        bail!(
-            "refusing to open {}: schema version {version} is newer than this binary's version {SCHEMA_VERSION}",
-            path.display()
-        );
+        return Ok(Some(SchemaMismatch::Newer {
+            found: version,
+            expected: SCHEMA_VERSION,
+        }));
     }
-    if version != 0 && version < oldest_supported {
-        bail!(
-            "refusing to open {}: schema version {version} predates automatic migrations (oldest supported {oldest_supported})",
-            path.display()
-        );
-    }
-    Ok(version)
+    Ok(None)
 }

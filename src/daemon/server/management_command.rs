@@ -70,7 +70,7 @@ pub(super) async fn handle_management_command(state: &Arc<DaemonState>, event: &
             // before executing it so a potentially slow add/kill/archive gives
             // the requester immediate, truthful acknowledgement from mgmt.
             reaction::publish_thumbs_up(state, event, &channel_h).await;
-            match execute_command(state, command, &channel_h).await {
+            match execute_command(state, command, &channel_h, &signer).await {
                 Ok(reply) => reply,
                 Err(e) => {
                     tracing::warn!(event_id = %short(&event_id), error = %format!("{e:#}"), "management command execution failed");
@@ -120,16 +120,17 @@ async fn execute_command(
     state: &Arc<DaemonState>,
     command: ManagementCommand,
     channel_h: &str,
+    signer: &str,
 ) -> Result<String> {
     match command {
         ManagementCommand::Add { spec } => add_agent(state, channel_h, &spec).await,
         ManagementCommand::ListAgents => list_agents::list_agents(state),
         ManagementCommand::ListSessions { all_channels } => {
-            sessions::list_sessions(state, (!all_channels).then_some(channel_h))
+            sessions::list_sessions(state, (!all_channels).then_some(channel_h), signer)
         }
-        ManagementCommand::Kill { selector } => kill_session(state, &selector).await,
+        ManagementCommand::Kill { selector } => kill_session(state, signer, &selector).await,
         ManagementCommand::Archive { channel_ref } => {
-            archive_named_channel(state, channel_h, &channel_ref).await
+            archive_named_channel(state, signer, &channel_ref).await
         }
     }
 }
@@ -149,7 +150,7 @@ async fn add_agent(state: &Arc<DaemonState>, channel_h: &str, spec: &str) -> Res
     ))
 }
 
-async fn kill_session(state: &Arc<DaemonState>, selector: &str) -> Result<String> {
+async fn kill_session(state: &Arc<DaemonState>, signer: &str, selector: &str) -> Result<String> {
     let rec = state
         .with_store(|s| super::resolution::resolve_public_session(s, selector))?
         .with_context(|| {
@@ -157,6 +158,16 @@ async fn kill_session(state: &Arc<DaemonState>, selector: &str) -> Result<String
         })?;
     if !rec.is_running() {
         anyhow::bail!("session {selector:?} is not running");
+    }
+    let session_channels = state.with_store(|s| s.list_session_routes(&rec.pubkey))?;
+    let authorized = session_channels
+        .iter()
+        .any(|(channel_h, _)| is_admin(state, channel_h, signer).unwrap_or(false));
+    if !authorized {
+        anyhow::bail!(
+            "signer {} is not an admin of any channel joined by session {selector:?}",
+            crate::util::pubkey_short(signer)
+        );
     }
     let public_label = state
         .with_store(|s| s.handle_for_pubkey(&rec.pubkey))?
@@ -180,7 +191,7 @@ async fn kill_session(state: &Arc<DaemonState>, selector: &str) -> Result<String
 
 async fn archive_named_channel(
     state: &Arc<DaemonState>,
-    _command_channel: &str,
+    signer: &str,
     channel_ref: &str,
 ) -> Result<String> {
     absolute::require_full_path("channel", channel_ref)?;
@@ -193,6 +204,13 @@ async fn archive_named_channel(
                 }
             },
         )?;
+    if !is_admin(state, &target, signer)? {
+        anyhow::bail!(
+            "signer {} is not an admin of channel {}",
+            crate::util::pubkey_short(signer),
+            channel_label(state, &target)
+        );
+    }
     let label = channel_label(state, &target);
     let out = super::channels_rpc::archive_channel(state, &target).await?;
     let removed = out

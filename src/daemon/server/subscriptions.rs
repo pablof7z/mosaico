@@ -26,7 +26,7 @@ pub(in crate::daemon::server) async fn ensure_subscription(
 /// no other owner closes its Nostr runtime observation here.
 pub(in crate::daemon::server) async fn sync_subscriptions(state: &Arc<DaemonState>) -> Result<()> {
     let _serial = state.subscriptions.sync.lock().await;
-    let snapshot = build_coverage_snapshot(state);
+    let snapshot = build_coverage_snapshot(state)?;
     // The stable kind:0 profile demand is scoped to the current member set —
     // the backend identity plus every channel's members and admins — which
     // `build_coverage_snapshot` already computes as `profile_pubkeys`. Drive
@@ -94,8 +94,14 @@ async fn replace_profile_demand(
     }
     let parsed = authors
         .iter()
-        .map(|author| PublicKey::parse(author).map_err(anyhow::Error::from))
-        .collect::<Result<Vec<_>>>()?;
+        .filter_map(|author| match PublicKey::parse(author) {
+            Ok(pk) => Some(pk),
+            Err(error) => {
+                tracing::warn!(author, %error, "ignoring invalid profile author pubkey");
+                None
+            }
+        })
+        .collect::<Vec<_>>();
     let result = if parsed.is_empty() {
         state.nostr().close_demand(ID).await
     } else {
@@ -131,7 +137,7 @@ async fn replace_profile_demand(
 /// - `profile_pubkeys`: the backend identity plus every current group member.
 ///   Each gets a narrow exact-author kind:0 observation, so profile reads are
 ///   answered by current NIP-29 state rather than an app-owned cache.
-fn build_coverage_snapshot(state: &Arc<DaemonState>) -> CoverageSnapshot {
+fn build_coverage_snapshot(state: &Arc<DaemonState>) -> Result<CoverageSnapshot> {
     let mut daemon_channels: BTreeSet<String> = state
         .subscriptions
         .roots
@@ -146,8 +152,10 @@ fn build_coverage_snapshot(state: &Arc<DaemonState>) -> CoverageSnapshot {
     let mut group_state_channels = BTreeSet::new();
     let backend_pubkey = state.backend_pubkey();
 
-    let archived = state.with_store(|s| {
-        let local_pubkeys = s.list_local_session_pubkeys().unwrap_or_default();
+    let archived = state.with_store(|s| -> Result<BTreeSet<String>> {
+        let local_pubkeys = s
+            .list_local_session_pubkeys()
+            .context("listing local session pubkeys for subscription coverage")?;
         pubkeys.extend(local_pubkeys.iter().cloned());
         pubkeys.insert(backend_pubkey.clone());
         profile_pubkeys.insert(backend_pubkey.clone());
@@ -156,21 +164,37 @@ fn build_coverage_snapshot(state: &Arc<DaemonState>) -> CoverageSnapshot {
         let mut owners: BTreeSet<String> = local_pubkeys.into_iter().collect();
         owners.insert(backend_pubkey.clone());
         daemon_channels.extend(s.list_channels_involving(&owners));
-        for channel in s.list_channels().unwrap_or_default() {
+        for channel in s
+            .list_channels()
+            .context("listing channels for subscription coverage")?
+        {
             if channel.is_archived() {
                 continue;
             }
             group_state_channels.insert(channel.channel_h.clone());
             profile_pubkeys.extend(
                 s.list_channel_members(&channel.channel_h)
-                    .unwrap_or_default()
+                    .with_context(|| {
+                        format!(
+                            "listing channel members of {} for subscription coverage",
+                            channel.channel_h
+                        )
+                    })?
                     .into_iter()
                     .map(|member| member.pubkey),
             );
         }
         // Channels each live session listens to (active + passively joined).
-        for sess in s.list_running_sessions().unwrap_or_default() {
-            let joined = s.list_session_routes(&sess.pubkey).unwrap_or_default();
+        for sess in s
+            .list_running_sessions()
+            .context("listing running sessions for subscription coverage")?
+        {
+            let joined = s.list_session_routes(&sess.pubkey).with_context(|| {
+                format!(
+                    "listing session routes for {} during subscription coverage",
+                    crate::util::pubkey_short(&sess.pubkey)
+                )
+            })?;
             sessions.insert(
                 sess.pubkey.clone(),
                 joined.into_iter().map(|(channel, _)| channel).collect(),
@@ -183,18 +207,23 @@ fn build_coverage_snapshot(state: &Arc<DaemonState>) -> CoverageSnapshot {
         for chans in sessions.values() {
             candidates.extend(chans.iter().cloned());
         }
-        candidates
-            .into_iter()
-            .filter(|channel| s.is_archived_channel(channel).unwrap_or(false))
-            .collect::<BTreeSet<String>>()
-    });
+        let mut archived = BTreeSet::new();
+        for channel in candidates {
+            if s.is_archived_channel(&channel).with_context(|| {
+                format!("checking archived status of {channel} for subscription coverage")
+            })? {
+                archived.insert(channel);
+            }
+        }
+        Ok(archived)
+    })?;
 
-    CoverageSnapshot {
+    Ok(CoverageSnapshot {
         daemon_channels,
         group_state_channels,
         addressed_pubkeys: pubkeys,
         profile_pubkeys,
         archived_channels: archived,
         sessions,
-    }
+    })
 }

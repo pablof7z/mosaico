@@ -50,10 +50,13 @@ pub(super) async fn materialize(
         }
         return;
     }
+    let allowed_origin =
+        crate::attachment::blossom_server(std::slice::from_ref(&state.config().relay)).ok();
     match crate::attachment_receive::download(
         &state.config().attachment_receive_directory,
         &event_id,
         &chat.attachments,
+        allowed_origin.as_ref(),
     )
     .await
     {

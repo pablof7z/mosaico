@@ -147,10 +147,14 @@ impl DaemonState {
     pub(in crate::daemon) fn session_instance(
         &self,
         rec: &crate::state::Session,
-    ) -> crate::identity::SessionIdentity {
-        self.with_store(|store| store.session_identity(&rec.pubkey))
-            .expect("session identity lookup failed")
-            .expect("live session is missing its identity projection")
+    ) -> Result<crate::identity::SessionIdentity> {
+        self.with_store(|store| store.session_identity(&rec.pubkey))?
+            .with_context(|| {
+                format!(
+                    "live session {} is missing its identity projection",
+                    crate::util::pubkey_short(&rec.pubkey)
+                )
+            })
     }
 }
 // ── entry point ──────────────────────────────────────────────────────────────

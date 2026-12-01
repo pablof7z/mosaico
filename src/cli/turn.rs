@@ -1,7 +1,6 @@
 //! Thin per-turn hook clients (`turn_start` / `turn_check` / `turn_end`) that
 //! forward to the daemon over the UDS. The actual context-assembly logic the
-//! daemon runs lives in [`context`], kept separate so neither file exceeds the
-//! LOC ceiling.
+//! daemon runs lives in [`context`].
 
 use super::*;
 

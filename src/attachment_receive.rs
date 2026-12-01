@@ -26,6 +26,24 @@ pub(crate) async fn download(
     root: &Path,
     event_id: &str,
     attachments: &[ChatAttachment],
+    allowed_local_origin: Option<&url::Url>,
+) -> Result<Option<PathBuf>> {
+    download_with_limit(
+        root,
+        event_id,
+        attachments,
+        allowed_local_origin,
+        MAX_ATTACHMENT_BYTES,
+    )
+    .await
+}
+
+async fn download_with_limit(
+    root: &Path,
+    event_id: &str,
+    attachments: &[ChatAttachment],
+    allowed_local_origin: Option<&url::Url>,
+    max_bytes: usize,
 ) -> Result<Option<PathBuf>> {
     if attachments.is_empty() {
         return Ok(None);
@@ -45,8 +63,11 @@ pub(crate) async fn download(
                 attachment.label
             )
         })?;
-        let response = client
-            .get(&attachment.url)
+        let url = url::Url::parse(&attachment.url)
+            .with_context(|| format!("parsing attachment URL for [{}]", attachment.label))?;
+        verify_download_target(&url, allowed_local_origin).await?;
+        let mut response = client
+            .get(url.as_str())
             .send()
             .await
             .with_context(|| format!("downloading attachment [{}]", attachment.label))?;
@@ -57,16 +78,27 @@ pub(crate) async fn download(
                 attachment.label
             );
         }
-        let bytes = response
-            .bytes()
+        if let Some(len) = response.content_length() {
+            if len > max_bytes as u64 {
+                bail!(
+                    "attachment [{}] is {len} bytes, over the {max_bytes}-byte ceiling",
+                    attachment.label
+                );
+            }
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .with_context(|| format!("reading attachment [{}]", attachment.label))?;
-        if bytes.len() > MAX_ATTACHMENT_BYTES {
-            bail!(
-                "attachment [{}] is {} bytes, over the {MAX_ATTACHMENT_BYTES}-byte ceiling",
-                attachment.label,
-                bytes.len()
-            );
+            .with_context(|| format!("reading attachment [{}]", attachment.label))?
+        {
+            if bytes.len().saturating_add(chunk.len()) > max_bytes {
+                bail!(
+                    "attachment [{}] exceeded the {max_bytes}-byte ceiling",
+                    attachment.label
+                );
+            }
+            bytes.extend_from_slice(&chunk);
         }
         let observed = Sha256Hash::of(&bytes);
         if observed != expected {
@@ -80,6 +112,62 @@ pub(crate) async fn download(
         write_new(&directory.join(&attachment.label), &bytes)?;
     }
     Ok(Some(directory))
+}
+
+async fn verify_download_target(
+    url: &url::Url,
+    allowed_local_origin: Option<&url::Url>,
+) -> Result<()> {
+    if allowed_local_origin.is_some_and(|allowed| allowed.origin() == url.origin()) {
+        return Ok(());
+    }
+    let host = url
+        .host_str()
+        .context("attachment URL must include a host")?;
+    let port = url
+        .port_or_known_default()
+        .context("attachment URL must include a valid port")?;
+    let addrs = tokio::net::lookup_host((host, port))
+        .await
+        .with_context(|| format!("resolving attachment host {host:?}"))?;
+    let mut saw_any = false;
+    for addr in addrs {
+        saw_any = true;
+        if is_blocked_ip(addr.ip()) {
+            bail!(
+                "refusing attachment download from non-public address {} ({host})",
+                addr.ip()
+            );
+        }
+    }
+    if !saw_any {
+        bail!("attachment host {host:?} resolved to no addresses");
+    }
+    Ok(())
+}
+
+fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(std::net::IpAddr::V4(v4));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
 }
 
 pub(crate) fn copy_local(
@@ -116,7 +204,10 @@ pub(crate) fn existing_complete(
     event_id: &str,
     attachments: &[ChatAttachment],
 ) -> Option<PathBuf> {
-    if attachments.is_empty() || event_id.is_empty() {
+    if attachments.is_empty()
+        || event_id.is_empty()
+        || !event_id.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return None;
     }
     let first_len = event_id.len().min(6);
@@ -132,8 +223,8 @@ pub(crate) fn existing_complete(
 
 fn event_directory(root: &Path, event_id: &str) -> Result<PathBuf> {
     anyhow::ensure!(
-        !event_id.is_empty(),
-        "attachment event id must not be empty"
+        !event_id.is_empty() && event_id.bytes().all(|b| b.is_ascii_hexdigit()),
+        "attachment event id must be non-empty ASCII hex"
     );
     std::fs::create_dir_all(root)
         .with_context(|| format!("creating attachment root {}", root.display()))?;

@@ -159,7 +159,7 @@ fn validate(attachments: &[Attachment]) -> Result<()> {
     )
 }
 
-fn blossom_server(relays: &[String]) -> Result<Url> {
+pub(crate) fn blossom_server(relays: &[String]) -> Result<Url> {
     let relay = relays
         .first()
         .context("cannot upload attachments without a configured relay")?;
@@ -180,7 +180,26 @@ fn blossom_server(relays: &[String]) -> Result<Url> {
     Ok(url)
 }
 
+const MAX_UPLOAD_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_UPLOAD_RESPONSE_BYTES: usize = 1024 * 1024;
+
 async fn upload(server: &Url, attachment: &Attachment, keys: &Keys) -> Result<BlossomDescriptor> {
+    let meta = tokio::fs::metadata(&attachment.path)
+        .await
+        .with_context(|| {
+            format!(
+                "inspecting attachment [{}] at {}",
+                attachment.label,
+                attachment.path.display()
+            )
+        })?;
+    if meta.len() > MAX_UPLOAD_BYTES {
+        bail!(
+            "attachment [{}] is {} bytes, over the {MAX_UPLOAD_BYTES}-byte ceiling",
+            attachment.label,
+            meta.len()
+        );
+    }
     let bytes = tokio::fs::read(&attachment.path).await.with_context(|| {
         format!(
             "reading attachment [{}] from {}",
@@ -194,7 +213,13 @@ async fn upload(server: &Url, attachment: &Attachment, keys: &Keys) -> Result<Bl
     let upload_url = server
         .join("upload")
         .context("building Blossom upload URL")?;
-    let response = reqwest::Client::new()
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .context("building Blossom upload client")?;
+    let mut response = client
         .put(upload_url.as_str())
         .header("Authorization", format!("Nostr {auth_token}"))
         .header("Content-Type", content_type.as_ref())
@@ -224,18 +249,30 @@ async fn upload(server: &Url, attachment: &Attachment, keys: &Keys) -> Result<Bl
             reason
         );
     }
+    let mut response_bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .context("reading Blossom upload response")?
+    {
+        if response_bytes.len().saturating_add(chunk.len()) > MAX_UPLOAD_RESPONSE_BYTES {
+            bail!(
+                "Blossom upload response for [{}] exceeded {MAX_UPLOAD_RESPONSE_BYTES} bytes",
+                attachment.label
+            );
+        }
+        response_bytes.extend_from_slice(&chunk);
+    }
     if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
+        let body = String::from_utf8_lossy(&response_bytes);
         anyhow::bail!(
             "Blossom upload of [{}] failed with {}: {body}",
             attachment.label,
             status
         );
     }
-    let value: serde_json::Value = response
-        .json()
-        .await
-        .context("parsing Blossom upload response")?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&response_bytes).context("parsing Blossom upload response")?;
     let url = value["url"]
         .as_str()
         .context("parsing Blossom upload response: missing the mandatory `url`")?

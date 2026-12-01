@@ -11,16 +11,19 @@ pub fn parse_since(s: &str) -> u64 {
     }
     // Simple duration parsing: Nh, Nm, Nd, Ns.
     let s = s.trim();
-    let (num_str, unit) = s.split_at(s.len().saturating_sub(1));
+    let Some(unit) = s.chars().next_back() else {
+        return 0;
+    };
+    let num_str = s.strip_suffix(unit).unwrap_or("");
     if let Ok(n) = num_str.trim().parse::<u64>() {
-        let secs = match unit {
-            "h" | "H" => n * 3600,
-            "m" | "M" => n * 60,
-            "d" | "D" => n * 86400,
-            "s" | "S" => n,
-            _ => n,
+        let factor = match unit {
+            'h' | 'H' => 3600,
+            'm' | 'M' => 60,
+            'd' | 'D' => 86400,
+            's' | 'S' => 1,
+            _ => return 0,
         };
-        return now.saturating_sub(secs);
+        return now.saturating_sub(n.saturating_mul(factor));
     }
     0
 }

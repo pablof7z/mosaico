@@ -58,7 +58,7 @@ fn production_rust_sources(root: &Path) -> Vec<PathBuf> {
             let entry = entry.expect("read source entry");
             let path = entry.path();
             if path.is_dir() {
-                if !is_test_or_migration_path(root, &path) {
+                if !is_test_path(root, &path) {
                     pending.push(path);
                 }
             } else if path.extension().is_some_and(|extension| extension == "rs")
@@ -72,10 +72,9 @@ fn production_rust_sources(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn is_test_or_migration_path(root: &Path, path: &Path) -> bool {
+fn is_test_path(root: &Path, path: &Path) -> bool {
     let relative = path.strip_prefix(root).expect("source path under root");
     relative
         .components()
         .any(|part| part.as_os_str() == "tests")
-        || relative.starts_with(Path::new("state/schema/migration"))
 }

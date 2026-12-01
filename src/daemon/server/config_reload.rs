@@ -120,6 +120,7 @@ async fn reload_nostr_runtime(
     *state.subscriptions.reconciler.lock().unwrap() =
         crate::reconcile::SubscriptionReconciler::new();
     state.subscriptions.profile_authors.lock().unwrap().clear();
+    state.dedup.profiles.lock().unwrap().clear();
     let previous = state.nostr();
     install_runtime(state, runtime, view, provider, backend_keys, config.clone());
     previous.shutdown().await;

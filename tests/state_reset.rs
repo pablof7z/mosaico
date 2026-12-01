@@ -54,7 +54,6 @@ fn reset_ignores_and_preserves_an_unowned_legacy_file() {
         "tmp",
         "harness-profiles",
         "harness-context",
-        "relay-assist",
         "logs",
     ] {
         assert!(!home.join(path).exists(), "runtime survived reset: {path}");

@@ -186,10 +186,7 @@ impl ChannelReadiness {
     /// roster change), forcing a re-verify on the next publish.
     pub fn invalidate(&self, channel: &str, expect_member: &str) {
         let mut map = self.inner.lock().expect("readiness map poisoned");
-        let key = (channel.to_string(), expect_member.to_string());
-        if let Some(slot) = map.get_mut(&key) {
-            slot.verified_at = None;
-        }
+        map.remove(&(channel.to_string(), expect_member.to_string()));
     }
 
     /// Invalidate every cached member readiness slot for a channel. Relay-authored
@@ -197,11 +194,23 @@ impl ChannelReadiness {
     /// proof for that channel must be re-checked on the next publish.
     pub(crate) fn invalidate_channel(&self, channel: &str) {
         let mut map = self.inner.lock().expect("readiness map poisoned");
-        for ((slot_channel, _), slot) in map.iter_mut() {
-            if slot_channel == channel {
-                slot.verified_at = None;
-            }
-        }
+        map.retain(|(slot_channel, _), _| slot_channel != channel);
+    }
+
+    /// Evict expired readiness entries and unreferenced per-channel locks so
+    /// long-lived daemons do not retain entries for retired channels/sessions.
+    pub(crate) fn prune_expired(&self) {
+        let mut map = self.inner.lock().expect("readiness map poisoned");
+        map.retain(|_, slot| {
+            slot.verified_at
+                .is_some_and(|t| t.elapsed().as_secs() < READY_TTL_SECS)
+        });
+        drop(map);
+        let mut inflight = self
+            .inflight_by_channel
+            .lock()
+            .expect("readiness inflight map poisoned");
+        inflight.retain(|_, lock| Arc::strong_count(lock) > 1);
     }
 }
 

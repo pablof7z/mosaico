@@ -182,7 +182,7 @@ pub(super) async fn rpc_session_start_inner(
         already_running,
     };
     let plan = advisory::plan(&request);
-    let joined = joined_channels::record(state, &pubkey, channel.clone(), p.channels, now);
+    let joined = joined_channels::record(state, &pubkey, channel.clone(), p.channels, now)?;
 
     if plan.ring_doorbell {
         crate::session_host::ring_doorbells(state.clone());

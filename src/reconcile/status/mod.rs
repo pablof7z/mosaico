@@ -72,6 +72,7 @@ struct PublishedPresence {
     generation: u64,
     snapshot: PresenceSnapshot,
     live: bool,
+    closed_at: Option<u64>,
     renewal_arm: u64,
 }
 
@@ -119,6 +120,7 @@ impl StatusReconciler {
             generation,
             snapshot,
             live: true,
+            closed_at: None,
             renewal_arm: self.renewal_arm(now),
         };
         let status = self.status_of(pubkey, &state, now, false);
@@ -197,6 +199,7 @@ impl StatusReconciler {
             return self.empty_outcome(pubkey);
         }
         state.live = false;
+        state.closed_at = Some(now);
         if state.snapshot.projection.channels.is_empty() {
             return self.empty_outcome(pubkey);
         }
@@ -208,6 +211,18 @@ impl StatusReconciler {
                 reason: PublishReason::Changed,
             }],
         )
+    }
+
+    /// Evict closed sessions whose offline presence lease has elapsed so
+    /// long-lived daemons do not retain retired sessions indefinitely.
+    pub fn prune_closed(&mut self, now: u64) {
+        let ttl = self.ttl_secs;
+        self.sessions.retain(|_, state| {
+            state.live
+                || state
+                    .closed_at
+                    .is_none_or(|closed_at| now.saturating_sub(closed_at) < ttl)
+        });
     }
 
     /// Remove all presence for exactly one revoked runtime generation.

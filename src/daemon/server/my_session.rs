@@ -11,7 +11,7 @@ pub(in crate::daemon::server) fn rpc_my_session(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let rec = resolve_caller(state, params, "my session")?;
-    let instance = state.session_instance(&rec);
+    let instance = state.session_instance(&rec)?;
     let host = state.host().clone();
     let backend_pubkey = state.backend_pubkey();
     let fabric = state.with_store(|store| {

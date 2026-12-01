@@ -53,7 +53,13 @@ fn publish_claims(
         }
     };
 
-    let reactor = state.session_instance(rec).agent_ref();
+    let reactor = match state.session_instance(rec) {
+        Ok(instance) => instance.agent_ref(),
+        Err(error) => {
+            tracing::warn!(pubkey = %rec.pubkey, %error, "work-start reaction skipped: identity unavailable");
+            return;
+        }
+    };
     let provider = state.provider().clone();
     tokio::spawn(async move {
         for claim in claims {

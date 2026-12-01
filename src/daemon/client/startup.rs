@@ -16,6 +16,7 @@ pub(super) async fn spawn_daemon_if_absent() -> Result<()> {
             return Ok(());
         }
         if let Some(lock) = StartupLock::try_acquire()? {
+            crate::state::confirm_reset_if_incompatible(&super::super::store_path())?;
             eprintln!("[mosaico] starting daemon...");
             let sock = socket_path();
             if sock.exists() {

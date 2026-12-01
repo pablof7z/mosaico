@@ -25,16 +25,13 @@ change. If a requested change would require adding a compatibility shim, do not
 add it; change the caller, script, doc, or owning layer to the current contract
 instead. Compatibility is drift, and drift is a bug.
 
-## File Size
+## Module Structure & Hygiene
 
-- Keep hand-authored source and documentation files under **300 lines of code** where practical (soft limit).
-- Treat **500 lines of code** as a hard ceiling for hand-authored files.
-- When a code file crosses the 500-LOC hard limit, refactor by splitting responsibilities along **domain boundaries** — cohesive ownership — not by moving arbitrary chunks to a sibling file.
-- Inline tests that inflate a source file's LOC belong in a nested test module (e.g., a `tests` submodule or `tests.rs`), so the implementation stays under the soft target.
+- Split modules along **domain boundaries** — cohesive ownership and clear abstractions — never arbitrarily by line count. Do not impose artificial per-file LOC limits.
+- Keep inline test suites in a nested test module (e.g., a `tests` submodule or `tests.rs`) when doing so keeps the implementation easier to read.
 - Extracted module surfaces use **narrow visibility** (`pub(super)` or `pub(crate)`) rather than broad `pub` exposure. Only widen visibility when a consumer outside the module genuinely needs it.
 - Integration-test helper files under `tests/` must live in a subdirectory and be loaded with explicit `#[path]` annotations, so they do not become standalone test crates.
 - When a refactor runs `cargo fmt`, revert formatting churn on files unrelated to the change so the diff stays scoped.
-- Generated, vendored, lockfile (`Cargo.lock`), binary, and benchmark-output artifacts are exempt from the LOC ceiling, but keep their producers small and documented.
 
 ## Planning discipline — GitHub queue, temporal files, no duplicate plans
 

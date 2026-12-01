@@ -62,9 +62,10 @@ pub(super) async fn rpc(
         .map(|interaction| interaction.pubkey.clone())
         .collect::<Vec<_>>();
     let names = crate::profile::resolve_names(state, &peer_pubkeys).await;
-    let self_name = crate::profile::resolve_name(state, &rec.pubkey)
-        .await
-        .unwrap_or_else(|| state.session_instance(&rec).display_slug());
+    let self_name = match crate::profile::resolve_name(state, &rec.pubkey).await {
+        Some(name) => name,
+        None => state.session_instance(&rec)?.display_slug(),
+    };
     let channels = channels
         .into_iter()
         .map(|channel| serde_json::json!({ "path": channel.path, "about": channel.about }))

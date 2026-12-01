@@ -6,7 +6,7 @@ description: "Develop Mosaico itself. Load for any work in this repo. Not for fa
 # Mosaico development
 
 Before changing product behavior, read the **repo root `AGENTS.md`**. It owns
-backwards-compat policy, file-size limits, the GitHub Issues backlog rule, and
+backwards-compat policy, module hygiene, the GitHub Issues backlog rule, and
 daemon restart safety. Product intent lives under `docs/product-spec/`;
 architecture under `docs/fabric-architecture*.md` and the other design docs in
 `docs/`. Prefer those over memory or ad-hoc plan files.
@@ -27,7 +27,7 @@ Expand: `skills/mosaico-dev/resources/launch-and-config.md`.
 ## Build, test, and quality
 
 Default development loop for almost every code change. Run the repo `just`
-recipes (fmt, lint, LOC, unit, hermetic, local relay/contracts) instead of
+recipes (fmt, lint, structure, unit, hermetic, local relay/contracts) instead of
 inventing cargo one-offs. Croissant is an external binary Mosaico does not own.
 Write the claim/oracle before implementing; do not quietly weaken tests to
 match code.

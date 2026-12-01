@@ -80,41 +80,84 @@ impl FsBridge {
     /// Resolve a requested path against/within `root`. Absolute paths are
     /// jailed under `root`; escapes are refused.
     fn resolve(&self, requested: &str) -> Result<PathBuf, RpcErrorObject> {
+        use std::path::Component;
+
+        let escaped = |requested: &str| RpcErrorObject {
+            code: -32001,
+            message: format!("path {requested:?} escapes session root"),
+            data: None,
+        };
+        let canon_root = self.root.canonicalize().map_err(|e| RpcErrorObject {
+            code: -32001,
+            message: format!("session root {:?} is not accessible: {e}", self.root),
+            data: None,
+        })?;
         let p = Path::new(requested);
         let joined = if p.is_absolute() {
             p.to_path_buf()
         } else {
             self.root.join(p)
         };
-        // Canonicalize the parent (the file may not exist yet for writes) and
-        // verify containment.
-        let anchor = joined.parent().unwrap_or(&self.root);
-        let canon_root = self
-            .root
-            .canonicalize()
-            .unwrap_or_else(|_| self.root.clone());
-        let canon_anchor = anchor
-            .canonicalize()
-            .unwrap_or_else(|_| anchor.to_path_buf());
-        let escaped = |requested: &str| RpcErrorObject {
-            code: -32001,
-            message: format!("path {requested:?} escapes session root"),
-            data: None,
+
+        // Walk upward to the deepest existing ancestor and canonicalize it
+        // (fail closed — never fall back to an un-normalized lexical path).
+        // Reject any `..`, root, or prefix component in the non-existent tail
+        // so `newdir/../../tmp/pwn` cannot bypass `starts_with(&canon_root)`.
+        let mut cursor = joined.as_path();
+        let mut tail: Vec<std::ffi::OsString> = Vec::new();
+        let canon_ancestor = loop {
+            match cursor.canonicalize() {
+                Ok(canon) => break canon,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    let Some(name) = cursor.file_name() else {
+                        return Err(escaped(requested));
+                    };
+                    let Some(parent) = cursor.parent() else {
+                        return Err(escaped(requested));
+                    };
+                    // `Path::file_name()` returns None for `..`, root, or prefix,
+                    // so checking the raw trailing component explicitly rejects
+                    // any traversal before moving upward.
+                    match cursor.components().next_back() {
+                        Some(Component::Normal(_)) => {
+                            tail.push(name.to_os_string());
+                            cursor = parent;
+                        }
+                        _ => return Err(escaped(requested)),
+                    }
+                }
+                Err(_) => return Err(escaped(requested)),
+            }
         };
-        if !canon_anchor.starts_with(&canon_root) {
+
+        if !canon_ancestor.starts_with(&canon_root) {
             return Err(escaped(requested));
         }
-        // If the target itself already exists, canonicalize the *full* path so a
-        // symlink inside the root that points outside it (`root/link ->
-        // /etc/passwd`) is refused rather than followed out of the jail. New
-        // (not-yet-existing) write targets fall through to the parent check
-        // above, which already refuses `../` traversal.
-        if let Ok(canon_full) = joined.canonicalize() {
-            if !canon_full.starts_with(&canon_root) {
+        // Also verify the raw requested relative tail contains no `..` that
+        // could resolve differently once intermediate directories exist.
+        if !p.is_absolute()
+            && p.components().any(|c| {
+                matches!(
+                    c,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
+        {
+            // Relative `..` is only allowed when the entire target already
+            // existed and resolved cleanly inside `canon_root`.
+            if !tail.is_empty() {
                 return Err(escaped(requested));
             }
         }
-        Ok(joined)
+
+        let mut resolved = canon_ancestor;
+        for part in tail.into_iter().rev() {
+            resolved.push(part);
+        }
+        if !resolved.starts_with(&canon_root) {
+            return Err(escaped(requested));
+        }
+        Ok(resolved)
     }
 
     pub async fn read_text(
@@ -150,7 +193,30 @@ impl FsBridge {
             .unwrap_or_default();
         let resolved = self.resolve(path)?;
         if let Some(parent) = resolved.parent() {
-            let _ = tokio::fs::create_dir_all(parent).await;
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| RpcErrorObject {
+                    code: -32003,
+                    message: format!("creating parent dir for {path:?}: {e}"),
+                    data: None,
+                })?;
+            let canon_root = self.root.canonicalize().map_err(|e| RpcErrorObject {
+                code: -32001,
+                message: format!("session root {:?} is not accessible: {e}", self.root),
+                data: None,
+            })?;
+            let canon_parent = parent.canonicalize().map_err(|e| RpcErrorObject {
+                code: -32003,
+                message: format!("verifying parent dir for {path:?}: {e}"),
+                data: None,
+            })?;
+            if !canon_parent.starts_with(&canon_root) {
+                return Err(RpcErrorObject {
+                    code: -32001,
+                    message: format!("path {path:?} escapes session root"),
+                    data: None,
+                });
+            }
         }
         match tokio::fs::write(&resolved, content).await {
             Ok(()) => Ok(serde_json::json!({})),
@@ -168,5 +234,47 @@ fn bad(msg: &str) -> RpcErrorObject {
         code: -32602,
         message: msg.to_string(),
         data: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn fs_bridge_rejects_parent_traversal_through_nonexistent_dir() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("workspace");
+        std::fs::create_dir(&root).unwrap();
+        let bridge = FsBridge { root: root.clone() };
+
+        let err = bridge
+            .write_text(&serde_json::json!({
+                "path": "newdir/../../escaped.txt",
+                "content": "pwn",
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, -32001);
+        assert!(!parent.path().join("escaped.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn fs_bridge_allows_creating_nested_file_inside_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = FsBridge {
+            root: dir.path().to_path_buf(),
+        };
+        bridge
+            .write_text(&serde_json::json!({
+                "path": "nested/dir/ok.txt",
+                "content": "hello",
+            }))
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("nested/dir/ok.txt")).unwrap(),
+            "hello"
+        );
     }
 }

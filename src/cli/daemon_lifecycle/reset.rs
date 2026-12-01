@@ -19,7 +19,6 @@ const RUNTIME_DIRS: &[&str] = &[
     "tmp",
     "harness-profiles",
     "harness-context",
-    "relay-assist",
     "logs",
 ];
 const CONTROL_FILES: &[&str] = &["daemon.inhibit", "daemon.lock"];

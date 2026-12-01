@@ -20,6 +20,9 @@ use super::access_log::log_http_event;
 
 type SubscriptionKey = (String, String);
 type SubscriptionTasks = Arc<Mutex<HashMap<SubscriptionKey, JoinHandle<()>>>>;
+type ActorChannels = Arc<Mutex<HashMap<String, broadcast::Sender<Value>>>>;
+
+const MAX_SUBSCRIPTIONS_PER_ACTOR: usize = 64;
 
 #[derive(Clone)]
 pub(super) struct HttpState {
@@ -27,26 +30,22 @@ pub(super) struct HttpState {
     pub(super) auth: Option<super::auth::AuthState>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct HttpSubscriptions {
     tasks: SubscriptionTasks,
-    tx: broadcast::Sender<Value>,
-}
-
-impl Default for HttpSubscriptions {
-    fn default() -> Self {
-        let (tx, _) = broadcast::channel(128);
-        Self {
-            tasks: Arc::new(Mutex::new(HashMap::new())),
-            tx,
-        }
-    }
+    channels: ActorChannels,
 }
 
 pub(super) async fn serve(args: super::McpArgs) -> Result<()> {
     let addr = SocketAddr::new(args.host.parse::<IpAddr>()?, args.port);
     let path = normalize_path(&args.path)?;
     let auth = auth_state(&args, &path)?;
+    if !addr.ip().is_loopback() && auth.is_none() {
+        anyhow::bail!(
+            "refusing to bind MCP HTTP on non-loopback address {} without --oauth",
+            addr.ip()
+        );
+    }
     let state = HttpState {
         subscriptions: HttpSubscriptions::default(),
         auth,
@@ -144,8 +143,8 @@ async fn get_mcp(State(state): State<HttpState>, headers: HeaderMap) -> impl Int
         Ok(authenticated) => authenticated,
         Err(response) => return *response,
     };
-    if let Some(authenticated) = authenticated {
-        if let Err(err) = super::caller::resolve(
+    let actor = match authenticated {
+        Some(authenticated) => match super::caller::resolve(
             state.auth.as_ref().expect("authenticated state"),
             &authenticated,
             &headers,
@@ -154,17 +153,21 @@ async fn get_mcp(State(state): State<HttpState>, headers: HeaderMap) -> impl Int
         )
         .await
         {
-            return json_response(
-                StatusCode::BAD_REQUEST,
-                error(
-                    Value::Null,
-                    super::protocol::INVALID_PARAMS,
-                    format!("{err:#}"),
-                ),
-            );
-        }
-    }
-    let rx = state.subscriptions.tx.subscribe();
+            Ok(actor) => actor,
+            Err(err) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    error(
+                        Value::Null,
+                        super::protocol::INVALID_PARAMS,
+                        format!("{err:#}"),
+                    ),
+                );
+            }
+        },
+        None => String::new(),
+    };
+    let rx = state.subscriptions.subscribe_actor(&actor).await;
     let stream = BroadcastStream::new(rx).filter_map(|value| match value {
         Ok(value) => Some(Ok::<_, Infallible>(
             Event::default().data(value.to_string()),
@@ -255,19 +258,34 @@ async fn dispatch_http(
 }
 
 impl HttpSubscriptions {
+    async fn sender_for(&self, actor: &str) -> broadcast::Sender<Value> {
+        let mut channels = self.channels.lock().await;
+        channels
+            .entry(actor.to_string())
+            .or_insert_with(|| broadcast::channel(128).0)
+            .clone()
+    }
+
+    async fn subscribe_actor(&self, actor: &str) -> broadcast::Receiver<Value> {
+        self.sender_for(actor).await.subscribe()
+    }
+
     async fn add(&self, params: &Value, caller: Option<&str>) -> Result<()> {
         let uri = super::protocol::required_string(params, "uri")?;
         let channel = super::resources::subscription_channel(&uri)?;
         let actor = caller.unwrap_or_default().to_string();
         let key = (actor.clone(), uri.clone());
+        let tx = self.sender_for(&actor).await;
         let mut tasks = self.tasks.lock().await;
+        tasks.retain(|_, handle| !handle.is_finished());
         if tasks.contains_key(&key) {
             return Ok(());
         }
-        tasks.insert(
-            key,
-            tokio::spawn(run_subscription(uri, channel, actor, self.tx.clone())),
-        );
+        let actor_count = tasks.keys().filter(|(a, _)| a == &actor).count();
+        if actor_count >= MAX_SUBSCRIPTIONS_PER_ACTOR {
+            anyhow::bail!("actor subscription limit ({MAX_SUBSCRIPTIONS_PER_ACTOR}) reached");
+        }
+        tasks.insert(key, tokio::spawn(run_subscription(uri, channel, actor, tx)));
         Ok(())
     }
 

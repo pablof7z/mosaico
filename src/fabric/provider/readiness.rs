@@ -45,20 +45,40 @@ impl Nip29Provider {
             parent_hint: parent_hint.as_deref(),
             name: ctx.name,
         };
-        ensure_channel_ready_inner(self, normalized, keys).await
+        let mut visited = std::collections::BTreeSet::new();
+        ensure_channel_ready_inner(self, normalized, keys, &mut visited).await
     }
 }
+
+const MAX_ANCESTRY_DEPTH: usize = 32;
 
 fn ensure_channel_ready_inner<'a>(
     provider: &'a Nip29Provider,
     ctx: ChannelCtx<'a>,
     keys: &'a Keys,
+    visited: &'a mut std::collections::BTreeSet<String>,
 ) -> Pin<Box<dyn Future<Output = ChannelGate> + Send + 'a>> {
     Box::pin(async move {
-        // No depth cap: a channel path may nest arbitrarily deep (mkdir -p style),
-        // so provisioning walks the whole ancestor chain up to the channel root.
-        // Parent links are a strict acyclic ancestry delivered by Nostr runtime,
-        // so this recursion terminates at the root (parent_hint == None).
+        if visited.len() >= MAX_ANCESTRY_DEPTH {
+            return attempt::degraded_error(
+                provider,
+                &ctx,
+                ChannelReadinessError::reason(format!(
+                    "channel ancestry depth exceeded {MAX_ANCESTRY_DEPTH} at {}",
+                    ctx.channel
+                )),
+            );
+        }
+        if !visited.insert(ctx.channel.to_string()) {
+            return attempt::degraded_error(
+                provider,
+                &ctx,
+                ChannelReadinessError::reason(format!(
+                    "cyclic channel parent ancestry detected at {}",
+                    ctx.channel
+                )),
+            );
+        }
 
         // Normalize: Some("") is the DB's sentinel for "known root channel" but
         // is meaningless as a provisioning parent. Treat it as None (no parent)
@@ -91,7 +111,7 @@ fn ensure_channel_ready_inner<'a>(
         let mgmt_pubkey = provider.management_pubkey();
 
         let parent_admins: Vec<String> = if let Some(parent) = parent_hint {
-            match ancestry::ensure_parent(provider, parent, &mgmt_pubkey, keys).await {
+            match ancestry::ensure_parent(provider, parent, &mgmt_pubkey, keys, visited).await {
                 Ok(admins) => admins,
                 Err(error) => {
                     return attempt::degraded_error(provider, &ctx, error);

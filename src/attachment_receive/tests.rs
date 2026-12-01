@@ -24,11 +24,12 @@ async fn downloads_nested_labels_and_reuses_redelivery_directory() {
         sha256: crate::asset_hash::Sha256Hash::of(b"diagram").to_hex(),
     }];
 
-    let first = download(root.path(), "abcdef111111", &attachments)
+    let origin = url::Url::parse(&attachments[0].url).unwrap();
+    let first = download(root.path(), "abcdef111111", &attachments, Some(&origin))
         .await
         .unwrap()
         .unwrap();
-    let second = download(root.path(), "abcdef111111", &attachments)
+    let second = download(root.path(), "abcdef111111", &attachments, Some(&origin))
         .await
         .unwrap()
         .unwrap();
@@ -68,6 +69,7 @@ async fn reserved_marker_labels_are_rejected_before_receive_storage() {
                 label: label.into(),
                 sha256: crate::asset_hash::Sha256Hash::of(b"whatever").to_hex(),
             }],
+            None,
         )
         .await
         .unwrap_err();
@@ -103,6 +105,7 @@ fn reserved_marker_labels_are_rejected_before_local_copy() {
 async fn bytes_that_do_not_match_the_declared_hash_never_reach_the_disk() {
     let root = tempfile::tempdir().unwrap();
     let (url, task) = server(b"substituted bytes").await;
+    let origin = url::Url::parse(&url).unwrap();
     let error = download(
         root.path(),
         "abcdef111111",
@@ -111,6 +114,7 @@ async fn bytes_that_do_not_match_the_declared_hash_never_reach_the_disk() {
             label: "images/diagram.png".into(),
             sha256: crate::asset_hash::Sha256Hash::of(b"what the sender actually sent").to_hex(),
         }],
+        Some(&origin),
     )
     .await
     .unwrap_err()
@@ -140,9 +144,54 @@ async fn an_unusable_declared_digest_is_refused_without_fetching() {
             label: "diagram.png".into(),
             sha256: "not-a-hash".into(),
         }],
+        None,
     )
     .await
     .unwrap_err()
     .to_string();
     assert!(error.contains("unusable sha256"), "{error}");
+}
+
+#[tokio::test]
+async fn loopback_download_is_rejected_without_matching_allowed_origin() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, task) = server(b"secret").await;
+    let error = download(
+        root.path(),
+        "abcdef111111",
+        &[ChatAttachment {
+            url,
+            label: "secret.txt".into(),
+            sha256: crate::asset_hash::Sha256Hash::of(b"secret").to_hex(),
+        }],
+        None,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("non-public address"), "{error}");
+    task.abort();
+}
+
+#[tokio::test]
+async fn streaming_download_aborts_when_response_exceeds_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, task) = server(b"0123456789abcdef").await;
+    let origin = url::Url::parse(&url).unwrap();
+    let error = download_with_limit(
+        root.path(),
+        "abcdef111111",
+        &[ChatAttachment {
+            url,
+            label: "big.bin".into(),
+            sha256: crate::asset_hash::Sha256Hash::of(b"0123456789abcdef").to_hex(),
+        }],
+        Some(&origin),
+        8,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("byte ceiling"), "{error}");
+    task.abort();
 }

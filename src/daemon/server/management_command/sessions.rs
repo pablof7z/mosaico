@@ -7,9 +7,14 @@ use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-pub(super) fn list_sessions(state: &Arc<DaemonState>, scope_root: Option<&str>) -> Result<String> {
+pub(super) fn list_sessions(
+    state: &Arc<DaemonState>,
+    scope_root: Option<&str>,
+    signer: &str,
+) -> Result<String> {
     let now = crate::util::now_secs();
-    let summaries = state.with_store(|s| session_summaries_from_store(s, scope_root))?;
+    let summaries =
+        state.with_store(|s| session_summaries_from_store(s, scope_root, Some(signer)))?;
     if summaries.is_empty() {
         let scope = scope_root
             .map(|h| format!(" in {}", super::channel_label(state, h)))
@@ -52,13 +57,24 @@ struct SessionSummary {
 fn session_summaries_from_store(
     store: &Store,
     scope_root: Option<&str>,
+    admin_signer: Option<&str>,
 ) -> Result<Vec<SessionSummary>> {
     let channels = store
         .list_channels()?
         .into_iter()
         .map(|c| (c.channel_h.clone(), c))
         .collect::<HashMap<_, _>>();
-    let scope = scope_root.map(|root| channel_subtree(&channels, root));
+    let scope = match (scope_root, admin_signer) {
+        (Some(root), _) => Some(channel_subtree(&channels, root)),
+        (None, Some(signer)) => {
+            let admin_channels: BTreeSet<String> = store
+                .list_channels_where_admin(signer)?
+                .into_iter()
+                .collect();
+            Some(admin_channels)
+        }
+        (None, None) => None,
+    };
     let mut rows: BTreeMap<String, SessionSummary> = BTreeMap::new();
     for status in store.list_status_sessions(None, None)? {
         if let Some(scope) = &scope {
@@ -276,7 +292,7 @@ mod tests {
                 ]),
         );
 
-        let rows = session_summaries_from_store(&store, Some("root")).unwrap();
+        let rows = session_summaries_from_store(&store, Some("root"), None).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].pubkey, pk1);
         assert_eq!(rows[0].npub, crate::idref::npub(&pk1).unwrap());

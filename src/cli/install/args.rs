@@ -92,12 +92,7 @@ impl InstallOpts {
 }
 
 pub(in crate::cli) async fn setup(args: SetupArgs) -> Result<()> {
-    let opts = args.into_opts();
-    if super::onboarding::should_run(&opts) {
-        super::onboarding::run(opts).await
-    } else {
-        super::install_with_opts(opts).await
-    }
+    super::install_with_opts(args.into_opts()).await
 }
 
 #[cfg(test)]

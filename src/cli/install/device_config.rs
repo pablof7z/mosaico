@@ -4,7 +4,6 @@ use super::args::InstallOpts;
 use anyhow::Result;
 use dialoguer::Confirm;
 use owo_colors::OwoColorize;
-use serde_json::json;
 use std::io::{self, IsTerminal as _};
 
 mod document;
@@ -67,41 +66,6 @@ pub(super) fn configure(opts: &InstallOpts) -> Result<()> {
         println!("using existing device config at {}", path.display());
     }
     print_summary(&doc);
-    Ok(())
-}
-
-/// Generated operator identity plus the device label collected by onboarding.
-pub(super) struct OnboardingIdentity {
-    pub device_name: String,
-    pub operator_pubkey_hex: String,
-    pub operator_nsec: String,
-}
-
-/// Write `config.json` from onboarding decisions. Onboarding owns the
-/// configuration document; it reuses the same normalization and invariants as
-/// the scriptable flow via `ensure_complete`. `relay` is externally operated;
-/// Mosaico never runs or routes through another relay.
-pub(super) fn write_onboarding(identity: &OnboardingIdentity, relay: String) -> Result<()> {
-    let path = crate::config::config_path();
-    let mut doc = if path.exists() {
-        read_document(&path)?
-    } else {
-        baseline_document()
-    };
-    {
-        let object = doc.as_object_mut().expect("configuration is an object");
-        object.insert("backendName".into(), json!(identity.device_name));
-        object.insert(
-            "whitelistedPubkeys".into(),
-            json!([identity.operator_pubkey_hex]),
-        );
-        object.insert("userNsec".into(), json!(identity.operator_nsec));
-        object.insert("relay".into(), json!(relay));
-        object.remove("relays");
-        object.remove("indexerRelay");
-    }
-    ensure_complete(&mut doc)?;
-    super::write_json(&path, &doc)?;
     Ok(())
 }
 

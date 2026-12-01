@@ -173,7 +173,7 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
 
     // The authored text limit and every label check have passed before the
     // first upload, so an overlong/unsafe request cannot orphan a Blossom blob.
-    let instance = state.session_instance(&rec);
+    let instance = state.session_instance(&rec)?;
     let chat_signing_keys = state.session_signing_keys(&rec.pubkey)?;
     let relays = vec![state.config().relay];
     let uploaded_attachments =

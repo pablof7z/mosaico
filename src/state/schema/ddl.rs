@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     admitted_transport TEXT NOT NULL DEFAULT ''
         CHECK (admitted_transport IN ('', 'pty', 'acp', 'app-server', 'pi-rpc')),
     endpoint_provenance TEXT NOT NULL DEFAULT ''
-        CHECK (endpoint_provenance IN ('', 'launch', 'hook', 'migration')),
+        CHECK (endpoint_provenance IN ('', 'launch', 'hook')),
     child_pid         INTEGER,
     runtime_state     TEXT NOT NULL DEFAULT 'running'
         CHECK (runtime_state IN ('running', 'stopping', 'stopped')),

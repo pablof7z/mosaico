@@ -6,11 +6,10 @@ pub(super) fn record(
     primary: String,
     mut requested: Vec<String>,
     _now: u64,
-) -> Vec<String> {
+) -> Result<Vec<String>> {
     requested.extend(
         state
-            .with_store(|store| store.list_session_routes(session_id))
-            .unwrap_or_default()
+            .with_store(|store| store.list_session_routes(session_id))?
             .into_iter()
             .map(|(channel, _)| channel),
     );
@@ -20,7 +19,7 @@ pub(super) fn record(
     }
     requested.sort();
     requested.dedup();
-    requested
+    Ok(requested)
 }
 
 pub(super) fn schedule_admission(
@@ -58,9 +57,19 @@ pub(super) fn schedule_admission(
                 );
                 continue;
             }
-            let already_member = state
-                .with_store(|store| store.is_channel_member(&channel, &pubkey))
-                .unwrap_or(false);
+            let already_member =
+                match state.with_store(|store| store.is_channel_member(&channel, &pubkey)) {
+                    Ok(member) => member,
+                    Err(error) => {
+                        tracing::warn!(
+                            pubkey,
+                            %channel,
+                            %error,
+                            "session_start passive admission could not check membership; skipping"
+                        );
+                        continue;
+                    }
+                };
             if !already_member {
                 let outcome = state
                     .provider()
@@ -100,6 +109,8 @@ mod tests {
     #[tokio::test]
     async fn unscoped_start_records_no_empty_channel_route() {
         let state = crate::daemon::server::DaemonState::new_for_test().await;
-        assert!(record(&state, "pk", String::new(), vec![String::new()], 1).is_empty());
+        assert!(record(&state, "pk", String::new(), vec![String::new()], 1)
+            .unwrap()
+            .is_empty());
     }
 }

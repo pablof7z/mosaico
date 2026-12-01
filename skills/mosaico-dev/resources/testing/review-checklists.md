@@ -111,7 +111,7 @@ declaring the change complete.
 - [ ] Focused red-before/green-after evidence exists.
 - [ ] Every owning deterministic suite ran.
 - [ ] Adjacent suites sharing the changed authority boundary ran.
-- [ ] `fmt-check`, `lint`, and `loc-check` ran when the change is ready.
+- [ ] `fmt-check`, `lint`, and `structure-check` ran when the change is ready.
 - [ ] Unrun live or dependency-backed checks are stated explicitly.
 - [ ] Failures identify the first broken boundary and artifact path.
 - [ ] Test duplication adds a distinct witness or diagnostic value.
