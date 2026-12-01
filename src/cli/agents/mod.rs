@@ -11,6 +11,7 @@ use std::io::IsTerminal as _;
 use args::AgentAction;
 pub(in crate::cli) use args::AgentsArgs;
 pub(in crate::cli) use data::{harness_name, AgentKind, AgentRow};
+pub(in crate::cli) use delete::DeleteScope;
 
 pub(in crate::cli) async fn agents(args: AgentsArgs) -> Result<()> {
     if args.action.is_none() {
@@ -32,42 +33,7 @@ async fn interactive() -> Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return list().await;
     }
-    let mut cursor = 0usize;
-    loop {
-        let rows = ordered_inventory().await?;
-        if rows.is_empty() {
-            println!("No configured or installed agents.");
-            return Ok(());
-        }
-        let picker_rows = rows.iter().map(picker_row).collect();
-        match crate::cli::interactive::agent_picker::select(picker_rows, cursor)? {
-            crate::cli::interactive::agent_picker::PickerAction::Launch(index) => {
-                let row = &rows[index];
-                return crate::cli::launch_cli::verbs::launch(
-                    crate::cli::launch_cli::LaunchRequest {
-                        agent: row.slug.clone(),
-                        channel: None,
-                        session_name: None,
-                        prompt: None,
-                        extra_args: Vec::new(),
-                    },
-                )
-                .await;
-            }
-            crate::cli::interactive::agent_picker::PickerAction::Edit(index) => {
-                cursor = index;
-                editor::edit(&rows[index]).await?;
-                schedule_backend_profile_refresh().await;
-            }
-            crate::cli::interactive::agent_picker::PickerAction::Delete(plan) => {
-                cursor = plan.iter().map(|(index, _)| *index).min().unwrap_or(0);
-                for (index, scope) in plan {
-                    delete::delete(&rows[index], scope).await?;
-                }
-            }
-            crate::cli::interactive::agent_picker::PickerAction::Cancel => return Ok(()),
-        }
-    }
+    crate::cli::interactive::session_picker::agents().await
 }
 
 pub(in crate::cli) async fn ordered_inventory() -> Result<Vec<AgentRow>> {
@@ -85,24 +51,8 @@ pub(in crate::cli) async fn edit_inventory_row(row: &AgentRow) -> Result<()> {
     Ok(())
 }
 
-pub(in crate::cli) async fn delete_inventory_row(
-    row: &AgentRow,
-    scope: crate::cli::interactive::agent_picker::DeleteScope,
-) -> Result<()> {
+pub(in crate::cli) async fn delete_inventory_row(row: &AgentRow, scope: DeleteScope) -> Result<()> {
     delete::delete(row, scope).await
-}
-
-fn picker_row(row: &AgentRow) -> crate::cli::interactive::agent_picker::AgentPickerRow {
-    crate::cli::interactive::agent_picker::AgentPickerRow {
-        name: row.slug.clone(),
-        description: row.description.clone(),
-        status: Some(crate::cli::interactive::agent_picker::AgentProvenance {
-            label: data::harness_name(row.harness).to_string(),
-            harness: row.harness,
-        }),
-        has_configured: row.kind == AgentKind::Configured,
-        has_native_profile: row.native_profile.is_some(),
-    }
 }
 
 async fn list() -> Result<()> {
@@ -202,27 +152,5 @@ pub(super) async fn schedule_backend_profile_refresh() {
     match crate::cli::daemon_call_async("backend_profile_refresh", serde_json::json!({})).await {
         Ok(_) => {}
         Err(error) => eprintln!("  backend profile refresh deferred: {error}"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn management_row_keeps_harness_in_status_only() {
-        let row = AgentRow {
-            slug: "reviewer".into(),
-            agent_slug: "reviewer".into(),
-            description: "Reviews changes".into(),
-            harness: crate::session::Harness::ClaudeCode,
-            profile: None,
-            preset: Some("unrestricted".into()),
-            per_session_key: Some(true),
-            kind: AgentKind::Configured,
-            native_profile: None,
-        };
-        let picker = picker_row(&row);
-        assert_eq!(picker.description, "Reviews changes");
-        assert_eq!(picker.status.unwrap().label, "Claude");
     }
 }

@@ -1,10 +1,16 @@
 use super::data::AgentRow;
-use crate::cli::interactive::agent_picker::DeleteScope;
 use anyhow::Result;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::cli) enum DeleteScope {
+    Agent,
+    Profile,
+    Both,
+}
+
 /// Confirmation already happened inline in the picker's status bar (see
-/// `agent_picker::picker::PendingDelete`); this just performs the resolved
-/// deletion.
+/// `session_picker::picker::delete::PendingDelete`); this just performs the
+/// resolved deletion.
 pub(super) async fn delete(row: &AgentRow, scope: DeleteScope) -> Result<()> {
     let profile = row.native_profile.as_ref();
     if matches!(scope, DeleteScope::Agent | DeleteScope::Both)

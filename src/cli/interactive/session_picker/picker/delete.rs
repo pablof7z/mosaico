@@ -1,5 +1,5 @@
 use super::{PickerExit, PickerState};
-use crate::cli::interactive::agent_picker::DeleteScope;
+use crate::cli::agents::DeleteScope;
 use crate::cli::interactive::session_picker::HomeChoice;
 use crossterm::event::{KeyCode, KeyEvent};
 

@@ -41,6 +41,7 @@ fn ctrl_o_expands_history_progressively_and_ctrl_u_narrows_it() {
             choice("unknown", false, 0),
         ],
         None,
+        None,
     );
 
     assert_eq!(state.visible, vec![0]);

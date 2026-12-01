@@ -8,6 +8,7 @@ use crate::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+mod agents;
 mod project_filter;
 mod render;
 
@@ -67,7 +68,7 @@ fn ctrl(code: KeyCode) -> KeyEvent {
 }
 
 fn state(choices: Vec<HomeChoice>) -> PickerState {
-    PickerState::new(choices, None)
+    PickerState::new(choices, None, None)
 }
 
 #[test]

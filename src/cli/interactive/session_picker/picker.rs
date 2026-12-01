@@ -8,7 +8,7 @@ mod state;
 mod tests;
 
 use super::{HomeChoice, SessionChoice};
-use crate::cli::interactive::agent_picker::DeleteScope;
+use crate::cli::agents::DeleteScope;
 use anyhow::{Context, Result};
 use crossterm::{
     cursor::Show,
@@ -19,6 +19,7 @@ use ratatui::{backend::CrosstermBackend, layout::Rect, Terminal, TerminalOptions
 use std::{io, time::Duration};
 
 use self::state::PickerState;
+pub(super) use self::state::PickerTab;
 
 const CHROME_ROWS: u16 = 2;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
@@ -67,6 +68,7 @@ pub(super) async fn select(
     choices: Vec<HomeChoice>,
     terminal_height: u16,
     initial_focus: Option<&str>,
+    initial_tab: Option<PickerTab>,
     initial_project_filter: Option<&str>,
 ) -> Result<PickerAction> {
     let height = viewport_height(terminal_height);
@@ -81,7 +83,7 @@ pub(super) async fn select(
     .context("creating inline operator home")?;
     terminal.hide_cursor()?;
 
-    let mut state = PickerState::new(choices, initial_focus)
+    let mut state = PickerState::new(choices, initial_focus, initial_tab)
         .with_project_filter(initial_project_filter.map(str::to_owned));
     let mut last_area = Rect::new(0, 0, 0, height);
     let interaction = interaction_loop(&mut terminal, &mut state, &mut last_area).await;

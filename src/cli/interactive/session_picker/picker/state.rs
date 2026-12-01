@@ -9,7 +9,7 @@ mod filter;
 mod viewport;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PickerTab {
+pub(in crate::cli::interactive::session_picker) enum PickerTab {
     Sessions,
     Agents,
 }
@@ -33,10 +33,19 @@ pub(super) struct PickerState {
 }
 
 impl PickerState {
-    pub(super) fn new(choices: Vec<HomeChoice>, initial_focus: Option<&str>) -> Self {
+    pub(super) fn new(
+        choices: Vec<HomeChoice>,
+        initial_focus: Option<&str>,
+        initial_tab: Option<PickerTab>,
+    ) -> Self {
         let has_sessions = choices.iter().any(HomeChoice::is_session);
-        let tab = if initial_focus.is_some_and(|focus| focus.starts_with("agent:")) || !has_sessions
-        {
+        let tab = if initial_focus.is_some_and(|focus| focus.starts_with("agent:")) {
+            PickerTab::Agents
+        } else if initial_focus.is_some_and(|focus| focus.starts_with("session:")) {
+            PickerTab::Sessions
+        } else if let Some(tab) = initial_tab {
+            tab
+        } else if !has_sessions {
             PickerTab::Agents
         } else {
             PickerTab::Sessions

@@ -39,11 +39,20 @@ impl HomeChoice {
 }
 
 pub(in crate::cli) async fn home() -> Result<()> {
+    run(None).await
+}
+
+pub(in crate::cli) async fn agents() -> Result<()> {
+    run(Some(picker::PickerTab::Agents)).await
+}
+
+async fn run(initial_tab: Option<picker::PickerTab>) -> Result<()> {
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let project_filter = std::env::current_dir()
         .ok()
         .and_then(|cwd| crate::daemon::workspace_path::channel_for_path(&cwd).ok());
     let mut focus = None;
+    let mut tab = initial_tab;
     loop {
         let choices = load_choices().await?;
         if !interactive {
@@ -55,6 +64,7 @@ pub(in crate::cli) async fn home() -> Result<()> {
             choices,
             terminal_rows,
             focus.as_deref(),
+            tab,
             project_filter.as_deref(),
         )
         .await?
@@ -77,7 +87,11 @@ pub(in crate::cli) async fn home() -> Result<()> {
                         })
                     });
             }
-            picker::PickerAction::Kill(choice) => kill(choice).await?,
+            picker::PickerAction::Kill(choice) => {
+                focus = None;
+                tab = Some(picker::PickerTab::Sessions);
+                kill(choice).await?;
+            }
             picker::PickerAction::Launch(row) => {
                 return crate::cli::launch_cli::verbs::launch(
                     crate::cli::launch_cli::LaunchRequest {
@@ -92,10 +106,12 @@ pub(in crate::cli) async fn home() -> Result<()> {
             }
             picker::PickerAction::Edit(row) => {
                 focus = Some(format!("agent:{}", row.slug));
+                tab = Some(picker::PickerTab::Agents);
                 crate::cli::agents::edit_inventory_row(&row).await?;
             }
             picker::PickerAction::Delete(plan) => {
                 focus = plan.first().map(|(row, _)| format!("agent:{}", row.slug));
+                tab = Some(picker::PickerTab::Agents);
                 for (row, scope) in plan {
                     crate::cli::agents::delete_inventory_row(&row, scope).await?;
                 }

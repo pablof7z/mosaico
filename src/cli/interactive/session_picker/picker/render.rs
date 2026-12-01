@@ -179,9 +179,9 @@ fn delete_notice(state: &PickerState) -> Option<String> {
         PendingDelete::Confirm { plan } => {
             let what = if let [(index, scope)] = plan.as_slice() {
                 let target = match scope {
-                    crate::cli::interactive::agent_picker::DeleteScope::Agent => "agent config",
-                    crate::cli::interactive::agent_picker::DeleteScope::Profile => "native profile",
-                    crate::cli::interactive::agent_picker::DeleteScope::Both => "agent and profile",
+                    crate::cli::agents::DeleteScope::Agent => "agent config",
+                    crate::cli::agents::DeleteScope::Profile => "native profile",
+                    crate::cli::agents::DeleteScope::Both => "agent and profile",
                 };
                 format!("{target} for {}", state.agent(*index).slug)
             } else {
