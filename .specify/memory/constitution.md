@@ -29,8 +29,11 @@ host-local execution and continuity. Use Git, a database, or an authorized human
 requires authority over shared work. Channel membership governs standing in the channel.
 Presence, titles, and chat may inform action and MUST NOT confer locks or permission to
 overwrite shared work. Local state MUST NOT fill gaps in relay-owned state. A send result MUST
-distinguish relay acknowledgement from observation and delivery. Keep steady-state awareness
-bounded and keep history retrieval out of routine hook and tool calls.
+distinguish relay acknowledgement from observation and delivery.
+
+Routine awareness MUST keep memory use and processing work bounded as channel history grows.
+Retrieve older history on demand. Plans that change relay ingestion, retained state, or awareness
+delivery MUST identify what bounds memory and processing work and how to verify those bounds.
 [Fabric architecture](../../docs/fabric-architecture.md)
 
 ### IV. Maintain One Product Contract Across Surfaces
@@ -73,11 +76,12 @@ obtained and any boundary still unverified.
 
 This constitution governs Spec Kit decisions alongside the repository's authoritative
 contributor guide and owning product and architecture documents. Every applicable spec, plan,
-and review MUST check these principles and surface conflicts for resolution before proceeding.
+and review MUST check these principles and surface conflicts. An unresolved conflict MUST block
+implementation until the design complies or a maintainer approves a constitutional amendment.
 
 Amendments require maintainer approval, a rationale, and an impact review of affected contracts
 and owning docs. Update affected guidance as part of the approved change. A major version
 removes or redefines a principle incompatibly, a minor version adds a principle or materially
 expands guidance, and a patch clarifies wording without altering obligations.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-01 | **Last Amended**: 2026-12-01
+**Version**: 1.1.0 | **Ratified**: 2026-12-01 | **Last Amended**: 2026-12-01
