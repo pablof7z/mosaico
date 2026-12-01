@@ -17,21 +17,9 @@ fn detect_with(home: &Path, path: Option<&std::ffi::OsStr>) -> Vec<Harness> {
 }
 
 fn detect_matching(mut is_launchable: impl FnMut(&str) -> bool) -> Vec<Harness> {
-    let candidates = [
-        (Harness::ClaudeCode, "claude"),
-        (Harness::Codex, "codex"),
-        (Harness::Opencode, "opencode"),
-        (Harness::Grok, "grok"),
-        (Harness::Goose, "goose"),
-        (Harness::Hermes, "hermes"),
-        (Harness::Kimi, "kimi"),
-        (Harness::Pi, "pi"),
-        (Harness::Agy, "agy"),
-    ];
-    candidates
+    Harness::ALL
         .into_iter()
-        .filter(|(_, bin)| is_launchable(bin))
-        .map(|(harness, _)| harness)
+        .filter(|harness| is_launchable(harness.executable()))
         .collect()
 }
 

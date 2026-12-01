@@ -16,22 +16,11 @@ pub(crate) fn discover(native_id: &str) -> Result<Vec<NativeSession>> {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .context("HOME is not set; cannot inspect native harness sessions")?;
-    let codex_home = std::env::var_os("CODEX_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
-    let grok_home = std::env::var_os("GROK_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".grok"));
-    let kimi_home = std::env::var_os("KIMI_CODE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".kimi-code"));
-    let pi_agent_dir = std::env::var_os("PI_CODING_AGENT_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".pi/agent"));
+    let claude_home = crate::session::Harness::ClaudeCode.config_home(&home);
+    let codex_home = crate::session::Harness::Codex.config_home(&home);
+    let grok_home = crate::session::Harness::Grok.config_home(&home);
+    let kimi_home = crate::session::Harness::Kimi.config_home(&home);
+    let pi_agent_dir = crate::session::Harness::Pi.config_home(&home);
     let pi_sessions = std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -42,7 +31,7 @@ pub(crate) fn discover(native_id: &str) -> Result<Vec<NativeSession>> {
         .unwrap_or_else(|| home.join(".local/share"));
 
     let mut found = Vec::new();
-    discover_claude(&home.join(".claude/projects"), native_id, &mut found)?;
+    discover_claude(&claude_home.join("projects"), native_id, &mut found)?;
     discover_codex(&codex_home.join("sessions"), native_id, &mut found)?;
     discover_grok(&grok_home.join("sessions"), native_id, &mut found)?;
     discover_kimi(

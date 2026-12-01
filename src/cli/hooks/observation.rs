@@ -78,7 +78,7 @@ fn session_start_params(
     let session_name_hint = var("AGENT_SESSION_NAME");
     serde_json::json!({
         "agent": agent_slug,
-        "claimed_harness": host.name,
+        "claimed_harness": host.name(),
         "observed_harness": observed_harness,
         "admitted_transport": pty_session.as_ref().map(|_| "pty"),
         "endpoint_provenance": "hook",

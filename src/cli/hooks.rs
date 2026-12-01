@@ -68,7 +68,7 @@ async fn hook_dispatch(
     // The plugin is user-global, but Mosaico can only provide an isolated
     // Top Of Mind file to Goose processes it owns. Leave standalone Goose
     // sessions untouched instead of pretending they have fabric awareness.
-    if host.name == "goose" && std::env::var_os(crate::goose_integration::MOIM_ENV).is_none() {
+    if host.name() == "goose" && std::env::var_os(crate::goose_integration::MOIM_ENV).is_none() {
         call_log.note(
             "unhosted-goose",
             serde_json::json!({ "hook_type": hook_type }),
@@ -117,12 +117,12 @@ async fn hook_dispatch(
     let env_slug = agent_env_slug();
     let (agent_slug, profile): (String, Option<String>) = match &env_slug {
         Some(s) => (s.clone(), None),
-        None if matches!(host.name, "claude-code" | "kimi" | "agy") => {
-            find_direct_agent_invocation(host.name)
+        None if matches!(host.name(), "claude-code" | "kimi" | "agy") => {
+            find_direct_agent_invocation(host.name())
                 .map(|slug| (slug.clone(), Some(slug)))
-                .unwrap_or_else(|| (host.agent_slug.to_string(), None))
+                .unwrap_or_else(|| (host.agent_slug().to_string(), None))
         }
-        None => (host.agent_slug.to_string(), None),
+        None => (host.agent_slug().to_string(), None),
     };
 
     // Harness-native resume token, forwarded by programmatic hosts whose
@@ -138,7 +138,7 @@ async fn hook_dispatch(
 
     match hook_type.as_str() {
         "session-start" => {
-            if host.name == "agy" && !agy::check_session_start(obj, call_log) {
+            if host.name() == "agy" && !agy::check_session_start(obj, call_log) {
                 return Ok(());
             }
             let has_pty_anchor = std::env::var("MOSAICO_PTY_SESSION")
@@ -166,13 +166,13 @@ async fn hook_dispatch(
                 call_log.note(
                     "missing-observed-harness",
                     serde_json::json!({
-                        "claimed_harness": host.name,
+                        "claimed_harness": host.name(),
                         "watch_pid": watch_pid,
                     }),
                 );
                 eprintln!(
                     "[mosaico] cannot observe a supported harness process for claimed host {:?}; session-start skipped",
-                    host.name
+                    host.name()
                 );
                 return Ok(());
             };
@@ -194,7 +194,7 @@ async fn hook_dispatch(
                 call_log.note(
                     "missing-session-id",
                     serde_json::json!({
-                        "host": host.name,
+                        "host": host.name(),
                         "hook_type": hook_type,
                         "fields_tried": host.session_id_fields,
                     }),
@@ -233,7 +233,7 @@ async fn hook_dispatch(
         }
         "session-end" => {
             if !sid.is_empty() {
-                session_end_hook(sid, host.name)?;
+                session_end_hook(sid, host.name())?;
             }
         }
         "user-prompt-submit" => {
@@ -319,11 +319,11 @@ async fn hook_dispatch(
             }
             let user_prompt = extract_user_prompt(obj);
             let result = turn_start(sid.clone(), emit, degraded_notice, user_prompt).await?;
-            if host.name == "goose" {
+            if host.name() == "goose" {
                 crate::goose_integration::sync_hook_context(&hook_type, result.context.as_deref())?;
             }
             call_log.context_audit(
-                host.name,
+                host.name(),
                 &hook_type,
                 Some(&sid),
                 result.audit,
@@ -333,11 +333,11 @@ async fn hook_dispatch(
         "post-tool-use" => {
             let explicit = if sid.is_empty() { None } else { Some(sid) };
             let result = turn_check(explicit.clone(), emit).await?;
-            if host.name == "goose" {
+            if host.name() == "goose" {
                 crate::goose_integration::sync_hook_context(&hook_type, result.context.as_deref())?;
             }
             call_log.context_audit(
-                host.name,
+                host.name(),
                 &hook_type,
                 explicit.as_deref(),
                 result.audit,
@@ -349,7 +349,7 @@ async fn hook_dispatch(
                 println!("{output}");
             }
         }
-        "pre-invocation" | "stop" if host.name == "agy" => {
+        "pre-invocation" | "stop" if host.name() == "agy" => {
             let args = agy::DispatchArgs {
                 hook_type: &hook_type,
                 host,

@@ -1,5 +1,6 @@
 use super::observation::find_ancestor_harness;
 use crate::cli::turn::EmitFormat;
+use crate::session::Harness;
 
 /// How context blocks are returned to the model by a given harness.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,50 +16,54 @@ pub(super) enum HookOutputFormat {
 }
 
 pub(super) struct HostDef {
-    pub(super) name: &'static str,
-    pub(super) agent_slug: &'static str,
+    pub(super) harness: Harness,
     pub(super) session_id_fields: &'static [&'static str],
     pub(super) session_id_env: Option<&'static str>,
     pub(super) output_format: HookOutputFormat,
     pub(super) requires_harness_session: bool,
 }
 
+impl HostDef {
+    pub(super) fn name(&self) -> &'static str {
+        self.harness.as_str()
+    }
+
+    pub(super) fn agent_slug(&self) -> &'static str {
+        self.harness.agent_slug()
+    }
+}
+
 static HOOK_HOSTS: &[HostDef] = &[
     HostDef {
-        name: "claude-code",
-        agent_slug: "claude",
+        harness: Harness::ClaudeCode,
         session_id_fields: &["session_id"],
         session_id_env: None,
         output_format: HookOutputFormat::PlainText,
         requires_harness_session: true,
     },
     HostDef {
-        name: "codex",
-        agent_slug: "codex",
+        harness: Harness::Codex,
         session_id_fields: &["session_id"],
         session_id_env: None,
         output_format: HookOutputFormat::HookSpecificAdditionalContext,
         requires_harness_session: true,
     },
     HostDef {
-        name: "opencode",
-        agent_slug: "opencode",
+        harness: Harness::Opencode,
         session_id_fields: &["session_id"],
         session_id_env: None,
         output_format: HookOutputFormat::PlainText,
         requires_harness_session: false,
     },
     HostDef {
-        name: "grok",
-        agent_slug: "grok",
+        harness: Harness::Grok,
         session_id_fields: &["session_id"],
         session_id_env: Some("GROK_SESSION_ID"),
         output_format: HookOutputFormat::PlainText,
         requires_harness_session: true,
     },
     HostDef {
-        name: "goose",
-        agent_slug: "goose",
+        harness: Harness::Goose,
         session_id_fields: &["session_id"],
         session_id_env: None,
         // Goose ignores hook stdout. Mosaico also publishes the same context
@@ -67,32 +72,28 @@ static HOOK_HOSTS: &[HostDef] = &[
         requires_harness_session: true,
     },
     HostDef {
-        name: "hermes",
-        agent_slug: "hermes",
+        harness: Harness::Hermes,
         session_id_fields: &["session_id"],
         session_id_env: None,
         output_format: HookOutputFormat::ContextObject,
         requires_harness_session: true,
     },
     HostDef {
-        name: "kimi",
-        agent_slug: "kimi",
+        harness: Harness::Kimi,
         session_id_fields: &["session_id"],
         session_id_env: None,
         output_format: HookOutputFormat::PlainText,
         requires_harness_session: true,
     },
     HostDef {
-        name: "pi",
-        agent_slug: "pi",
+        harness: Harness::Pi,
         session_id_fields: &["session_id"],
         session_id_env: None,
         output_format: HookOutputFormat::PlainText,
         requires_harness_session: true,
     },
     HostDef {
-        name: "agy",
-        agent_slug: "agy",
+        harness: Harness::Agy,
         session_id_fields: &["conversationId"],
         session_id_env: None,
         output_format: HookOutputFormat::AgyInjectSteps,
@@ -106,23 +107,23 @@ pub(super) fn find_hook_host(name: &str) -> Option<&'static HostDef> {
             "known hosts: {}",
             HOOK_HOSTS
                 .iter()
-                .map(|host| host.name)
+                .map(HostDef::name)
                 .collect::<Vec<_>>()
                 .join(", ")
         );
         return None;
     }
-    HOOK_HOSTS.iter().find(|host| host.name == name)
+    HOOK_HOSTS.iter().find(|host| host.name() == name)
 }
 
 pub(super) fn emit_format(host: &HostDef, hook_type: &str) -> EmitFormat {
-    if host.name == "kimi" && hook_type == "stop" {
+    if host.harness == Harness::Kimi && hook_type == "stop" {
         return EmitFormat::KimiStopBlock;
     }
-    if host.name == "agy" && hook_type == "stop" {
+    if host.harness == Harness::Agy && hook_type == "stop" {
         return EmitFormat::AgyStopContinue;
     }
-    if host.name == "claude-code" && hook_type == "post-tool-use" {
+    if host.harness == Harness::ClaudeCode && hook_type == "post-tool-use" {
         return EmitFormat::HookSpecificAdditionalContext {
             hook_event_name: "PostToolUse",
         };

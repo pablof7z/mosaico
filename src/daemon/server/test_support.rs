@@ -31,7 +31,7 @@ impl DaemonState {
             "mosaico-test-attachments-{}",
             backend_keys.public_key().to_hex()
         ));
-        let installed_harnesses = crate::config::detect_available_harnesses().unwrap_or_default();
+        let installed_harnesses = Vec::new();
         let cfg = Config {
             whitelisted_pubkeys: whitelisted_pubkeys.clone(),
             relay: relay.clone(),

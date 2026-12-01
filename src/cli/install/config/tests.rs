@@ -18,49 +18,20 @@ fn home_dir_refuses_absent_or_empty_home() {
 }
 
 #[test]
-fn grok_home_honors_override_and_defaults_under_home() {
-    let home = PathBuf::from("/Users/alice");
+fn installer_config_paths_honor_codex_and_xdg_env_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut env = crate::test_env::EnvGuard::set("HOME", dir.path());
+    env.set_var("CODEX_HOME", dir.path().join("custom-codex"));
+    env.set_var("XDG_CONFIG_HOME", dir.path().join("custom-xdg"));
+    let all = harnesses().unwrap();
+    let codex = all.iter().find(|h| h.id == "codex").unwrap();
+    let opencode = all.iter().find(|h| h.id == "opencode").unwrap();
     assert_eq!(
-        grok_home_dir(Some("/tmp/grok".to_string()), &home),
-        PathBuf::from("/tmp/grok")
+        codex.config_path,
+        dir.path().join("custom-codex/hooks.json")
     );
-    assert_eq!(grok_home_dir(None, &home), home.join(".grok"));
     assert_eq!(
-        grok_home_dir(Some(String::new()), &home),
-        home.join(".grok")
-    );
-}
-
-#[test]
-fn hermes_home_honors_override_and_defaults_under_home() {
-    let home = PathBuf::from("/Users/alice");
-    assert_eq!(
-        hermes_home_dir(Some("/tmp/hermes".to_string()), &home),
-        PathBuf::from("/tmp/hermes")
-    );
-    assert_eq!(hermes_home_dir(None, &home), home.join(".hermes"));
-}
-
-#[test]
-fn kimi_home_honors_override_and_defaults_under_home() {
-    let home = PathBuf::from("/Users/alice");
-    assert_eq!(
-        kimi_home_dir(Some("/tmp/kimi".to_string()), &home),
-        PathBuf::from("/tmp/kimi")
-    );
-    assert_eq!(kimi_home_dir(None, &home), home.join(".kimi-code"));
-}
-
-#[test]
-fn pi_agent_dir_honors_override_and_defaults_under_home() {
-    let home = PathBuf::from("/Users/alice");
-    assert_eq!(
-        pi_agent_dir(Some("/tmp/pi-agent".to_string()), &home),
-        PathBuf::from("/tmp/pi-agent")
-    );
-    assert_eq!(pi_agent_dir(None, &home), home.join(".pi/agent"));
-    assert_eq!(
-        pi_agent_dir(Some(String::new()), &home),
-        home.join(".pi/agent")
+        opencode.config_path,
+        dir.path().join("custom-xdg/opencode/plugin/mosaico.ts")
     );
 }

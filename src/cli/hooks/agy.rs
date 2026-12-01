@@ -190,7 +190,7 @@ pub(super) async fn run_pre_invocation(
         let user_prompt = extract_user_prompt(obj);
         let result = turn_start(sid.to_string(), emit, degraded_notice, user_prompt).await?;
         call_log.context_audit(
-            host.name,
+            host.name(),
             "pre-invocation",
             Some(sid),
             result.audit,
@@ -200,7 +200,7 @@ pub(super) async fn run_pre_invocation(
         let explicit = (!sid.is_empty()).then(|| sid.to_string());
         let result = turn_check(explicit.clone(), emit).await?;
         call_log.context_audit(
-            host.name,
+            host.name(),
             "pre-invocation",
             explicit.as_deref(),
             result.audit,
@@ -233,7 +233,7 @@ pub(super) async fn run_stop(
             // never force extra turns for ambient presence deltas or notices.
             let result = turn_check(Some(sid.to_string()), emit).await?;
             call_log.context_audit(
-                host.name,
+                host.name(),
                 "stop",
                 Some(sid),
                 result.audit,

@@ -11,7 +11,7 @@ pub(super) async fn run(
     if session_id.is_empty() {
         return Ok(());
     }
-    if host.name != "kimi" {
+    if host.name() != "kimi" {
         return turn_end(session_id.to_string()).await;
     }
 
@@ -20,7 +20,7 @@ pub(super) async fn run(
     // original turn even when Kimi performs that single continuation.
     let result = turn_check(Some(session_id.to_string()), emit).await?;
     call_log.context_audit(
-        host.name,
+        host.name(),
         "stop",
         Some(session_id),
         result.audit,

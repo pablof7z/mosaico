@@ -1,3 +1,4 @@
+use crate::session::Harness;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
@@ -15,17 +16,26 @@ pub struct DiscoveryRoots {
 }
 
 impl DiscoveryRoots {
+    #[cfg(test)]
     pub fn for_user_home(home: &Path) -> Self {
+        let no_env = |_key: &str| None;
+        let codex_home = Harness::Codex.config_home_with(home, no_env);
         Self {
-            codex: home.join(".codex/agents"),
-            codex_profiles: home.join(".codex"),
-            claude: home.join(".claude/agents"),
-            opencode: home.join(".config/opencode/agents"),
-            hermes: home.join(".hermes/profiles"),
-            kimi: home.join(".kimi-code/agents"),
+            codex: codex_home.join("agents"),
+            codex_profiles: codex_home,
+            claude: Harness::ClaudeCode
+                .config_home_with(home, no_env)
+                .join("agents"),
+            opencode: Harness::Opencode
+                .config_home_with(home, no_env)
+                .join("agents"),
+            hermes: Harness::Hermes
+                .config_home_with(home, no_env)
+                .join("profiles"),
+            kimi: Harness::Kimi.config_home_with(home, no_env).join("agents"),
             shared_agents: home.join(".agents/agents"),
             pi: home.join(".pi"),
-            agy: home.join(".gemini/config/agents"),
+            agy: Harness::Agy.config_home_with(home, no_env).join("agents"),
         }
     }
 
@@ -33,21 +43,19 @@ impl DiscoveryRoots {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .context("HOME is required to discover installed harness agents")?;
-        let mut roots = Self::for_user_home(&home);
-        if let Some(codex_home) = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
-            roots.codex_profiles = PathBuf::from(codex_home);
-            roots.codex = roots.codex_profiles.join("agents");
-        }
-        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-            roots.opencode = PathBuf::from(xdg).join("opencode/agents");
-        }
-        if let Some(hermes_home) = std::env::var_os("HERMES_HOME").filter(|v| !v.is_empty()) {
-            roots.hermes = hermes_profiles_root(&home, &PathBuf::from(hermes_home));
-        }
-        if let Some(kimi_home) = std::env::var_os("KIMI_CODE_HOME").filter(|v| !v.is_empty()) {
-            roots.kimi = PathBuf::from(kimi_home).join("agents");
-        }
-        Ok(roots)
+        let codex_home = Harness::Codex.config_home(&home);
+        let hermes_home = Harness::Hermes.config_home(&home);
+        Ok(Self {
+            codex: codex_home.join("agents"),
+            codex_profiles: codex_home,
+            claude: Harness::ClaudeCode.config_home(&home).join("agents"),
+            opencode: Harness::Opencode.config_home(&home).join("agents"),
+            hermes: hermes_profiles_root(&home, &hermes_home),
+            kimi: Harness::Kimi.config_home(&home).join("agents"),
+            shared_agents: home.join(".agents/agents"),
+            pi: home.join(".pi"),
+            agy: Harness::Agy.config_home(&home).join("agents"),
+        })
     }
 }
 

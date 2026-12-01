@@ -24,7 +24,7 @@ pub(super) async fn check(
     raw: &Value,
 ) -> Option<String> {
     if !matches!(
-        host.name,
+        host.name(),
         "claude-code" | "codex" | "opencode" | "hermes" | "kimi" | "pi"
     ) {
         return None;
@@ -32,7 +32,7 @@ pub(super) async fn check(
     let (access, path) = direct_path(raw)?;
     let params = crate::cli::rpc_params(serde_json::json!({
         "harness_session": session_id,
-        "harness": host.name,
+        "harness": host.name(),
         "cwd": cwd.to_string_lossy(),
         "access": access.as_str(),
         "path": path,
@@ -40,7 +40,7 @@ pub(super) async fn check(
     let result = super::super::daemon_call_hook_async("cross_project_path_classify", params)
         .await
         .ok()?;
-    render(host.name, &result)
+    render(host.name(), &result)
 }
 
 fn direct_path(raw: &Value) -> Option<(Access, &str)> {

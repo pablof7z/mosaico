@@ -45,12 +45,13 @@ pub(super) fn note_empty_session_id(
         eprintln!(
             "[mosaico] session-id field(s) present but empty for host {} ({:?}); \
              fabric injection skipped this turn",
-            host.name, host.session_id_fields
+            host.name(),
+            host.session_id_fields
         );
         call_log.note(
             "empty-session-id",
             serde_json::json!({
-                "host": host.name,
+                "host": host.name(),
                 "hook_type": hook_type,
                 "fields_tried": host.session_id_fields,
             }),
