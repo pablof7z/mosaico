@@ -32,7 +32,7 @@ pub(super) async fn rpc_session_start_inner(
     let harness = facts.observed_harness;
     let cwd = p.resolve_cwd()?;
     state.refresh_agent_catalog()?;
-    let work_root = crate::daemon::workspace_path::channel_for_path_or_unscoped(&cwd)?;
+    let work_root = crate::workspace::channel_for_path_or_unscoped(&cwd)?;
     let rel_cwd = crate::workspace::rel_cwd(&cwd)?;
     runtime::bind_workspace(state, &cwd, &work_root)?;
     let harness_name = harness.as_str();

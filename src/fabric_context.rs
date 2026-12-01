@@ -1,5 +1,9 @@
 use crate::state::{InboxRow, Session, Store};
 
+pub(crate) const COORDINATION_GUIDE_REMINDER: &str = "Read Mosaico's skill resource \
+`~/.agents/skills/mosaico/references/coordination-guide.md` before you continue; \
+it defines the rules of engagement.";
+
 pub(crate) mod assemble;
 pub(crate) mod capture;
 mod host_delta;

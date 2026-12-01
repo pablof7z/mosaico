@@ -9,7 +9,6 @@ use crate::state::{Session, Store};
 use crate::util::now_secs;
 use anyhow::Result;
 use nostr::key::Keys;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -28,9 +27,7 @@ pub struct EngineParams {
     pub dispatch_event: Option<String>,
     /// The human owner pubkey(s) — p-tagged on our profile + presence.
     pub owners: Vec<String>,
-    pub relays: Vec<String>,
     pub watch_pid: Option<i32>,
-    pub store_path: PathBuf,
     /// Periodic renewal of the signed remote-observer presence lease.
     pub presence_lease_interval: Duration,
     /// Host-process liveness sampling. This never classifies semantic state.

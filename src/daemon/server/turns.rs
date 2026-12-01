@@ -32,7 +32,7 @@ pub(in crate::daemon::server) async fn rpc_turn_start(
     // Read the previous
     // turn_started_at BEFORE opening the turn for audit/debug context; durable
     // snapshot-vs-delta gating lives on the session's seen_cursor.
-    let before = resolve_session_inner(state, &anchor, ResolveScope::Strict).ok();
+    let before = resolve_session(state, &anchor).ok();
     let prev_started = before.as_ref().map(|r| r.turn_started_at).unwrap_or(0);
 
     let now = now_secs();
@@ -213,7 +213,7 @@ pub(in crate::daemon::server) async fn rpc_turn_end(
     }
     // Read working/turn_started_at BEFORE closing the turn so we can compute
     // elapsed. Runtime locators resolve to the canonical pubkey-owned row.
-    let pre = resolve_session_inner(state, &anchor, ResolveScope::Strict).ok();
+    let pre = resolve_session(state, &anchor).ok();
     let (owns_lifecycle, was_working, turn_started_at) = pre
         .as_ref()
         .map(|r| {

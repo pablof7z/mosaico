@@ -90,9 +90,7 @@ fn normalize_workspace(value: &str) -> Result<String> {
 fn joined_roots(store: &crate::state::Store, pubkey: &str) -> Result<BTreeSet<String>> {
     let mut roots = BTreeSet::new();
     for (channel, _) in store.list_session_routes(pubkey)? {
-        match crate::daemon::workspace_path::WorkspacePathResolver::new(store)
-            .root_for_channel(&channel)
-        {
+        match crate::workspace::WorkspacePathResolver::new(store).root_for_channel(&channel) {
             Ok(root) if !root.is_empty() => {
                 roots.insert(root);
             }

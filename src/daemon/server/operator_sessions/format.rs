@@ -113,8 +113,7 @@ fn cached_root_for_channel(
     if let Some(root) = cache.get(channel_id) {
         return Ok(root.clone());
     }
-    let root = crate::daemon::workspace_path::WorkspacePathResolver::new(store)
-        .root_for_channel(channel_id)?;
+    let root = crate::workspace::WorkspacePathResolver::new(store).root_for_channel(channel_id)?;
     cache.insert(channel_id.to_string(), root.clone());
     Ok(root)
 }

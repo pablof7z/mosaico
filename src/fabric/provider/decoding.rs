@@ -1,21 +1,24 @@
 use super::Nip29Provider;
 use crate::fabric::nip29::{nostr_tag, wire};
-use crate::fabric::{ProductDecode, RawEnvelope};
+use crate::fabric::ProductDecode;
 use crate::state::Store;
 
 impl Nip29Provider {
-    /// Decode one already Nostr runtime-delivered envelope for product presentation.
-    pub fn decode_product_event(&self, env: &RawEnvelope, store: &Store) -> ProductDecode {
-        let decoded = crate::fabric::decode_product_event(env, store);
-        if let Some(channel) = roster_snapshot_channel(env) {
+    /// Decode one already Nostr runtime-delivered event for product presentation.
+    pub fn decode_product_event(
+        &self,
+        event: &nostr::event::Event,
+        store: &Store,
+    ) -> ProductDecode {
+        let decoded = crate::fabric::decode_product_event(event, store);
+        if let Some(channel) = roster_snapshot_channel(event) {
             self.readiness.invalidate_channel(channel);
         }
         decoded
     }
 }
 
-fn roster_snapshot_channel(env: &RawEnvelope) -> Option<&str> {
-    let RawEnvelope::Nostr(event) = env;
+fn roster_snapshot_channel(event: &nostr::event::Event) -> Option<&str> {
     match event.kind.as_u16() {
         wire::KIND_GROUP_ADMINS | wire::KIND_GROUP_MEMBERS => nostr_tag(event, "d"),
         _ => None,
@@ -29,13 +32,11 @@ mod tests {
     use nostr::event::{EventBuilder, FinalizeEvent, Kind};
     use nostr::key::Keys;
 
-    fn event(kind: u16, tags: Vec<Tag>) -> RawEnvelope {
-        RawEnvelope::Nostr(
-            EventBuilder::new(Kind::from(kind), "")
-                .tags(tags)
-                .finalize(&Keys::generate())
-                .unwrap(),
-        )
+    fn event(kind: u16, tags: Vec<Tag>) -> nostr::event::Event {
+        EventBuilder::new(Kind::from(kind), "")
+            .tags(tags)
+            .finalize(&Keys::generate())
+            .unwrap()
     }
 
     fn tag(parts: &[&str]) -> Tag {

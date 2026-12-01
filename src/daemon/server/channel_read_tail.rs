@@ -54,11 +54,7 @@ pub(in crate::daemon::server) async fn handle_channel_read<W: AsyncWriteExt + Un
         return Ok(());
     }
 
-    let rec = resolve_session_inner(
-        state,
-        &CallerAnchor::from_params(params),
-        ResolveScope::Channel,
-    )?;
+    let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
     let target = resolve_chat_target(state, &rec, p.channel.as_deref(), "channel read")?;
     let scope = target.channel_h;
     let since = p.since.unwrap_or(0);
@@ -204,11 +200,7 @@ pub(in crate::daemon::server) async fn channel_read_snapshot(
             .with_context(|| format!("chat message not found: {event_id}"))?;
         return Ok(vec![chat_row_to_json(state, &row, false)]);
     }
-    let rec = resolve_session_inner(
-        state,
-        &CallerAnchor::from_params(params),
-        ResolveScope::Channel,
-    )?;
+    let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
     let target = resolve_chat_target(state, &rec, p.channel.as_deref(), "channel read")?;
     let scope = target.channel_h;
     let since = p.since.unwrap_or(0);

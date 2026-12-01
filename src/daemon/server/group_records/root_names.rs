@@ -30,9 +30,9 @@ pub(super) fn repair_delivered(
     attempted: &mut BTreeSet<String>,
 ) {
     let backend_pubkey = state.backend_pubkey();
-    let bindings = match state.with_store(|store| {
-        crate::daemon::workspace_path::WorkspacePathResolver::new(store).bindings()
-    }) {
+    let bindings = match state
+        .with_store(|store| crate::workspace::WorkspacePathResolver::new(store).bindings())
+    {
         Ok(bindings) => bindings
             .into_iter()
             .map(|binding| binding.channel_h)

@@ -27,18 +27,6 @@ fn collapse_to_slug_chars(input: &str) -> String {
     out
 }
 
-/// Convert a human-readable host label (e.g. "pablos' laptop") into a URL-safe
-/// slug (e.g. "pablos-laptop"). This is only for internal normalization;
-/// public agent/backend labels preserve config.json `backendName`.
-pub fn slugify_host(host: &str) -> String {
-    let out = collapse_to_slug_chars(host);
-    if out.is_empty() {
-        "unknown".to_string()
-    } else {
-        out
-    }
-}
-
 /// Convert an arbitrary display name (e.g. a cross-harness agent profile's
 /// free-text `name:`, which may contain spaces or punctuation) into the
 /// `[a-z0-9-]` subset accepted by [`crate::identity::is_valid_slug`].
@@ -54,15 +42,6 @@ pub fn slugify(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn slugify_host_normalizes() {
-        assert_eq!(slugify_host("pablos' laptop"), "pablos-laptop");
-        assert_eq!(slugify_host("My MacBook Pro!"), "my-macbook-pro");
-        assert_eq!(slugify_host("tower"), "tower");
-        assert_eq!(slugify_host("  "), "unknown");
-        assert_eq!(slugify_host("abc--def"), "abc-def");
-    }
 
     #[test]
     fn slugify_normalizes_free_text_agent_names() {

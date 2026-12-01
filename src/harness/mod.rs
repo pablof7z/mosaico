@@ -15,9 +15,9 @@ mod transport;
 use anyhow::Context as _;
 use std::path::Path;
 
-pub use driver::{
-    EnvDirective, HarnessDriver, ProfileMechanism, ResumeMechanism, SteerPrimitive, TurnModel,
-};
+pub use driver::{EnvDirective, HarnessDriver, ProfileMechanism, ResumeMechanism};
+#[cfg(test)]
+pub use driver::{SteerPrimitive, TurnModel};
 pub use presets::PresetsConfig;
 pub use profile::ProfilePlan;
 pub use transport::Transport;
@@ -36,25 +36,6 @@ pub struct ResolvedHarness {
 }
 
 /// Resolve one canonical harness and selected transport plus optional profile and preset.
-pub fn resolve(
-    harness: Harness,
-    transport: Transport,
-    profile: Option<&str>,
-    preset: Option<&str>,
-    session_scratch: &Path,
-) -> anyhow::Result<ResolvedHarness> {
-    let presets = PresetsConfig::load()?;
-    resolve_with(
-        &presets,
-        harness,
-        transport,
-        profile,
-        preset,
-        session_scratch,
-    )
-}
-
-/// Testable core of [`resolve`] that takes the config explicitly.
 pub fn resolve_with(
     presets: &PresetsConfig,
     harness: Harness,

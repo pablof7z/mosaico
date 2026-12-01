@@ -69,7 +69,7 @@ pub(super) fn fill_pane_from_hook(
 }
 
 fn telemetry_root(cwd: &str) -> anyhow::Result<String> {
-    match crate::daemon::workspace_path::channel_for_path(std::path::Path::new(cwd)) {
+    match crate::workspace::channel_for_path(std::path::Path::new(cwd)) {
         Ok(root) => Ok(root),
         Err(error)
             if error

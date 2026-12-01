@@ -2,10 +2,7 @@
 //!
 //! Session identity does not live here: the signing pubkey is authoritative,
 //! while harness-native ids, resume tokens, endpoints, and PIDs are typed local
-//! locators. This module only owns the harness vocabulary and the deterministic
-//! decision for placing a newly launched runtime in a channel.
-
-pub use crate::domain::PRESENCE_LEASE_TTL_SECS;
+//! locators. This module owns the canonical harness vocabulary.
 
 /// Which agent harness produced an observation. The string form is persisted
 /// with typed runtime locators.
@@ -82,34 +79,6 @@ impl Harness {
             Harness::Agy => "agy",
             Harness::Unknown => "unknown",
         }
-    }
-}
-
-/// Where a newly born session's fabric events land.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RoomDecision {
-    /// Human-initiated session: mint a leaf under `parent`.
-    Mint { parent: String },
-    /// Orchestration-spawned session: join the provided group as-is.
-    UseExisting { group: String },
-}
-
-/// Decide whether session birth mints a per-session room.
-pub fn decide_session_room(
-    group: Option<&str>,
-    work_root: &str,
-    per_session_rooms: bool,
-) -> RoomDecision {
-    match group {
-        Some(g) if !g.is_empty() => RoomDecision::UseExisting {
-            group: g.to_string(),
-        },
-        _ if per_session_rooms => RoomDecision::Mint {
-            parent: work_root.to_string(),
-        },
-        _ => RoomDecision::UseExisting {
-            group: work_root.to_string(),
-        },
     }
 }
 

@@ -94,10 +94,6 @@ impl NostrRuntime {
                             groups.iter().map(String::as_str),
                         )
                         .limit(CONTENT_EVENT_LIMIT),
-                    SubscriptionSpec::References { event_id, kinds } => Filter::new()
-                        .kinds(kinds.iter().copied().map(Kind::Custom))
-                        .custom_tag(SingleLetterTag::LOWERCASE_E, event_id)
-                        .limit(REFERENCE_EVENT_LIMIT),
                 };
                 self.replace_demand(id, vec![filter]).await
             }

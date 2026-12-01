@@ -1,5 +1,6 @@
 use super::*;
-use crate::reconcile::{HookContextState, COORDINATION_GUIDE_REMINDER};
+use crate::fabric_context::COORDINATION_GUIDE_REMINDER;
+use crate::reconcile::HookContextState;
 
 #[test]
 fn a_heartbeat_only_refresh_does_not_emit_a_member_delta() {

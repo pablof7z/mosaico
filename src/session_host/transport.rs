@@ -26,6 +26,7 @@ pub enum TransportKind {
 }
 
 impl TransportKind {
+    #[cfg(test)]
     pub const ALL: [Self; 4] = [Self::Pty, Self::Acp, Self::AppServer, Self::PiRpc];
 
     pub fn as_str(&self) -> &'static str {
@@ -56,6 +57,7 @@ impl TransportKind {
         }
     }
 
+    #[cfg(test)]
     pub fn from_locator_kind(locator_kind: &str) -> Option<Self> {
         match locator_kind {
             crate::state::LOCATOR_PTY => Some(TransportKind::Pty),
@@ -200,6 +202,7 @@ pub fn transport_for_kind(kind: TransportKind) -> TransportImpl {
 }
 
 /// Resolve a persisted hosted-session locator through the sole transport table.
+#[cfg(test)]
 pub fn transport_for_locator(
     locator: &crate::state::SessionLocator,
 ) -> Option<(TransportImpl, EndpointRef)> {
@@ -248,6 +251,7 @@ pub fn select_transport(transport: Transport) -> TransportImpl {
     }
 }
 
+#[cfg(test)]
 pub fn transport_kind_for(transport: Transport) -> TransportKind {
     match transport {
         Transport::Acp => TransportKind::Acp,

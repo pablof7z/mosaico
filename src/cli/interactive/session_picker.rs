@@ -55,7 +55,7 @@ async fn run(initial_tab: Option<picker::PickerTab>) -> Result<()> {
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let project_filter = std::env::current_dir()
         .ok()
-        .and_then(|cwd| crate::daemon::workspace_path::channel_for_path(&cwd).ok());
+        .and_then(|cwd| crate::workspace::channel_for_path(&cwd).ok());
     let mut focus = None;
     let mut tab = initial_tab;
     let mut harness_filter = None;

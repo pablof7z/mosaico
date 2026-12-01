@@ -30,7 +30,7 @@ pub(super) async fn retire_conflicting_pid_runtime(
         return Ok(());
     }
     let old_work_root = state.with_store(|store| {
-        crate::daemon::workspace_path::WorkspacePathResolver::new(store).root_for_session(&old)
+        crate::workspace::WorkspacePathResolver::new(store).root_for_session(&old)
     })?;
     if old_work_root != new_work_root {
         return Ok(());

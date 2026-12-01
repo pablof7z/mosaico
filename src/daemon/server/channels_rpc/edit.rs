@@ -15,11 +15,7 @@ pub(in crate::daemon::server) async fn rpc_channel_edit(
     crate::channel_about::validate_channel_about(&p.about)?;
     // Operator TUI and agent CLI both edit via the management key. A session
     // anchor is optional; when present it only identifies the caller for logs.
-    let _ = resolve_session_inner(
-        state,
-        &CallerAnchor::from_params(params),
-        ResolveScope::Strict,
-    );
+    let _ = resolve_session(state, &CallerAnchor::from_params(params));
     let channel_h = resolve_target_channel(state, &p.channel)?;
 
     let mgmt_keys = state.backend_keys();

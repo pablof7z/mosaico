@@ -31,12 +31,8 @@ pub(super) async fn rpc_dispatch(
             p.target
         )
     })?;
-    let caller = resolve_session_inner(
-        state,
-        &CallerAnchor::from_params(params),
-        ResolveScope::Strict,
-    )
-    .context("dispatch must be run from within a mosaico agent session")?;
+    let caller = resolve_session(state, &CallerAnchor::from_params(params))
+        .context("dispatch must be run from within a mosaico agent session")?;
     let backend_pubkey = match target.backend.as_deref() {
         Some(backend) if backend != state.host() => resolve_backend_pubkey(state, backend).await?,
         _ => state.backend_pubkey(),

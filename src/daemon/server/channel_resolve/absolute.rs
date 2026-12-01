@@ -34,7 +34,7 @@ pub(in crate::daemon::server) fn root_channel(
     store: &crate::state::Store,
     channel: &str,
 ) -> Result<String> {
-    crate::daemon::workspace_path::WorkspacePathResolver::new(store).root_for_channel(channel)
+    crate::workspace::WorkspacePathResolver::new(store).root_for_channel(channel)
 }
 
 /// The top-level channel whose durable public root slug matches `slug`, if any.

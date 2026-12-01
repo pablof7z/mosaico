@@ -54,7 +54,7 @@ pub(in crate::daemon::server) fn rpc_who(
                         .map(std::path::PathBuf::from)
                         .map(Ok)
                         .unwrap_or_else(std::env::current_dir)?;
-                    crate::daemon::workspace_path::channel_for_path(&cwd)?
+                    crate::workspace::channel_for_path(&cwd)?
                 }
             }
         })
@@ -153,14 +153,13 @@ fn publicize_snapshot(
 /// (`backend_profile::managed_roots`), not by current projection availability.
 fn all_known_roots(store: &crate::state::Store) -> Result<Vec<String>> {
     let mut roots = store
-        .reader()
         .list_channels()?
         .into_iter()
         .filter(|c| c.parent.is_empty() && !c.is_archived())
         .map(|c| c.channel_h)
         .collect::<BTreeSet<_>>();
     roots.extend(
-        crate::daemon::workspace_path::WorkspacePathResolver::new(store)
+        crate::workspace::WorkspacePathResolver::new(store)
             .bindings()?
             .into_iter()
             .map(|binding| binding.channel_h),

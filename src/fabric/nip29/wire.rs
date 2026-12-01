@@ -26,7 +26,7 @@
 //! `["agent", slug, desc]` tags (the host inventory for client add-agent pickers).
 
 use crate::domain::{AgentRef, ChatAttachment, ChatMessage, DomainEvent, Reaction, Status};
-use crate::fabric::{NostrEventCodec, RawEnvelope};
+use crate::fabric::NostrEventCodec;
 use anyhow::Result;
 use nostr::event::{Event, EventBuilder, Kind, Tag};
 
@@ -275,10 +275,8 @@ impl NostrEventCodec for Nip29WireCodec {
         self.encode_event(ev)
     }
 
-    fn decode(&self, env: &RawEnvelope) -> Option<DomainEvent> {
-        match env {
-            RawEnvelope::Nostr(event) => self.decode_event(event),
-        }
+    fn decode(&self, event: &nostr::event::Event) -> Option<DomainEvent> {
+        self.decode_event(event)
     }
 }
 

@@ -6,10 +6,10 @@ pub mod status;
 pub mod subscriptions;
 
 pub use delivery::{DeliveryEffect, DeliveryScanFact};
-pub(crate) use hook_context::COORDINATION_GUIDE_REMINDER;
 pub use hook_context::{HookContextOutcome, HookContextReceipt, HookContextState};
+#[cfg(test)]
+pub use status::PublishReason;
 pub use status::{
-    PresenceProjection, PresenceSnapshot, PublishReason, StatusEffect, StatusOutcome,
-    StatusReconciler,
+    PresenceProjection, PresenceSnapshot, StatusEffect, StatusOutcome, StatusReconciler,
 };
 pub use subscriptions::{CoverageSnapshot, SubEffect, SubscriptionReconciler, SubscriptionSpec};

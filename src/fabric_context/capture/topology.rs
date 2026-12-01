@@ -39,7 +39,7 @@ pub(super) fn capture(store: &Store) -> anyhow::Result<(Vec<HostCap>, Vec<Worksp
         // child but not of its parent, so the parent's kind:39000 never lands —
         // and it must not take the whole topology down with it. Skip the one
         // channel; it appears once its ancestry resolves.
-        let root = match crate::daemon::workspace_path::WorkspacePathResolver::new(store)
+        let root = match crate::workspace::WorkspacePathResolver::new(store)
             .root_for_channel(&channel.channel_h)
         {
             Ok(root) => root,

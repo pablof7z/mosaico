@@ -158,7 +158,7 @@ fn bind_workspace(state: &Arc<DaemonState>, channels: &[&str]) -> tempfile::Temp
     let workspace = tempfile::tempdir().unwrap();
     state.with_store(|store| {
         for channel in channels {
-            crate::daemon::workspace_path::WorkspacePathResolver::new(store)
+            crate::workspace::WorkspacePathResolver::new(store)
                 .bind_root_path(channel, workspace.path(), now_secs())
                 .unwrap();
         }

@@ -36,11 +36,7 @@ pub(super) async fn rpc_channel_wait(
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(p.timeout_secs);
 
-    let rec = resolve_session_inner(
-        state,
-        &CallerAnchor::from_params(params),
-        ResolveScope::Strict,
-    )?;
+    let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
     let (scopes, mut cursor, reply_to) = wait_scope_and_cursor(state, &rec, &p, deadline).await?;
     let channel_refs = state.with_store(|store| {
         scopes

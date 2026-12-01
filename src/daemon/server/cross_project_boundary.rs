@@ -27,16 +27,12 @@ pub(super) fn rpc_classify(
     else {
         return Ok(allow());
     };
-    let Ok(session) = resolve_session_inner(
-        state,
-        &CallerAnchor::from_params(params),
-        ResolveScope::Strict,
-    ) else {
+    let Ok(session) = resolve_session(state, &CallerAnchor::from_params(params)) else {
         return Ok(allow());
     };
-    let Ok(bindings) = state.with_store(|store| {
-        crate::daemon::workspace_path::WorkspacePathResolver::new(store).bindings()
-    }) else {
+    let Ok(bindings) =
+        state.with_store(|store| crate::workspace::WorkspacePathResolver::new(store).bindings())
+    else {
         return Ok(allow());
     };
     let Some(notice) = cross_project_boundary::classify(

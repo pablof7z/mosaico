@@ -97,7 +97,7 @@ fn multi_message_prompt_has_one_full_guide_and_one_compact_affordance_each() {
     assert_eq!(prompt.matches("Follow up on ").count(), 2, "{prompt}");
     assert_eq!(
         prompt
-            .matches(crate::reconcile::COORDINATION_GUIDE_REMINDER)
+            .matches(crate::fabric_context::COORDINATION_GUIDE_REMINDER)
             .count(),
         1,
         "{prompt}"

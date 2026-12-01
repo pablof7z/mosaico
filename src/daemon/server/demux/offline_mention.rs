@@ -68,7 +68,7 @@ pub(super) async fn handle(
         }
     };
     let has_path = match state.with_store(|s| {
-        crate::daemon::workspace_path::WorkspacePathResolver::new(s).path_for_channel(&work_root)
+        crate::workspace::WorkspacePathResolver::new(s).path_for_channel(&work_root)
     }) {
         Ok(path) => path.is_some(),
         Err(error) => {

@@ -57,30 +57,10 @@ impl<'a> CallerAnchor<'a> {
     }
 }
 
-/// How far resolution may reach past the exact anchors before failing.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::daemon::server) enum ResolveScope {
-    /// Exact anchors only (explicit / PTY session / harness id). No cwd+agent scan.
-    /// Fails loud rather than binding a sibling. For per-session MUTATIONS
-    /// (join/leave, invite, create) where guessing the
-    /// wrong session is harmful.
-    Strict,
-    /// Exact anchors, then the cwd+agent scan (latest running in the channel). For
-    /// reads and host-facing commands (who/turn/chat/propose) run from a repo.
-    Channel,
-}
-
-pub(in crate::daemon::server) fn resolve_session(
-    state: &Arc<DaemonState>,
-    anchor: &CallerAnchor,
-) -> Result<Session> {
-    resolve_session_inner(state, anchor, ResolveScope::Channel)
-}
-
 /// The root channel a routing scope belongs under: a top-level channel is its
 /// own work root; sub-channels walk to the top-level channel root.
 pub(in crate::daemon::server) fn work_root_for(s: &Store, scope: &str) -> Result<String> {
-    crate::daemon::workspace_path::WorkspacePathResolver::new(s).root_for_channel(scope)
+    crate::workspace::WorkspacePathResolver::new(s).root_for_channel(scope)
 }
 
 /// Resolve the caller's session through the single priority order:
@@ -90,10 +70,9 @@ pub(in crate::daemon::server) fn work_root_for(s: &Store, scope: &str) -> Result
 ///   4. watch pid alias  (live only)
 ///
 /// Typed runtime locators never become public selectors and never cross generations.
-pub(in crate::daemon::server) fn resolve_session_inner(
+pub(in crate::daemon::server) fn resolve_session(
     state: &Arc<DaemonState>,
     anchor: &CallerAnchor,
-    scope: ResolveScope,
 ) -> Result<Session> {
     // 1. Explicit `--session`: public operator identity only.
     if let Some(selector) = anchor.explicit.filter(|s| !s.is_empty()) {
@@ -105,13 +84,9 @@ pub(in crate::daemon::server) fn resolve_session_inner(
     }
     // 2. Hosted PTY endpoint.
     if let Some(pty_session) = anchor.pty_session.filter(|s| !s.is_empty()) {
-        if let Some(rec) = state
-            .with_store(|s| {
-                s.running_session_for_locator(None, crate::state::LOCATOR_PTY, pty_session)
-            })
-            .ok()
-            .flatten()
-        {
+        if let Some(rec) = state.with_store(|s| {
+            s.running_session_for_locator(None, crate::state::LOCATOR_PTY, pty_session)
+        })? {
             return Ok(rec);
         }
     }
@@ -121,17 +96,9 @@ pub(in crate::daemon::server) fn resolve_session_inner(
         anchor.harness.filter(|harness| !harness.is_empty()),
     ) {
         let harness = crate::session::Harness::from_str(harness).as_str();
-        if let Some(rec) = state
-            .with_store(|s| {
-                s.running_session_for_locator(
-                    Some(harness),
-                    crate::state::LOCATOR_NATIVE_RESUME,
-                    hs,
-                )
-            })
-            .ok()
-            .flatten()
-        {
+        if let Some(rec) = state.with_store(|s| {
+            s.running_session_for_locator(Some(harness), crate::state::LOCATOR_NATIVE_RESUME, hs)
+        })? {
             return Ok(rec);
         }
     }
@@ -140,17 +107,12 @@ pub(in crate::daemon::server) fn resolve_session_inner(
     if let (Some(pid), Some(harness)) = (anchor.watch_pid, anchor.harness) {
         let harness = crate::session::Harness::from_str(harness).as_str();
         let pid = pid.to_string();
-        if let Some(rec) = state
-            .with_store(|s| {
-                s.running_session_for_locator(Some(harness), crate::state::LOCATOR_PID, &pid)
-            })
-            .ok()
-            .flatten()
-        {
+        if let Some(rec) = state.with_store(|s| {
+            s.running_session_for_locator(Some(harness), crate::state::LOCATOR_PID, &pid)
+        })? {
             return Ok(rec);
         }
     }
-    let _ = scope;
     anyhow::bail!(
         "must run inside a registered mosaico session or pass an npub, hex pubkey, or handle"
     )

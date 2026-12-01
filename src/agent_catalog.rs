@@ -166,6 +166,7 @@ impl AgentCatalog {
             .collect()
     }
 
+    #[cfg(test)]
     pub fn slugs(&self) -> Vec<String> {
         self.profiles
             .iter()

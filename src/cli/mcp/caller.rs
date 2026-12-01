@@ -28,7 +28,7 @@ pub(super) async fn resolve(
         "[mosaico mcp actor] kind={} source={} actor_key={} write={write}",
         descriptor.kind, descriptor.source, actor_key
     );
-    let channel = crate::daemon::workspace_path::channel_for_path_or_bail(
+    let channel = crate::workspace::channel_for_path_or_bail(
         &std::env::current_dir().context("resolving MCP working directory")?,
     )?;
     let mut client = crate::daemon::client::Client::connect_or_spawn().await?;

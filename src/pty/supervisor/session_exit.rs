@@ -8,6 +8,7 @@ pub(super) struct SessionExitGuard {
     clients: Clients,
     command: Vec<String>,
     backlog: Arc<Mutex<VecDeque<u8>>>,
+    on_exit: super::ExitReportCallback,
     child_success: Option<bool>,
     child_exit_code: Option<u32>,
     diagnostic_tail: Option<String>,
@@ -20,12 +21,14 @@ impl SessionExitGuard {
         clients: Clients,
         command: Vec<String>,
         backlog: Arc<Mutex<VecDeque<u8>>>,
+        on_exit: super::ExitReportCallback,
     ) -> Self {
         Self {
             pty_id,
             clients,
             command,
             backlog,
+            on_exit,
             child_success: None,
             child_exit_code: None,
             diagnostic_tail: None,
@@ -76,35 +79,11 @@ impl Drop for SessionExitGuard {
         if let Err(error) = crate::pty::persist_exit_report(&report) {
             eprintln!("[mosaico pty supervisor] could not persist exit report: {error:#}");
         }
-        notify_daemon(report);
+        (self.on_exit)(report);
     }
 }
 
-fn notify_daemon(report: crate::pty::SupervisorExitReport) {
-    std::thread::spawn(move || {
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            return;
-        };
-        runtime.block_on(async move {
-            let Ok(mut client) = crate::daemon::client::Client::connect_running().await else {
-                return;
-            };
-            if client
-                .call("pty_supervisor_exit", notification_params(&report))
-                .await
-                .is_ok_and(|result| result["accepted"].as_bool() == Some(true))
-            {
-                crate::pty::remove_exit_report(&report.pty_id);
-            }
-        });
-    })
-    .join()
-    .ok();
-}
-
+#[cfg(test)]
 fn notification_params(report: &crate::pty::SupervisorExitReport) -> serde_json::Value {
     serde_json::to_value(report).expect("serializing supervisor exit report")
 }

@@ -20,7 +20,7 @@ pub(in crate::fabric_context) fn render_view(view: &FabricView) -> String {
         let _ = write!(
             out,
             "\n  <notice>{}</notice>",
-            text(crate::reconcile::COORDINATION_GUIDE_REMINDER)
+            text(crate::fabric_context::COORDINATION_GUIDE_REMINDER)
         );
     }
     out.push_str("\n</mosaico>");

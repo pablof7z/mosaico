@@ -96,7 +96,7 @@ pub(crate) fn render_terminal_mention(
         let _ = write!(
             out,
             "\n  <notice>{}</notice>",
-            crate::agent_xml::text(crate::reconcile::COORDINATION_GUIDE_REMINDER)
+            crate::agent_xml::text(crate::fabric_context::COORDINATION_GUIDE_REMINDER)
         );
     }
     out.push_str("\n</mosaico>");

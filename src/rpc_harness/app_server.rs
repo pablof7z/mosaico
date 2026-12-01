@@ -15,8 +15,9 @@ mod model_catalog;
 mod outcome;
 mod start;
 mod turn_protocol;
-pub use model_catalog::ModelCatalog;
-pub use outcome::{TurnFailure, TurnOutcome, TurnStartFailure, TurnStartFailureKind};
+#[cfg(test)]
+pub use outcome::TurnFailure;
+pub use outcome::{TurnOutcome, TurnStartFailure, TurnStartFailureKind};
 use turn_protocol::parse_thread_opened;
 pub use turn_protocol::ThreadOpened;
 

@@ -6,13 +6,10 @@
 
 mod receipt;
 
-pub use receipt::{FrameKind, HookContextReceipt, Shape};
+pub use receipt::{FrameKind, HookContextReceipt};
 
 use crate::fabric_context::{assemble::assemble_view, render_view_text, FabricView, ViewInputs};
 
-pub(crate) const COORDINATION_GUIDE_REMINDER: &str = "Read Mosaico's skill resource \
-`~/.agents/skills/mosaico/references/coordination-guide.md` before you continue; \
-it defines the rules of engagement.";
 const COORDINATION_REMINDER_COOLDOWN_TURNS: u64 = 8;
 
 pub struct HookContextOutcome {

@@ -19,6 +19,31 @@ use clients::{attach_client, fanout, kill_if_headless, snapshot, Clients};
 
 const BACKLOG_LIMIT: usize = 256 * 1024;
 
+pub(crate) type PresentationCallback =
+    Arc<dyn Fn(String, crate::pty::PresentationSnapshot) + Send + Sync>;
+pub(crate) type ExitReportCallback = Arc<dyn Fn(crate::pty::SupervisorExitReport) + Send + Sync>;
+
+#[derive(Clone)]
+pub struct SupervisorEventSink {
+    pub(crate) on_presentation_changed: PresentationCallback,
+    pub(crate) on_exit: ExitReportCallback,
+}
+
+impl Default for SupervisorEventSink {
+    fn default() -> Self {
+        Self {
+            on_presentation_changed: Arc::new(|_, _| {}),
+            on_exit: Arc::new(|_| {}),
+        }
+    }
+}
+
+impl std::fmt::Debug for SupervisorEventSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SupervisorEventSink(..)")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SupervisorArgs {
     pub id: String,
@@ -30,16 +55,18 @@ pub struct SupervisorArgs {
     pub session_name: Option<String>,
     pub ephemeral: bool,
     pub command: Vec<String>,
+    pub events: SupervisorEventSink,
 }
 
 pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
-    let clients = clients::new(args.id.clone());
+    let clients = clients::new(args.id.clone(), args.events.on_presentation_changed.clone());
     let backlog = Arc::new(Mutex::new(VecDeque::with_capacity(BACKLOG_LIMIT)));
     let mut session_exit_guard = session_exit::SessionExitGuard::new(
         args.id.clone(),
         clients.clone(),
         args.command.clone(),
         backlog.clone(),
+        args.events.on_exit.clone(),
     );
     if args.command.is_empty() {
         bail!("pty supervisor command must not be empty");

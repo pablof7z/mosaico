@@ -23,7 +23,7 @@ pub(in crate::cli) async fn launch(request: LaunchRequest) -> Result<()> {
     super::durable_key::ensure_ready(&requested_agent).await?;
     let agent = requested_agent;
     validate_fresh_agent(&agent, &cwd).await?;
-    let root = crate::daemon::workspace_path::channel_for_path_optional(&cwd)?;
+    let root = crate::workspace::channel_for_path_optional(&cwd)?;
     let channel = resolve_launch_channel(root.as_deref(), &agent, channel).await?;
     super::fresh::launch(super::fresh::FreshLaunchRequest {
         agent,

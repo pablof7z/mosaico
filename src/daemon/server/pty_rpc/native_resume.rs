@@ -78,7 +78,7 @@ pub(in crate::daemon::server) async fn rpc_pty_resume_native(
         "workspace {} is not an existing absolute directory",
         cwd.display()
     );
-    let root = crate::daemon::workspace_path::channel_for_path_or_bail(&cwd)?;
+    let root = crate::workspace::channel_for_path_or_bail(&cwd)?;
     super::provision_before_spawn(state, discovered.harness.agent_slug(), &root, None).await?;
     let adopted = crate::session_host::adopt_native_session(
         state,

@@ -19,7 +19,7 @@ pub(in crate::daemon::server) async fn rpc_session_end(
     let parsed: SessionEndParams =
         serde_json::from_value(params.clone()).context("parsing session_end params")?;
     let anchor = CallerAnchor::from_params(params);
-    let Some(session) = resolve_session_inner(state, &anchor, ResolveScope::Strict).ok() else {
+    let Some(session) = resolve_session(state, &anchor).ok() else {
         return Ok(serde_json::json!({"ended": false}));
     };
     if matches!(parsed.cause, SessionEndCause::HarnessHook)

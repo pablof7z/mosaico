@@ -52,7 +52,9 @@ pub async fn rpc_channel_members(
         .into_iter()
         .map(|m| m.pubkey)
         .collect::<Vec<_>>();
-    let resolved_names = crate::profile::resolve_names(state, &member_pubkeys).await;
+    let provider = state.fabric_provider();
+    let resolved_names =
+        crate::profile::resolve_names(&state.store, &provider, &member_pubkeys).await;
 
     let members = state
         .with_store(|s| s.list_channel_members(&channel_h))
@@ -180,14 +182,14 @@ fn resolve_add_channel(
     let anchor = CallerAnchor::from_params(params);
     // Resolution below is global (not scoped to a caller workspace), but
     // channel add still requires a resolvable caller context.
-    if resolve_session_inner(state, &anchor, ResolveScope::Strict).is_err() {
+    if resolve_session(state, &anchor).is_err() {
         let cwd = params
             .get("cwd")
             .and_then(serde_json::Value::as_str)
             .filter(|cwd| !cwd.is_empty())
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        crate::daemon::workspace_path::channel_for_path(&cwd)
+        crate::workspace::channel_for_path(&cwd)
             .context("channel add must run inside an agent session or workspace directory")?;
     }
     absolute::require_full_path("channel", reference)?;

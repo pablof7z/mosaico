@@ -1,30 +1,17 @@
 //! Agent->client request handling: permission auto-allow + jailed fs bridge.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use super::protocol::RpcErrorObject;
 
 /// Policy for `session/request_permission`.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum PermissionPolicy {
     /// Auto-allow every request: pick the first allow-shaped option, else the
     /// first option. This is the daemon's headless posture — no human is
     /// attached to answer a prompt (mirrors the PTY path launching with
     /// `--dangerously-skip-permissions`).
     AllowAll,
-    /// Escape hatch for future policy.
-    #[allow(clippy::type_complexity)]
-    Custom(Arc<dyn Fn(&serde_json::Value) -> Option<String> + Send + Sync>),
-}
-
-impl std::fmt::Debug for PermissionPolicy {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PermissionPolicy::AllowAll => f.write_str("AllowAll"),
-            PermissionPolicy::Custom(_) => f.write_str("Custom(..)"),
-        }
-    }
 }
 
 /// Filesystem bridge for `fs/read_text_file` / `fs/write_text_file`, jailed
@@ -54,7 +41,6 @@ impl PermissionPolicy {
     /// Choose an `optionId` for a `session/request_permission` params object.
     pub fn choose(&self, params: &serde_json::Value) -> Option<String> {
         match self {
-            PermissionPolicy::Custom(f) => f(params),
             PermissionPolicy::AllowAll => {
                 let options = params.get("options")?.as_array()?;
                 // Prefer an allow-kind option, else the first.

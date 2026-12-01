@@ -14,7 +14,7 @@ use source::resolve_agent_source;
 pub(crate) use source::UnknownAgent;
 pub(crate) use spawn::spawn_ephemeral_agent_for_pubkey;
 pub(crate) use spawn::{spawn_agent, SpawnRequest};
-pub use spawn::{spawn_dispatched_ephemeral_agent, spawn_ephemeral_agent, DispatchedSpawn};
+pub use spawn::{spawn_dispatched_ephemeral_agent, spawn_ephemeral_agent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LaunchIntent {
@@ -39,7 +39,7 @@ pub(super) fn workspace_abs_path(
             // deliberately have no shared root binding.
             state
                 .with_store(|s| {
-                    crate::daemon::workspace_path::WorkspacePathResolver::new(s)
+                    crate::workspace::WorkspacePathResolver::new(s)
                         .bind_root_path(channel, cwd, now)
                 })
                 .with_context(|| format!("recording workspace path for {channel:?}"))?;
@@ -54,9 +54,7 @@ pub(super) fn workspace_abs_path(
     // land the agent in the wrong directory. Fail loud on a read error or
     // missing row.
     let abs = state
-        .with_store(|s| {
-            crate::daemon::workspace_path::WorkspacePathResolver::new(s).path_for_channel(channel)
-        })
+        .with_store(|s| crate::workspace::WorkspacePathResolver::new(s).path_for_channel(channel))
         .with_context(|| format!("looking up workspace path for {channel:?}"))?;
     abs.ok_or_else(|| {
         anyhow::anyhow!("cannot resolve workspace path for {channel:?} (no recorded path)")

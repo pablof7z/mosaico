@@ -1,4 +1,4 @@
-//! Daemon-owned channel ↔ local filesystem resolution.
+//! Channel ↔ local filesystem resolution.
 //!
 //! `workspace_roots` remains the machine-local persistence input. Callers do
 //! not query it directly: ancestry and host-path lookup are one policy here.
@@ -6,11 +6,11 @@
 use anyhow::Result;
 
 pub(crate) fn channel_for_path(path: &std::path::Path) -> Result<String> {
-    crate::workspace::resolve(path)
+    super::resolve(path)
 }
 
 pub(crate) fn channel_for_path_optional(path: &std::path::Path) -> Result<Option<String>> {
-    crate::workspace::resolve_optional(path)
+    super::resolve_optional(path)
 }
 
 pub(crate) fn channel_for_path_or_unscoped(path: &std::path::Path) -> Result<String> {
@@ -18,11 +18,11 @@ pub(crate) fn channel_for_path_or_unscoped(path: &std::path::Path) -> Result<Str
 }
 
 pub(crate) fn channel_for_path_or_bail(path: &std::path::Path) -> Result<String> {
-    crate::workspace::resolve_or_bail(path)
+    super::resolve_or_bail(path)
 }
 
 pub(crate) fn root_path_for(path: &std::path::Path) -> Result<Option<std::path::PathBuf>> {
-    crate::workspace::workspace_dir(path)
+    super::workspace_dir(path)
 }
 
 pub(crate) struct WorkspacePathResolver<'a> {
@@ -35,7 +35,7 @@ impl<'a> WorkspacePathResolver<'a> {
     }
 
     pub(crate) fn root_for_channel(&self, channel_h: &str) -> Result<String> {
-        root_for_reader(self.store.reader(), channel_h)
+        root_for_store(self.store, channel_h)
     }
 
     pub(crate) fn path_for_channel(&self, channel_h: &str) -> Result<Option<String>> {
@@ -57,10 +57,7 @@ impl<'a> WorkspacePathResolver<'a> {
     }
 }
 
-pub(crate) fn root_for_reader(
-    store: crate::state::StoreReader<'_>,
-    channel_h: &str,
-) -> Result<String> {
+pub(crate) fn root_for_store(store: &crate::state::Store, channel_h: &str) -> Result<String> {
     if channel_h.is_empty() {
         return Ok(String::new());
     }

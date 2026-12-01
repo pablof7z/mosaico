@@ -20,9 +20,7 @@ pub(in crate::daemon::server) fn engine_params_for(
         rel_cwd: rel_cwd.to_string(),
         dispatch_event,
         owners: cfg.whitelisted_pubkeys.clone(),
-        relays: vec![cfg.relay.clone()],
         watch_pid,
-        store_path: store_path(),
         presence_lease_interval: env_duration(
             "MOSAICO_PRESENCE_LEASE_MS",
             Duration::from_secs(crate::domain::PRESENCE_LEASE_RENEWAL_SECS),

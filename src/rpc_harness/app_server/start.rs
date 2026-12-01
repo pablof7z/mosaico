@@ -233,7 +233,7 @@ impl AppServerClient {
 }
 
 fn turn_failure(
-    thread_id: &str,
+    _thread_id: &str,
     turn_id: Option<String>,
     before_delivery: bool,
     error: RpcError,
@@ -248,7 +248,6 @@ fn turn_failure(
         TurnStartFailureKind::Unknown
     };
     TurnStartFailure {
-        thread_id: thread_id.to_string(),
         turn_id,
         kind,
         error,

@@ -34,12 +34,7 @@ pub(in crate::daemon::server) async fn rpc_channel_create(
 
     // Resolve the creator only to join it to the new channel. Creation never
     // changes a session's channel memberships except for this additive join.
-    let creator_rec = resolve_session_inner(
-        state,
-        &CallerAnchor::from_params(params),
-        ResolveScope::Strict,
-    )
-    .ok();
+    let creator_rec = resolve_session(state, &CallerAnchor::from_params(params)).ok();
 
     let parent = match state.with_store(|s| absolute::resolve_absolute_channel_ref(s, &parent_ref))
     {

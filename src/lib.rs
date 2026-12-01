@@ -1,15 +1,9 @@
 //! mosaico — citizenship for your agents.
 //!
-//! A host-neutral substrate: durable agent identity + awareness + messaging on
-//! the Nostr fabric. Nothing here knows about any host (no `pc`, no `claude`);
-//! hosts integrate from the outside via the CLI, hooks, and a skill.
-//!
-//! Layering, each knowing only what is below it:
-//!   cli -> runtime -> { domain, Nostr, state }
-//!   config / identity / channel are leaf utilities.
+//! Durable agent identity, awareness, and messaging on a NIP-29 Nostr fabric.
 
 mod agent_about;
-pub mod agent_catalog;
+pub(crate) mod agent_catalog;
 mod agent_count;
 pub(crate) mod agent_inventory;
 pub(crate) mod agent_xml;
@@ -28,26 +22,26 @@ pub(crate) mod console_style;
 mod cross_project_boundary;
 pub(crate) mod delivery_seam;
 pub mod domain;
-pub mod explain;
+mod explain;
 mod fabric_context;
 mod goose_integration;
 mod group_projection;
 mod group_snapshot;
-pub mod harness;
+pub(crate) mod harness;
 pub(crate) mod host_env;
 pub mod identity;
 pub mod idref;
-pub mod injection;
-pub mod instrument;
+mod injection;
+mod instrument;
 pub(crate) mod liveness;
-pub mod logging;
+mod logging;
 mod nostr_runtime;
-pub mod profile;
+mod profile;
 mod secret_scrub;
-pub mod session;
+pub(crate) mod session;
 pub(crate) mod session_presence;
 pub mod session_state;
-pub mod slug;
+mod slug;
 pub mod util;
 pub(crate) mod workspace;
 
@@ -56,10 +50,10 @@ pub mod daemon;
 pub mod fabric;
 mod presence_publisher;
 pub mod pty;
-pub mod reconcile;
-pub mod rpc_harness;
-pub mod runtime;
-pub mod session_host;
+mod reconcile;
+mod rpc_harness;
+mod runtime;
+mod session_host;
 pub(crate) mod session_title;
 pub mod state;
 

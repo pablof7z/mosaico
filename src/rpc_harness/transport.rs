@@ -38,7 +38,6 @@ pub enum RpcError {
     Transport(std::io::Error),
     Protocol(RpcErrorObject),
     ChildExited,
-    Decode(serde_json::Error),
     Timeout,
 }
 
@@ -48,7 +47,6 @@ impl std::fmt::Display for RpcError {
             RpcError::Transport(e) => write!(f, "transport: {e}"),
             RpcError::Protocol(e) => write!(f, "rpc error {}: {}", e.code, e.message),
             RpcError::ChildExited => write!(f, "child harness exited before response"),
-            RpcError::Decode(e) => write!(f, "decode: {e}"),
             RpcError::Timeout => write!(f, "rpc timed out"),
         }
     }

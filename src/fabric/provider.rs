@@ -24,7 +24,7 @@ use crate::domain::DomainEvent;
 use crate::fabric::nip29::readiness::ChannelReadiness;
 use crate::fabric::nip29::view::Nip29ViewStore;
 use crate::fabric::nip29::wire::Nip29WireCodec;
-use crate::fabric::{NostrEventCodec, RawEnvelope};
+use crate::fabric::NostrEventCodec;
 use crate::nostr_runtime::NostrRuntime;
 use crate::state::Store;
 
@@ -90,8 +90,8 @@ impl Nip29Provider {
         self.wire.encode(event)
     }
 
-    pub fn decode(&self, envelope: &RawEnvelope) -> Option<DomainEvent> {
-        self.wire.decode(envelope)
+    pub fn decode(&self, event: &nostr::event::Event) -> Option<DomainEvent> {
+        self.wire.decode(event)
     }
 
     /// Wakes when the decoded relay-signed group state changes.

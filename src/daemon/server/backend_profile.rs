@@ -149,9 +149,8 @@ pub(in crate::daemon::server) fn backend_profile_snapshot(
 ) -> Result<BackendProfileSnapshot> {
     let management_pubkey = state.backend_pubkey();
     let workspaces = state.with_store(|store| managed_roots(store, &management_pubkey))?;
-    let bindings = state.with_store(|store| {
-        crate::daemon::workspace_path::WorkspacePathResolver::new(store).bindings()
-    })?;
+    let bindings =
+        state.with_store(|store| crate::workspace::WorkspacePathResolver::new(store).bindings())?;
     let catalog = state.agent_catalog();
     let installed_harnesses = state.installed_harnesses();
     let config = state.config();

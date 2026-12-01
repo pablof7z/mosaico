@@ -27,7 +27,7 @@ pub(crate) use presentation::{
 pub use reap::{
     reap_home_supervisors, reap_sessions_on_stop_enabled, ReapReport, REAP_SESSIONS_ON_STOP_ENV,
 };
-pub use supervisor::{run_supervisor, SupervisorArgs};
+pub use supervisor::{run_supervisor, SupervisorArgs, SupervisorEventSink};
 
 /// Explicit destructive executor used only by the daemon's termination
 /// authority after it has classified the caller's intent.

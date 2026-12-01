@@ -21,9 +21,9 @@ use owo_colors::OwoColorize;
 
 use args::InstallOpts;
 pub(super) use args::{setup, SetupArgs};
-pub(super) use config::{harnesses, hook_entries, host_for_harness, OPENCODE_PLUGIN_TS};
 #[cfg(test)]
-pub(super) use config::{PI_EXTENSION_FILES, PI_EXTENSION_TS, PI_TOOLS_TS};
+pub(super) use config::PI_EXTENSION_FILES;
+pub(super) use config::{harnesses, hook_entries, host_for_harness, OPENCODE_PLUGIN_TS};
 pub(super) use hooks::{is_installed, merge_hooks};
 pub(super) use io::{print_json_preview, read_json_or_default, write_json, write_text};
 use selection::{detected_list, preflight_selection, resolve_selection};

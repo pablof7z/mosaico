@@ -205,11 +205,7 @@ fn resolve_extension_session(
     if params.get("harness").and_then(|value| value.as_str()) != Some("pi") {
         anyhow::bail!("session delivery is available only to the Pi extension");
     }
-    let rec = resolve_session_inner(
-        state,
-        &CallerAnchor::from_params(params),
-        ResolveScope::Strict,
-    )?;
+    let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
     if rec.observed_harness != "pi" {
         anyhow::bail!("session delivery requires a Pi-native session");
     }

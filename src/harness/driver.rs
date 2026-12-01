@@ -22,7 +22,9 @@ pub struct HarnessDriver {
     /// Env the transport requires on the child (adapter wiring, hygiene).
     pub base_env: &'static [EnvDirective],
     pub resume: ResumeMechanism,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub steer: SteerPrimitive,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub turn: TurnModel,
     pub profile: ProfileMechanism,
 }
@@ -52,6 +54,7 @@ pub enum ResumeMechanism {
     /// Managed RPC: restart the child with `<flag> <id>` appended to argv.
     RpcSpawnFlag(&'static str),
     /// Not resumable.
+    #[cfg_attr(not(test), allow(dead_code))]
     None,
 }
 
@@ -288,6 +291,7 @@ pub fn lookup(harness: Harness, transport: Transport) -> Option<&'static Harness
 }
 
 /// All rows (for enumeration/tests).
+#[cfg(test)]
 pub fn all() -> &'static [HarnessDriver] {
     DRIVERS
 }

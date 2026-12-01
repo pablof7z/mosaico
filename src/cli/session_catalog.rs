@@ -134,7 +134,7 @@ pub(super) async fn run(action: SessionCatalogAction) -> Result<()> {
 
 fn current_workspace() -> Result<String> {
     let cwd = std::env::current_dir().context("reading current directory")?;
-    crate::daemon::workspace_path::channel_for_path_or_bail(&cwd)
+    crate::workspace::channel_for_path_or_bail(&cwd)
 }
 
 fn query(

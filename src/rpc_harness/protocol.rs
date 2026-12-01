@@ -83,6 +83,7 @@ pub struct RpcErrorObject {
 }
 
 /// Classify a decoded JSON value into an [`Inbound`].
+#[cfg(test)]
 pub fn classify(v: serde_json::Value) -> Inbound {
     classify_for(Dialect::Acp, v)
 }

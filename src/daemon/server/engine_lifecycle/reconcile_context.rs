@@ -15,7 +15,7 @@ pub(super) fn parent_hint(state: &DaemonState, session: &Session, channel: &str)
 
 pub(super) fn workspace(state: &DaemonState, session: &Session) -> Result<String> {
     state.with_store(|store| {
-        crate::daemon::workspace_path::WorkspacePathResolver::new(store).root_for_session(session)
+        crate::workspace::WorkspacePathResolver::new(store).root_for_session(session)
     })
 }
 

@@ -86,11 +86,11 @@ pub(super) fn bind_workspace(
     if work_root.is_empty() {
         return Ok(());
     }
-    let Some(root_path) = crate::daemon::workspace_path::root_path_for(cwd)? else {
+    let Some(root_path) = crate::workspace::root_path_for(cwd)? else {
         return Ok(());
     };
     state.with_store(|store| {
-        crate::daemon::workspace_path::WorkspacePathResolver::new(store).bind_root_path(
+        crate::workspace::WorkspacePathResolver::new(store).bind_root_path(
             work_root,
             &root_path,
             now_secs(),

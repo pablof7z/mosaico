@@ -10,23 +10,14 @@ pub(crate) mod group_management;
 pub mod nip29;
 pub mod provider;
 
-/// Raw envelope currently emitted by the Nostr delivery path.
-///
-/// This is intentionally not advertised as transport-neutral: current decoding
-/// is NIP-29-over-Nostr-specific. Future providers should own their native
-/// envelope type instead of making this enum a cross-fabric dumping ground.
-pub enum RawEnvelope {
-    Nostr(nostr::event::Event),
-}
-
-/// Encode/decode between `DomainEvent` and Nostr event envelopes.
+/// Encode/decode between `DomainEvent` and Nostr events.
 ///
 /// The return type is `nostr::event::EventBuilder`, so this boundary is explicitly
 /// Nostr-specific even when a concrete codec maps NIP-29 group semantics.
 pub trait NostrEventCodec {
     fn encode(&self, ev: &crate::domain::DomainEvent)
         -> anyhow::Result<nostr::event::EventBuilder>;
-    fn decode(&self, env: &RawEnvelope) -> Option<crate::domain::DomainEvent>;
+    fn decode(&self, event: &nostr::event::Event) -> Option<crate::domain::DomainEvent>;
 }
 
 // ── Product decode output ─────────────────────────────────────────────────────
@@ -42,15 +33,16 @@ pub struct ProductDecode {
 
 // ── Top-level dispatcher ──────────────────────────────────────────────────────
 
-/// Decode one Nostr runtime-delivered envelope for product side effects.
+/// Decode one Nostr runtime-delivered event for product side effects.
 ///
 /// Relay-derived state remains in Nostr runtime's delivered view. This function may read
 /// that view to enrich a display value, but it never persists a second copy.
-pub fn decode_product_event(env: &RawEnvelope, store: &crate::state::Store) -> ProductDecode {
+pub fn decode_product_event(
+    event: &nostr::event::Event,
+    store: &crate::state::Store,
+) -> ProductDecode {
     use crate::domain::DomainEvent;
     use crate::fabric::nip29::wire::Nip29WireCodec;
-
-    let RawEnvelope::Nostr(event) = env;
 
     // Group records are projected from the complete NIP-29 view, not decoded
     // into product events here.
@@ -59,7 +51,7 @@ pub fn decode_product_event(env: &RawEnvelope, store: &crate::state::Store) -> P
     }
 
     let codec = Nip29WireCodec;
-    let Some(de) = codec.decode(env) else {
+    let Some(de) = codec.decode(event) else {
         return ProductDecode::default();
     };
 
@@ -179,7 +171,7 @@ mod tests {
         store.install_test_relay_delivery(
             crate::state::TestRelayDelivery::new().events([relay_event(&ambient)]),
         );
-        decode_product_event(&RawEnvelope::Nostr(ambient.clone()), &store);
+        decode_product_event(&ambient, &store);
         assert!(store
             .peek_pending_for_pubkey(&receiver_pk)
             .unwrap()
@@ -202,7 +194,7 @@ mod tests {
             crate::state::TestRelayDelivery::new()
                 .events([relay_event(&ambient), relay_event(&mention)]),
         );
-        decode_product_event(&RawEnvelope::Nostr(mention.clone()), &store);
+        decode_product_event(&mention, &store);
         let receiver_rows = store.peek_pending_for_pubkey(&receiver_pk).unwrap();
         assert!(receiver_rows.is_empty());
         assert_eq!(
@@ -243,7 +235,7 @@ mod tests {
             crate::state::TestRelayDelivery::new()
                 .events([relay_event(&chat), relay_event(&reaction)]),
         );
-        let outcome = decode_product_event(&RawEnvelope::Nostr(reaction.clone()), &store);
+        let outcome = decode_product_event(&reaction, &store);
 
         // Passive: no tail, no wake, no inbox row, no recipient edge.
         assert!(outcome.tail.is_none(), "reaction emits no tail");
@@ -261,7 +253,7 @@ mod tests {
         assert_eq!(rows[0].target_body, "pushed the fix");
 
         // Decoding the same observed row again does not create product state.
-        decode_product_event(&RawEnvelope::Nostr(reaction), &store);
+        decode_product_event(&reaction, &store);
         let rows = store
             .reactions_on_authored_after(&author_pk, 0, 10)
             .unwrap();

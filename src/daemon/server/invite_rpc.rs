@@ -86,13 +86,13 @@ fn resolve_target_channel(state: &Arc<DaemonState>, p: &InviteParams) -> Result<
     };
     // Resolution below is global (not scoped to a caller workspace), but
     // invite still requires a resolvable caller context.
-    if resolve_session_inner(state, &anchor, ResolveScope::Strict).is_err() {
+    if resolve_session(state, &anchor).is_err() {
         let cwd = p
             .cwd
             .as_deref()
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        crate::daemon::workspace_path::channel_for_path(&cwd)
+        crate::workspace::channel_for_path(&cwd)
             .context("invite must run inside an agent session or channel directory")?;
     }
     absolute::require_full_path("channel", &p.channel)?;

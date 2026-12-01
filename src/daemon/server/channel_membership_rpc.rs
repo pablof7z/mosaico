@@ -12,12 +12,8 @@ pub(in crate::daemon::server) fn resolve_caller(
     params: &serde_json::Value,
     verb: &str,
 ) -> Result<crate::state::Session> {
-    resolve_session_inner(
-        state,
-        &CallerAnchor::from_params(params),
-        ResolveScope::Strict,
-    )
-    .with_context(|| format!("{verb} must be run from within a mosaico agent session"))
+    resolve_session(state, &CallerAnchor::from_params(params))
+        .with_context(|| format!("{verb} must be run from within a mosaico agent session"))
 }
 
 /// A channel argument must be a full absolute path (`#workspace/child`) — never

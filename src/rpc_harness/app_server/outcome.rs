@@ -35,7 +35,6 @@ pub enum TurnStartFailureKind {
 
 #[derive(Debug)]
 pub struct TurnStartFailure {
-    pub thread_id: String,
     pub turn_id: Option<String>,
     pub kind: TurnStartFailureKind,
     pub error: crate::rpc_harness::transport::RpcError,
@@ -48,24 +47,6 @@ impl std::fmt::Display for TurnStartFailure {
 }
 
 impl std::error::Error for TurnStartFailure {}
-
-impl TurnOutcome {
-    pub fn thread_id(&self) -> &str {
-        match self {
-            Self::Completed { thread_id, .. }
-            | Self::Failed { thread_id, .. }
-            | Self::Interrupted { thread_id, .. } => thread_id,
-        }
-    }
-
-    pub fn turn_id(&self) -> &str {
-        match self {
-            Self::Completed { turn_id, .. }
-            | Self::Failed { turn_id, .. }
-            | Self::Interrupted { turn_id, .. } => turn_id,
-        }
-    }
-}
 
 impl std::fmt::Display for TurnOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

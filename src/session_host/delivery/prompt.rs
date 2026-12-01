@@ -61,7 +61,10 @@ pub(crate) async fn render_inbox_rows(
     mut chat_rows: Vec<crate::state::InboxRow>,
 ) -> Result<Option<RenderedInboxPrompt>> {
     let now = now_secs();
-    let resolved_names = crate::profile::resolve_chat_labels(state, &mut chat_rows).await;
+    let provider = state.fabric_provider();
+    let store = state.store_arc();
+    let resolved_names =
+        crate::profile::resolve_chat_labels(&store, &provider, &mut chat_rows).await;
 
     let whitelisted = state.whitelisted_pubkeys().to_vec();
     let chat_ids: Vec<String> = chat_rows.iter().map(|row| row.event_id.clone()).collect();

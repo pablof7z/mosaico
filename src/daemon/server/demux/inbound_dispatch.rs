@@ -31,8 +31,7 @@ fn prepare(state: &Arc<DaemonState>, event: &Event, first_arrival: bool) -> Prep
         from = %crate::util::pubkey_short(&event.pubkey.to_hex()),
         "incoming event"
     );
-    let env = crate::fabric::RawEnvelope::Nostr(event.clone());
-    let decoded = state.with_store(|s| state.provider().decode_product_event(&env, s));
+    let decoded = state.with_store(|s| state.provider().decode_product_event(event, s));
     Prepared {
         decoded,
         now: now_secs(),

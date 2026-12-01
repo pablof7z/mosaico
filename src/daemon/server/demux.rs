@@ -87,10 +87,7 @@ fn apply_current_status(
     hosted: &[String],
     current: &mut BTreeSet<(String, String)>,
 ) {
-    let Some(DomainEvent::Status(status)) = state
-        .provider()
-        .decode(&crate::fabric::RawEnvelope::Nostr(event.clone()))
-    else {
+    let Some(DomainEvent::Status(status)) = state.provider().decode(event) else {
         return;
     };
     for channel in &status.channels {

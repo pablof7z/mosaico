@@ -35,7 +35,7 @@ pub(crate) fn capture_inputs(
     let current_workspace = store
         .get_channel(input.scope)?
         .and_then(|_| {
-            crate::daemon::workspace_path::WorkspacePathResolver::new(store)
+            crate::workspace::WorkspacePathResolver::new(store)
                 .root_for_channel(input.scope)
                 .ok()
         })

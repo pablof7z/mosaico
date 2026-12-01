@@ -18,9 +18,9 @@ pub(super) struct ClientSet {
 
 pub(super) type Clients = Arc<Mutex<ClientSet>>;
 
-pub(super) fn new(pty_id: String) -> Clients {
+pub(super) fn new(pty_id: String, on_presentation: super::PresentationCallback) -> Clients {
     new_with_callback(Arc::new(move |presentation| {
-        notify_daemon(pty_id.clone(), presentation);
+        on_presentation(pty_id.clone(), presentation);
     }))
 }
 
@@ -145,32 +145,6 @@ fn new_with_callback(on_change: ChangeCallback) -> Clients {
         changed_at: crate::util::now_secs(),
         on_change,
     }))
-}
-
-fn notify_daemon(pty_id: String, presentation: PresentationSnapshot) {
-    std::thread::spawn(move || {
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            return;
-        };
-        runtime.block_on(async move {
-            let Ok(mut client) = crate::daemon::client::Client::connect_running().await else {
-                return;
-            };
-            client
-                .call(
-                    "pty_presentation_changed",
-                    serde_json::json!({
-                        "pty_id": pty_id,
-                        "presentation": presentation,
-                    }),
-                )
-                .await
-                .ok();
-        });
-    });
 }
 
 #[cfg(test)]

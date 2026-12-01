@@ -134,6 +134,9 @@ impl DaemonState {
     pub(crate) fn fabric_provider(&self) -> Arc<Nip29Provider> {
         self.provider()
     }
+    pub(crate) fn store_arc(&self) -> Arc<Mutex<Store>> {
+        self.store.clone()
+    }
     fn hosted_pubkeys(&self) -> Vec<String> {
         self.runtime
             .hosted
@@ -211,7 +214,7 @@ use lifecycle::{write_json, ClientGuard, InitProgress};
 use my_session::{rpc_my_session, rpc_my_session_status};
 use profile_retirement::retire_reclaimed_profile;
 use profile_rpc::{resolve_backend_pubkey, resolve_channel_member_pubkey_hex, resolve_pubkey_hex};
-use resolution::{resolve_session, resolve_session_inner, CallerAnchor, ResolveScope};
+use resolution::{resolve_session, CallerAnchor};
 use session_end::{rpc_session_end, rpc_session_kill};
 use session_pty_wrap::rpc_session_pty_wrap;
 pub(crate) use session_signing::{

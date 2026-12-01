@@ -20,6 +20,12 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod path;
+pub(crate) use path::{
+    channel_for_path, channel_for_path_optional, channel_for_path_or_bail,
+    channel_for_path_or_unscoped, root_path_for, WorkspacePathResolver,
+};
+
 /// Error returned by [`resolve`]. Carries the working directory that had no
 /// resolvable workspace, so callers can format a helpful message.
 #[derive(Debug)]

@@ -12,26 +12,33 @@
 //! instead of a raw pubkey: their slug never rides the wire, so the only way to
 //! learn it is their `kind:0`.
 
-use crate::daemon::server::DaemonState;
+use crate::fabric::provider::Nip29Provider;
 use crate::state::Store;
 use crate::util::pubkey_short;
 use nostr::key::PublicKey;
 use nostr::nips::nip19::FromBech32;
 use nostr::nips::nip19::Nip19Profile;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Resolve `pubkey` from the current view or one bounded exact-author SDK read.
-pub async fn resolve_name(state: &Arc<DaemonState>, pubkey: &str) -> Option<String> {
-    if let Some(name) = state
-        .with_store(|store| store.get_profile(pubkey).ok().flatten())
+pub async fn resolve_name(
+    store: &Arc<Mutex<Store>>,
+    provider: &Arc<Nip29Provider>,
+    pubkey: &str,
+) -> Option<String> {
+    if let Some(name) = store
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get_profile(pubkey)
+        .ok()
+        .flatten()
         .and_then(|profile| (!profile.name.is_empty()).then_some(profile.name))
     {
         return Some(name);
     }
 
-    state
-        .fabric_provider()
+    provider
         .fetch_profile(pubkey)
         .await
         .map(|profile| profile.agent.slug)
@@ -40,12 +47,13 @@ pub async fn resolve_name(state: &Arc<DaemonState>, pubkey: &str) -> Option<Stri
 
 /// Resolve a batch without relying on a write-through presentation cache.
 pub async fn resolve_names(
-    state: &Arc<DaemonState>,
+    store: &Arc<Mutex<Store>>,
+    provider: &Arc<Nip29Provider>,
     pubkeys: &[String],
 ) -> BTreeMap<String, String> {
     let mut names = BTreeMap::new();
     for pk in pubkeys {
-        if let Some(name) = resolve_name(state, pk).await {
+        if let Some(name) = resolve_name(store, provider, pk).await {
             names.insert(pk.clone(), name);
         }
     }
@@ -62,7 +70,8 @@ pub async fn resolve_names(
 /// for sender rendering and carried into body rewriting instead of relying on a
 /// write-through side effect.
 pub async fn resolve_chat_labels(
-    state: &Arc<DaemonState>,
+    store: &Arc<Mutex<Store>>,
+    provider: &Arc<Nip29Provider>,
     rows: &mut [crate::state::InboxRow],
 ) -> BTreeMap<String, String> {
     let mut pubkeys: Vec<String> = Vec::new();
@@ -72,13 +81,12 @@ pub async fn resolve_chat_labels(
     }
     pubkeys.sort();
     pubkeys.dedup();
-    let names = resolve_names(state, &pubkeys).await;
+    let names = resolve_names(store, provider, &pubkeys).await;
 
-    state.with_store(|s| {
-        for row in rows.iter_mut() {
-            row.body = rewrite_body_mentions_with_names(s, &row.body, &names);
-        }
-    });
+    let guard = store.lock().unwrap_or_else(|poison| poison.into_inner());
+    for row in rows.iter_mut() {
+        row.body = rewrite_body_mentions_with_names(&guard, &row.body, &names);
+    }
     names
 }
 

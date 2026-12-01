@@ -61,8 +61,9 @@ pub(super) async fn rpc(
         .iter()
         .map(|interaction| interaction.pubkey.clone())
         .collect::<Vec<_>>();
-    let names = crate::profile::resolve_names(state, &peer_pubkeys).await;
-    let self_name = match crate::profile::resolve_name(state, &rec.pubkey).await {
+    let provider = state.fabric_provider();
+    let names = crate::profile::resolve_names(&state.store, &provider, &peer_pubkeys).await;
+    let self_name = match crate::profile::resolve_name(&state.store, &provider, &rec.pubkey).await {
         Some(name) => name,
         None => state.session_instance(&rec)?.display_slug(),
     };

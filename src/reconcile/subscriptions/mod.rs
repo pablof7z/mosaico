@@ -36,11 +36,6 @@ pub enum SubscriptionSpec {
         groups: BTreeSet<String>,
         kinds: BTreeSet<u16>,
     },
-    /// Events of these kinds referencing one event id in an `e` tag.
-    References {
-        event_id: String,
-        kinds: BTreeSet<u16>,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +117,7 @@ impl SubscriptionReconciler {
 
     /// A channel is covered when the broad `#h` observation's group set
     /// currently includes it.
+    #[cfg(test)]
     pub fn covers_channel(&self, channel: &str) -> bool {
         self.applied_h_groups
             .as_ref()
