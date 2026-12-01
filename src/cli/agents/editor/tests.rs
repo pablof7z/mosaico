@@ -19,7 +19,7 @@ fn canonical_harness_choices_include_pi() {
 fn native_profile_is_not_saved_as_generic_profile() {
     let row = AgentRow {
         slug: "reviewer".into(),
-        agent_slug: "reviewer".into(),
+
         description: String::new(),
         harness: Harness::ClaudeCode,
         profile: None,
@@ -27,6 +27,8 @@ fn native_profile_is_not_saved_as_generic_profile() {
         per_session_key: None,
         kind: AgentKind::NativeProfile,
         native_profile: None,
+        native_harnesses: Vec::new(),
+        require_native_profile: false,
     };
-    assert_eq!(profile_for_save(&row), None);
+    assert_eq!(profile_for_save(&row, Harness::ClaudeCode), None);
 }

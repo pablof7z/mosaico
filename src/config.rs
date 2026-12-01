@@ -63,6 +63,7 @@ pub struct Config {
     /// uses that root instead of minting a room.
     /// When `true`, per-session rooms are enabled (mint a per-session room).
     pub per_session_rooms: bool,
+    pub(crate) harness_order: Vec<crate::session::Harness>,
     /// Cooperative guardrails for explicit structured file-tool paths.
     pub cross_project_boundary: CrossProjectBoundary,
     /// Public agent slugs excluded from Mosaico's available agent inventory.
@@ -152,6 +153,7 @@ impl Config {
             user_nsec: raw.user_nsec,
             mosaico_private_key: raw.mosaico_private_key,
             per_session_rooms: raw.per_session_rooms,
+            harness_order: raw.agents.harness_order()?,
             cross_project_boundary: raw.agents.behavior.cross_project_boundary,
             blacklisted_agents: blacklist::normalize(raw.agents.blacklist),
             attachment_receive_directory,

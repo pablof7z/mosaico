@@ -160,3 +160,34 @@ fn missing_driver_pair_fails() {
     )
     .is_err());
 }
+
+#[test]
+fn pi_native_agent_directory_is_applied_to_both_transports() {
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("writer");
+    for transport in [Transport::Pty, Transport::PiRpc] {
+        assert!(supports_native_agent(Harness::Pi, transport));
+        let mut resolved = resolve_with(
+            &PresetsConfig::default(),
+            Harness::Pi,
+            transport,
+            None,
+            None,
+            scratch.path(),
+        )
+        .unwrap();
+        apply_native_agent(
+            &mut resolved,
+            &crate::agent_catalog::NativeAgentActivation::PiAgentDir(profile.clone()),
+            scratch.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.profile.extra_env,
+            [(
+                "PI_CODING_AGENT_DIR".into(),
+                profile.to_str().unwrap().into()
+            )]
+        );
+    }
+}

@@ -78,6 +78,7 @@ async fn resume_session_record(
         request.intent,
         Some(&catalog),
         Some(std::path::Path::new(&abs_path)),
+        Some(rec.admitted_preset.as_str()).filter(|preset| !preset.is_empty()),
     )?;
     let identity = resume_identity(state, rec, harness.as_str())?;
     let preset = source.preset.clone();

@@ -38,6 +38,7 @@ fn structured_save_changes_harness_and_preset() {
             profile: None,
             preset: Some("unrestricted".into()),
             per_session_key: Some(true),
+            require_native_profile: false,
             byline: Some(Some("Reviews changes".into())),
         },
         2,

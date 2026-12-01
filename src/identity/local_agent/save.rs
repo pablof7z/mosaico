@@ -17,6 +17,7 @@ pub struct LocalAgentUpdate {
     pub profile: Option<String>,
     pub preset: Option<String>,
     pub per_session_key: Option<bool>,
+    pub require_native_profile: bool,
     pub byline: Option<Option<String>>,
 }
 
@@ -34,6 +35,10 @@ pub fn save_local_agent(
     validate_slug(slug)?;
     let harness = super::super::validate_harness(&update.harness)?;
     let profile = normalize_optional_config_name("profile", update.profile.as_deref())?;
+    anyhow::ensure!(
+        !update.require_native_profile || profile.is_none(),
+        "a native agent binding cannot also set a named harness profile"
+    );
     let preset = normalize_optional_config_name("preset", update.preset.as_deref())?;
     let path = key_path(mosaico_home, slug);
     if path.exists() {
@@ -41,6 +46,7 @@ pub fn save_local_agent(
         stored.identity_keys()?;
         stored.harness = harness;
         stored.profile = profile;
+        stored.require_native_profile = update.require_native_profile;
         stored.preset = preset;
         if let Some(byline) = update.byline {
             stored.byline = normalize_byline(byline);
@@ -60,6 +66,7 @@ pub fn save_local_agent(
         per_session_key: update.per_session_key.unwrap_or(true),
         harness,
         profile,
+        require_native_profile: update.require_native_profile,
         preset,
     };
     let target_per_session_key = stored.per_session_key;

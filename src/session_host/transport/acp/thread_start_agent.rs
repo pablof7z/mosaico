@@ -11,7 +11,9 @@ pub(super) struct ThreadStartAgent<'a> {
 fn resolve(activation: Option<&NativeAgentActivation>) -> Result<ThreadStartAgent<'_>> {
     let agent = match activation {
         Some(NativeAgentActivation::CodexRoot(agent)) => Some(agent),
-        Some(NativeAgentActivation::NativeSelector { .. }) => {
+        Some(
+            NativeAgentActivation::NativeSelector { .. } | NativeAgentActivation::PiAgentDir(_),
+        ) => {
             anyhow::bail!("app-server native activation requires a Codex custom agent")
         }
         None => None,

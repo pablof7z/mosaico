@@ -71,10 +71,29 @@ The ownership boundary is:
   profile from the same harness.
 - [ ] Implement native profile activation for every transport that supports it.
 - [ ] Do not advertise a profile through a transport that cannot activate it.
-- [ ] Keep an unbound role ambiguous when multiple harnesses provide it; never
-  silently choose a harness.
+- [ ] Advertise one slug for a role supplied by several harnesses. Honor saved
+  bindings and the configured automatic harness order.
 - [ ] Test automatic discovery, inventory presentation, selection, launch, and
   resume with a native profile.
+
+### Harness selection for shared roles
+
+A role such as `chief` has one entry. Mosaico chooses from the installed
+harnesses that provide the role in the current workspace, ordering canonical
+harness names alphabetically. In the Mosaico instance's `config.json`, set
+`agents.harnessOrder` to move selected harnesses to the front:
+
+```json
+{
+  "agents": {
+    "harnessOrder": ["codex", "claude-code", "pi"]
+  }
+}
+```
+
+Omitted harnesses follow alphabetically. An empty list uses alphabetical order
+for every harness. Duplicate or unknown names are configuration errors. Edit a
+role with Ctrl+E to save a harness binding that takes precedence over this order.
 
 ## Package the runtime
 

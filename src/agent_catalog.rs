@@ -136,11 +136,11 @@ impl AgentCatalog {
         }
 
         let mut grouped = BTreeMap::<String, Vec<NativeAgentProfile>>::new();
-        for profile in selected.into_values() {
+        for profile in selected.values() {
             grouped
-                .entry(profile.slug.clone())
+                .entry(role_slug(profile, &selected).to_string())
                 .or_default()
-                .push(profile);
+                .push(profile.clone());
         }
         grouped
             .into_iter()
@@ -179,7 +179,15 @@ impl AgentCatalog {
         let capability = self
             .capabilities(workspace)
             .into_iter()
-            .find(|candidate| candidate.slug == slug)
+            .find(|candidate| {
+                candidate.slug == slug
+                    || preferred_harness.is_some_and(|harness| {
+                        candidate
+                            .profiles
+                            .iter()
+                            .any(|profile| profile.harness == harness && profile.slug == slug)
+                    })
+            })
             .with_context(|| format!("no installed harness agent named {slug:?}"))?;
         if let Some(harness) = preferred_harness {
             return capability
@@ -206,6 +214,23 @@ impl AgentCatalog {
             "installed agent {slug:?} is provided by multiple harnesses ({harnesses}); configure an explicit harness binding"
         )
     }
+}
+
+fn role_slug<'a>(
+    profile: &'a NativeAgentProfile,
+    selected: &BTreeMap<(String, String), NativeAgentProfile>,
+) -> &'a str {
+    if profile.harness == Harness::Pi {
+        if let Some(base) = profile.slug.strip_suffix("-pi") {
+            if selected
+                .values()
+                .any(|other| other.harness != Harness::Pi && other.slug == base)
+            {
+                return base;
+            }
+        }
+    }
+    &profile.slug
 }
 
 impl NativeAgentProfile {

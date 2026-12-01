@@ -68,10 +68,11 @@ fn inventory_projects_pi_profiles_as_launchable_pi_agents() {
         &catalog,
         None,
         &std::collections::BTreeSet::new(),
+        &[],
     );
 
     let agent = inventory.find("architect-pi").expect("pi profile agent");
-    assert_eq!(agent.agent_slug, "architect-pi");
+    assert_eq!(agent.slug, "architect-pi");
     assert_eq!(agent.harness, Harness::Pi);
     assert!(matches!(
         agent.source,

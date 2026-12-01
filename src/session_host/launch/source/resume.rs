@@ -13,22 +13,30 @@ pub(in crate::session_host::launch) fn resolve_harness_source_with_catalog(
     intent: LaunchIntent,
     catalog: Option<&crate::agent_catalog::AgentCatalog>,
     workspace: Option<&std::path::Path>,
+    admitted_preset: Option<&str>,
 ) -> Result<ResolvedSource> {
     let home = crate::config::mosaico_home();
     let (profile, preset) = if crate::identity::is_configured(&home, slug) {
         let config = crate::identity::agent_launch_config(&home, slug)?;
-        anyhow::ensure!(
-            config.harness == harness.as_str(),
-            "agent {slug:?} is configured for harness {:?}, not {}",
-            config.harness,
-            harness.as_str()
-        );
-        (config.profile, config.preset)
+        if config.harness == harness.as_str() {
+            (config.profile, config.preset)
+        } else {
+            (None, admitted_preset.map(str::to_string))
+        }
     } else {
-        (None, None)
+        (None, admitted_preset.map(str::to_string))
     };
     let native_profile = if profile.is_none() && slug != harness.agent_slug() {
-        catalog.and_then(|cat| cat.resolve(slug, workspace, Some(harness)).ok())
+        catalog.and_then(|cat| {
+            let profile = cat.resolve(slug, workspace, Some(harness));
+            if harness == crate::session::Harness::Pi {
+                profile
+                    .or_else(|_| cat.resolve(&format!("{slug}-pi"), workspace, Some(harness)))
+                    .ok()
+            } else {
+                profile.ok()
+            }
+        })
     } else {
         None
     };

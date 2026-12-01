@@ -44,7 +44,6 @@ fn pending_delete_confirm_only_accepts_y_or_d_and_esc_cancels() {
 fn agent_with_harness(slug: &str, harness: Harness, kind: AgentKind) -> HomeChoice {
     HomeChoice::Agent(AgentRow {
         slug: slug.into(),
-        agent_slug: slug.into(),
         description: format!("Use {slug} for work"),
         harness,
         profile: None,
@@ -52,6 +51,8 @@ fn agent_with_harness(slug: &str, harness: Harness, kind: AgentKind) -> HomeChoi
         per_session_key: None,
         kind,
         native_profile: None,
+        native_harnesses: Vec::new(),
+        require_native_profile: false,
     })
 }
 

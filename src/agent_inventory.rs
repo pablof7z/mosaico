@@ -17,10 +17,10 @@ pub(crate) enum AgentSource {
         preset: Option<String>,
         per_session_key: bool,
         native_profile: Option<NativeAgentProfile>,
+        require_native_profile: bool,
     },
     DetectedProfile {
         profile: NativeAgentProfile,
-        persist_binding: bool,
     },
     DetectedHarness,
 }
@@ -28,14 +28,14 @@ pub(crate) enum AgentSource {
 /// The canonical daemon-owned representation of a launchable agent.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Agent {
-    /// Public selector. Cross-harness native conflicts carry a harness suffix.
+    /// Public selector for the logical agent.
     pub(crate) slug: String,
-    /// Canonical agent/profile name stored in sessions and explicit bindings.
-    pub(crate) agent_slug: String,
+
     pub(crate) harness: Harness,
     pub(crate) use_criteria: String,
     pub(crate) available_since: u64,
     pub(crate) source: AgentSource,
+    pub(crate) native_harnesses: Vec<Harness>,
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -51,86 +51,96 @@ impl AgentInventory {
         catalog: &AgentCatalog,
         workspace: Option<&Path>,
         blacklist: &BTreeSet<String>,
+        harness_order: &[Harness],
     ) -> Self {
         let mut inventory = Self::default();
-        let mut configured = BTreeMap::new();
-        let entries = crate::identity::keystore_entries(mosaico_home);
-        let created = entries
-            .iter()
-            .map(|entry| (entry.slug.clone(), entry.created_at))
+        let mut capabilities = catalog
+            .capabilities(workspace)
+            .into_iter()
+            .map(|capability| {
+                let mut profiles = capability.profiles;
+                profiles.retain(|profile| installed_harnesses.contains(&profile.harness));
+                profiles.sort_by_key(|profile| {
+                    let harness = profile.harness;
+                    let priority = harness_order.iter().position(|choice| *choice == harness);
+                    (priority.unwrap_or(harness_order.len()), harness.as_str())
+                });
+                (capability.slug, profiles)
+            })
             .collect::<BTreeMap<_, _>>();
-        let capabilities = catalog.capabilities(workspace);
 
-        for agent in entries {
+        for agent in crate::identity::keystore_entries(mosaico_home) {
             let harness = Harness::from_str(&agent.harness);
-            // A configured slug may be a sanitized form of the native
-            // profile's free-text name (see `crate::slug::slugify`), so fall
-            // back to a sanitized comparison when the exact one misses.
-            let native_profile = capabilities
-                .iter()
-                .flat_map(|capability| capability.profiles.iter())
-                .find(|profile| {
-                    profile.harness == harness
-                        && (profile.slug == agent.slug
-                            || crate::slug::slugify(&profile.slug) == agent.slug)
+            let profiles = capabilities
+                .remove(&agent.slug)
+                .or_else(|| {
+                    let native_slug = capabilities
+                        .keys()
+                        .find(|slug| crate::slug::slugify(slug) == agent.slug)?
+                        .clone();
+                    capabilities.remove(&native_slug)
                 })
-                .cloned();
+                .unwrap_or_default();
+            let mut profiles = profiles;
+            if profiles.is_empty() && agent.require_native_profile {
+                let pi_slug = format!("{}-pi", agent.slug);
+                if capabilities.get(&pi_slug).is_some_and(|profiles| {
+                    profiles
+                        .iter()
+                        .all(|profile| profile.harness == Harness::Pi)
+                }) {
+                    profiles = capabilities.remove(&pi_slug).unwrap_or_default();
+                }
+            }
+            let native_harnesses = profiles.iter().map(|profile| profile.harness).collect();
+            let native_profile = profiles
+                .into_iter()
+                .find(|profile| profile.harness == harness);
             let use_criteria = agent
                 .byline
-                .filter(|value| !value.trim().is_empty())
                 .or_else(|| {
                     native_profile
                         .as_ref()
                         .map(|profile| profile.use_criteria.clone())
                 })
                 .unwrap_or_default();
-            configured.insert(agent.slug.clone(), harness);
             inventory.agents.push(Agent {
-                slug: agent.slug.clone(),
-                agent_slug: agent.slug.clone(),
+                slug: agent.slug,
+
                 harness,
                 use_criteria,
-                available_since: created.get(&agent.slug).copied().unwrap_or(0),
+                available_since: agent.created_at,
                 source: AgentSource::Durable {
                     pubkey: agent.pubkey,
                     profile: agent.profile,
                     preset: agent.preset,
                     per_session_key: agent.per_session_key,
                     native_profile,
+                    require_native_profile: agent.require_native_profile,
                 },
+                native_harnesses,
             });
         }
 
-        for capability in capabilities {
-            let configured_harness = configured
-                .get(&capability.slug)
-                .or_else(|| configured.get(&crate::slug::slugify(&capability.slug)))
-                .copied();
-            let profiles = capability
-                .profiles
-                .into_iter()
-                .filter(|profile| installed_harnesses.contains(&profile.harness))
-                .filter(|profile| configured_harness != Some(profile.harness))
-                .collect::<Vec<_>>();
-            let conflicted = configured_harness.is_some() || profiles.len() > 1;
-            for profile in profiles {
-                let slug = if conflicted {
-                    format!("{}-{}", capability.slug, profile.harness.agent_slug())
-                } else {
-                    capability.slug.clone()
-                };
-                inventory.agents.push(Agent {
-                    slug,
-                    agent_slug: capability.slug.clone(),
-                    harness: profile.harness,
-                    use_criteria: profile.use_criteria.clone(),
-                    available_since: capability.available_since,
-                    source: AgentSource::DetectedProfile {
-                        profile,
-                        persist_binding: conflicted,
-                    },
-                });
-            }
+        for (slug, profiles) in capabilities {
+            let native_harnesses = profiles.iter().map(|profile| profile.harness).collect();
+            let available_since = profiles
+                .iter()
+                .map(|profile| profile.modified_at)
+                .min()
+                .unwrap_or(0);
+            let Some(profile) = profiles.into_iter().next() else {
+                continue;
+            };
+            inventory.agents.push(Agent {
+                slug,
+
+                harness: profile.harness,
+                use_criteria: profile.use_criteria.clone(),
+                available_since,
+                source: AgentSource::DetectedProfile { profile },
+                native_harnesses,
+            });
         }
         inventory.add_generic_agents(installed_harnesses);
         if !blacklist.is_empty() {
@@ -160,22 +170,6 @@ impl AgentInventory {
         })
     }
 
-    pub(crate) fn profile_choices(&self, slug: &str) -> Vec<&Agent> {
-        self.agents
-            .iter()
-            .filter(|agent| {
-                agent.agent_slug == slug
-                    && matches!(
-                        agent.source,
-                        AgentSource::DetectedProfile {
-                            persist_binding: true,
-                            ..
-                        }
-                    )
-            })
-            .collect()
-    }
-
     fn add_generic_agents(&mut self, installed: &[Harness]) {
         for harness in installed {
             let slug = harness.agent_slug();
@@ -184,11 +178,12 @@ impl AgentInventory {
             }
             self.agents.push(Agent {
                 slug: slug.to_string(),
-                agent_slug: slug.to_string(),
+
                 harness: *harness,
                 use_criteria: String::new(),
                 available_since: 0,
                 source: AgentSource::DetectedHarness,
+                native_harnesses: Vec::new(),
             });
         }
     }

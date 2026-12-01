@@ -16,6 +16,8 @@ struct AgentSaveParams {
     preset: Option<String>,
     #[serde(default)]
     per_session_key: Option<bool>,
+    #[serde(default)]
+    require_native_profile: bool,
 }
 
 pub(super) fn rpc_agent_save(
@@ -33,6 +35,7 @@ pub(super) fn rpc_agent_save(
                 profile: params.profile,
                 preset: params.preset,
                 per_session_key: params.per_session_key,
+                require_native_profile: params.require_native_profile,
                 byline: None,
             },
             crate::util::now_secs(),

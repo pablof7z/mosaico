@@ -49,16 +49,16 @@ canonical `WhoAggregation` read so their state and capability rules cannot drift
 ### `agent_inventory`
 ```jsonc
 params: {"cwd": "/path"|null}
-result: {"agents": [{"slug": "…", "agent_slug": "…", "harness": "…",
+result: {"agents": [{"slug": "…", "harness": "…", "native_harnesses": ["…", …],
                      "use_criteria": "…", "available_since": N,
                      "source": {…}}, …],
          "failures": ["…", …]}
 ```
 Daemon-owned projection of durable keystore agents and detected native/PATH
-capabilities, excluding any public slug listed in `config.json`
-`agents.blacklist`. CLI listing and launch selection consume this RPC and never
-scan the keystore, harness configuration, or native profile directories
-themselves.
+capabilities. Each role has one row with its selected harness and the installed
+native implementations for the requested workspace. The daemon excludes public
+slugs listed in `config.json` under `agents.blacklist`. CLI listing and launch
+selection consume this RPC.
 
 ### `agent_blacklist`
 ```jsonc
@@ -70,7 +70,7 @@ valid public agent slugs (`[A-Za-z0-9._-]`); unknown or wrongly typed fields are
 rejected. Atomically merges the slugs into `config.json` under
 `agents.blacklist` (sorted and deduplicated, preserving all unrelated fields),
 synchronously updates the daemon's live config snapshot before returning, and
-schedules a backend profile refresh when `added > 0`. Existing agent files on
+schedules a backend profile refresh when the live blacklist changes. Existing agent files on
 disk and live/resumable sessions are left untouched. To restore a blacklisted
 agent, remove its slug from `agents.blacklist` in `config.json` (live-reloaded
 by the daemon).
@@ -78,11 +78,14 @@ by the daemon).
 ### `agent_save`
 ```jsonc
 params: {"slug": "…", "harness": "…",
-         "profile": "…"|null, "per_session_key": bool|null}
+         "profile": "…"|null, "preset": "…"|null, "per_session_key": bool|null,
+         "require_native_profile": bool}
 result: {"created": bool, "slug": "…", "harness": "…"}
 ```
 Strict daemon-owned create/update. `slug` and `harness` are required; optional
-`profile` and `per_session_key` treat omission as null. Unknown or wrongly typed
+`profile`, `preset`, and `per_session_key` treat omission as null.
+`require_native_profile` defaults to false. When true, launching the role
+requires a discovered profile for the saved harness. Unknown or wrongly typed
 fields are rejected. Slugs accept `[A-Za-z0-9._-]`; harness/profile names are
 trimmed and non-empty. Null profile clears it; null `per_session_key` preserves
 existing identity mode and defaults new agents to per-session. `created`
@@ -239,7 +242,7 @@ fifth presence state.
 Sends keystrokes or text to a portable PTY session.
 
 ### `pty_spawn`
-Spawns a configured agent or an unambiguous logical native/generic provider.
+Spawns a logical agent using its configured harness or the daemon's harness order.
 This interactive boundary selects PTY transport and may optionally pre-load a
 message. The RPC accepts no argv, command, harness, preset, or transport
 override. Its response confirms the session is registered and ready;

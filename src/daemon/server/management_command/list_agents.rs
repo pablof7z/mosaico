@@ -46,7 +46,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lists_bare_harnesses_and_expanded_profile_conflicts() {
+    async fn lists_bare_harnesses_and_one_entry_per_role() {
         let root = tempfile::tempdir().unwrap();
         let mosaico_home = root.path().join("mosaico");
         let codex_home = root.path().join(".codex");
@@ -78,13 +78,7 @@ mod tests {
 
         let listed = list_agents(&state).unwrap();
 
-        for slug in [
-            "- claude",
-            "- codex",
-            "- opencode",
-            "- writer-claude",
-            "- writer-codex",
-        ] {
+        for slug in ["- claude", "- codex", "- opencode", "- writer: Writes"] {
             assert!(listed.contains(slug), "missing {slug:?} in {listed}");
         }
         assert!(!listed.contains("available"), "{listed}");

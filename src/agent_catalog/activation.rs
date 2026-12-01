@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 pub enum NativeAgentActivation {
     NativeSelector { name: String },
     CodexRoot(CodexRootConfig),
+    PiAgentDir(std::path::PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,7 +29,8 @@ pub(super) fn load(profile: &NativeAgentProfile) -> Result<NativeAgentActivation
                 native_selector_name(profile)
             },
         }),
-        Harness::Grok | Harness::Goose | Harness::Pi | Harness::Unknown => {
+        Harness::Pi => Ok(NativeAgentActivation::PiAgentDir(profile.path.clone())),
+        Harness::Grok | Harness::Goose | Harness::Unknown => {
             anyhow::bail!(
                 "{} has no native agent activation",
                 profile.harness.as_str()

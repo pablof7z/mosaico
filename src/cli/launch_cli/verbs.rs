@@ -1,5 +1,5 @@
 use super::args::LaunchRequest;
-use super::selection::resolve_fresh_agent;
+use super::selection::validate_fresh_agent;
 use anyhow::{Context as _, Result};
 
 // ── launch ───────────────────────────────────────────────────────────────────
@@ -21,8 +21,8 @@ pub(in crate::cli) async fn launch(request: LaunchRequest) -> Result<()> {
     } = request;
     let cwd = std::env::current_dir().unwrap_or_default();
     super::durable_key::ensure_ready(&requested_agent).await?;
-    let selection = resolve_fresh_agent(&requested_agent, &cwd).await?;
-    let agent = selection.slug;
+    let agent = requested_agent;
+    validate_fresh_agent(&agent, &cwd).await?;
     let root = crate::daemon::workspace_path::channel_for_path_optional(&cwd)?;
     let channel = resolve_launch_channel(root.as_deref(), &agent, channel).await?;
     super::fresh::launch(super::fresh::FreshLaunchRequest {

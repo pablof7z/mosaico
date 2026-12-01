@@ -31,13 +31,13 @@ pub(super) async fn fetch(now: u64) -> Result<AgentUsageMap> {
 
 pub(super) fn ordered_rows(mut rows: Vec<AgentRow>, usage: &AgentUsageMap) -> Vec<AgentRow> {
     rows.sort_by(|left, right| {
-        usage_for(usage, &right.agent_slug)
+        usage_for(usage, &right.slug)
             .recent_uses
-            .cmp(&usage_for(usage, &left.agent_slug).recent_uses)
+            .cmp(&usage_for(usage, &left.slug).recent_uses)
             .then_with(|| {
-                usage_for(usage, &right.agent_slug)
+                usage_for(usage, &right.slug)
                     .last_used
-                    .cmp(&usage_for(usage, &left.agent_slug).last_used)
+                    .cmp(&usage_for(usage, &left.slug).last_used)
             })
             .then_with(|| source_rank(left.kind).cmp(&source_rank(right.kind)))
             .then_with(|| left.slug.to_lowercase().cmp(&right.slug.to_lowercase()))
@@ -67,10 +67,9 @@ mod tests {
     use super::*;
     use crate::session::Harness;
 
-    fn row(slug: &str, agent_slug: &str, kind: AgentKind) -> AgentRow {
+    fn row(slug: &str, kind: AgentKind) -> AgentRow {
         AgentRow {
             slug: slug.into(),
-            agent_slug: agent_slug.into(),
             description: String::new(),
             harness: Harness::Codex,
             profile: None,
@@ -78,6 +77,8 @@ mod tests {
             per_session_key: None,
             kind,
             native_profile: None,
+            native_harnesses: Vec::new(),
+            require_native_profile: false,
         }
     }
 
@@ -98,9 +99,9 @@ mod tests {
             .collect();
         let ordered = ordered_rows(
             vec![
-                row("codex", "codex", AgentKind::Generic),
-                row("writer-codex", "writer", AgentKind::NativeProfile),
-                row("grok", "grok", AgentKind::Generic),
+                row("codex", AgentKind::Generic),
+                row("writer", AgentKind::NativeProfile),
+                row("grok", AgentKind::Generic),
             ],
             &usage,
         );
@@ -110,7 +111,7 @@ mod tests {
                 .iter()
                 .map(|row| row.slug.as_str())
                 .collect::<Vec<_>>(),
-            ["grok", "writer-codex", "codex"]
+            ["grok", "writer", "codex"]
         );
     }
 }

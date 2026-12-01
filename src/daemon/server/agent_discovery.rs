@@ -30,13 +30,14 @@ impl DaemonState {
         workspace: Option<&Path>,
     ) -> Result<crate::agent_inventory::AgentInventory> {
         self.refresh_agent_catalog()?;
-        let blacklist = self.config().blacklisted_agents;
+        let config = self.config();
         Ok(crate::agent_inventory::AgentInventory::build(
             &crate::config::mosaico_home(),
             &self.installed_harnesses(),
             &self.agent_catalog(),
             workspace,
-            &blacklist,
+            &config.blacklisted_agents,
+            &config.harness_order,
         ))
     }
 

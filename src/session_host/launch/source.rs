@@ -48,77 +48,51 @@ pub(super) fn resolve_agent_source(
     let home = crate::config::mosaico_home();
     let catalog = state.agent_catalog();
     let installed = state.installed_harnesses();
-    let blacklist = state.config().blacklisted_agents;
+    let config = state.config();
     let inventory = crate::agent_inventory::AgentInventory::build(
         &home,
         &installed,
         &catalog,
         Some(workspace),
-        &blacklist,
+        &config.blacklisted_agents,
+        &config.harness_order,
     );
-    let Some(selected) = inventory.find(selector).cloned() else {
-        let choices = inventory.profile_choices(selector);
-        if choices.is_empty() {
-            return Err(UnknownAgent {
-                selector: selector.to_string(),
-            }
-            .into());
-        }
-        anyhow::bail!(
-            "agent {selector:?} is available from multiple harnesses; choose {}",
-            choices
-                .iter()
-                .map(|choice| choice.slug.as_str())
-                .collect::<Vec<_>>()
-                .join(" or ")
-        );
-    };
+    let selected = inventory
+        .find(selector)
+        .cloned()
+        .ok_or_else(|| UnknownAgent {
+            selector: selector.to_string(),
+        })?;
 
     let (identity, profile, preset, native_profile) = match selected.source {
         AgentSource::Durable {
             profile,
             preset,
             native_profile,
+            require_native_profile,
             ..
         } => {
-            let identity = crate::identity::load(&home, &selected.agent_slug)?;
+            anyhow::ensure!(
+                !require_native_profile || native_profile.is_some(),
+                "configured harness {} no longer provides the native profile for {selector:?}",
+                selected.harness.as_str()
+            );
+            let identity = crate::identity::load(&home, &selected.slug)?;
             let native_profile = profile.is_none().then_some(native_profile).flatten();
             (identity, profile, preset, native_profile)
         }
         AgentSource::DetectedHarness => (
-            crate::identity::AgentIdentity::per_session(
-                &selected.agent_slug,
-                selected.harness.as_str(),
-            ),
+            crate::identity::AgentIdentity::per_session(&selected.slug, selected.harness.as_str()),
             None,
             None,
             None,
         ),
-        AgentSource::DetectedProfile {
-            profile: native_profile,
-            persist_binding,
-        } => {
-            let identity = if persist_binding {
-                state
-                    .mutate_agent_config(|| {
-                        crate::identity::add_local_agent(
-                            &home,
-                            &selected.agent_slug,
-                            selected.harness.as_str(),
-                            None,
-                            None,
-                            crate::util::now_secs(),
-                        )
-                    })?
-                    .0
-            } else {
-                crate::identity::AgentIdentity::per_session(
-                    &selected.agent_slug,
-                    selected.harness.as_str(),
-                )
-            };
-            (identity, None, None, Some(native_profile))
-        }
+        AgentSource::DetectedProfile { profile } => (
+            crate::identity::AgentIdentity::per_session(&selected.slug, selected.harness.as_str()),
+            None,
+            None,
+            Some(profile),
+        ),
     };
 
     let transport = admitted_transport
@@ -156,7 +130,7 @@ pub(super) fn resolve_harness_source(
     admitted_transport: Option<&str>,
     intent: LaunchIntent,
 ) -> Result<ResolvedSource> {
-    resolve_harness_source_with_catalog(harness, slug, admitted_transport, intent, None, None)
+    resolve_harness_source_with_catalog(harness, slug, admitted_transport, intent, None, None, None)
 }
 
 #[allow(clippy::too_many_arguments)]

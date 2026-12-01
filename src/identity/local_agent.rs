@@ -27,6 +27,7 @@ pub(crate) struct KeystoreEntry {
     pub(crate) pubkey: Option<String>,
     pub(crate) created_at: u64,
     pub(crate) per_session_key: bool,
+    pub(crate) require_native_profile: bool,
     pub(crate) harness: String,
     pub(crate) profile: Option<String>,
     pub(crate) preset: Option<String>,
@@ -48,12 +49,16 @@ pub(crate) fn keystore_entries(mosaico_home: &Path) -> Vec<KeystoreEntry> {
             // read/parse failure is loud at error! before we skip it.
             match read_stored_key(&path) {
                 Ok(k) => {
-                    let byline = k.effective_byline();
+                    let byline = k
+                        .byline
+                        .map(|value| value.trim().to_owned())
+                        .filter(|value| !value.is_empty());
                     out.push(KeystoreEntry {
                         slug: k.slug,
                         pubkey: k.public_key,
                         created_at: k.created_at,
                         per_session_key: k.per_session_key,
+                        require_native_profile: k.require_native_profile,
                         harness: k.harness,
                         profile: k.profile,
                         preset: k.preset,
@@ -134,6 +139,7 @@ pub fn add_local_agent(
             profile: profile.map(str::to_string),
             preset: preset.map(str::to_string),
             per_session_key: None,
+            require_native_profile: false,
             byline: None,
         },
         now,

@@ -39,6 +39,7 @@ impl DaemonState {
             user_nsec: None,
             mosaico_private_key: Some(backend_key.clone()),
             per_session_rooms: false,
+            harness_order: Vec::new(),
             cross_project_boundary: crate::config::CrossProjectBoundary::default(),
             blacklisted_agents: std::collections::BTreeSet::new(),
             attachment_receive_directory,

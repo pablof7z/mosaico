@@ -90,6 +90,7 @@ async fn add(slug: &str, harness: &str, profile: Option<&str>, preset: Option<&s
         profile.map(str::to_string),
         preset.map(str::to_string),
         None,
+        false,
     )
     .await?;
     println!(
@@ -123,6 +124,7 @@ pub(super) async fn save_agent_config(
     profile: Option<String>,
     preset: Option<String>,
     per_session_key: Option<bool>,
+    require_native_profile: bool,
 ) -> Result<SavedAgent> {
     let value = crate::cli::daemon_call_async(
         "agent_save",
@@ -132,6 +134,7 @@ pub(super) async fn save_agent_config(
             "profile": profile,
             "preset": preset,
             "per_session_key": per_session_key,
+            "require_native_profile": require_native_profile,
         }),
     )
     .await?;

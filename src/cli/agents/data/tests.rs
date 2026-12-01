@@ -15,6 +15,7 @@ fn rows(home: &Path, installed: &[Harness], catalog: &AgentCatalog) -> Vec<Agent
         catalog,
         Some(home),
         &std::collections::BTreeSet::new(),
+        &[],
     )
     .agents
     .into_iter()
@@ -82,7 +83,7 @@ fn implicit_rows_have_no_preset() {
 fn summary_is_single_line_and_bounded() {
     let row = AgentRow {
         slug: "reviewer".into(),
-        agent_slug: "reviewer".into(),
+
         description: "First line\\n\\n<example>\nA very long native profile prompt follows".into(),
         harness: Harness::Codex,
         profile: None,
@@ -90,6 +91,8 @@ fn summary_is_single_line_and_bounded() {
         per_session_key: None,
         kind: AgentKind::NativeProfile,
         native_profile: None,
+        native_harnesses: Vec::new(),
+        require_native_profile: false,
     };
 
     let summary = row.summary(32);

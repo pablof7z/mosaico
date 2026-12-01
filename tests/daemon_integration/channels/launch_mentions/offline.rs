@@ -268,6 +268,7 @@ fn operator_kind9_to_stable_agent_starts_the_same_pubkey() {
             profile: None,
             preset: None,
             per_session_key: Some(false),
+            require_native_profile: false,
             byline: None,
         },
         1,

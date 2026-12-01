@@ -14,7 +14,7 @@ pub(in crate::cli) enum AgentKind {
 #[derive(Clone, Debug)]
 pub(in crate::cli) struct AgentRow {
     pub(in crate::cli) slug: String,
-    pub(in crate::cli) agent_slug: String,
+
     pub(in crate::cli) description: String,
     pub(in crate::cli) harness: Harness,
     pub(in crate::cli) profile: Option<String>,
@@ -22,6 +22,8 @@ pub(in crate::cli) struct AgentRow {
     pub(in crate::cli) per_session_key: Option<bool>,
     pub(in crate::cli) kind: AgentKind,
     pub(in crate::cli) native_profile: Option<NativeAgentProfile>,
+    pub(in crate::cli) native_harnesses: Vec<Harness>,
+    pub(in crate::cli) require_native_profile: bool,
 }
 
 impl AgentRow {
@@ -95,28 +97,36 @@ fn project(agent: crate::agent_inventory::Agent) -> AgentRow {
     } else {
         agent.use_criteria
     };
-    let (kind, profile, preset, per_session_key, native_profile) = match agent.source {
-        AgentSource::Durable {
-            pubkey: _,
-            profile,
-            preset,
-            per_session_key,
-            native_profile,
-        } => (
-            AgentKind::Configured,
-            profile,
-            preset,
-            Some(per_session_key),
-            native_profile,
-        ),
-        AgentSource::DetectedProfile { profile, .. } => {
-            (AgentKind::NativeProfile, None, None, None, Some(profile))
-        }
-        AgentSource::DetectedHarness => (AgentKind::Generic, None, None, None, None),
-    };
+    let (kind, profile, preset, per_session_key, native_profile, require_native_profile) =
+        match agent.source {
+            AgentSource::Durable {
+                pubkey: _,
+                profile,
+                preset,
+                per_session_key,
+                native_profile,
+                require_native_profile,
+            } => (
+                AgentKind::Configured,
+                profile,
+                preset,
+                Some(per_session_key),
+                native_profile,
+                require_native_profile,
+            ),
+            AgentSource::DetectedProfile { profile, .. } => (
+                AgentKind::NativeProfile,
+                None,
+                None,
+                None,
+                Some(profile),
+                true,
+            ),
+            AgentSource::DetectedHarness => (AgentKind::Generic, None, None, None, None, false),
+        };
     AgentRow {
         slug: agent.slug,
-        agent_slug: agent.agent_slug,
+
         description,
         harness: agent.harness,
         profile,
@@ -124,6 +134,8 @@ fn project(agent: crate::agent_inventory::Agent) -> AgentRow {
         per_session_key,
         kind,
         native_profile,
+        native_harnesses: agent.native_harnesses,
+        require_native_profile,
     }
 }
 

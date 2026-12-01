@@ -23,7 +23,8 @@ pub(super) async fn edit(row: &AgentRow) -> Result<()> {
     else {
         return Ok(());
     };
-    let profile = profile_for_save(row);
+    let profile = profile_for_save(row, harness);
+    let require_native_profile = profile.is_none() && row.native_harnesses.contains(&harness);
     let slug = persistable_slug(&row.slug);
     let preset_label = preset
         .as_deref()
@@ -35,6 +36,7 @@ pub(super) async fn edit(row: &AgentRow) -> Result<()> {
         profile,
         preset,
         Some(per_session_key),
+        require_native_profile,
     )
     .await?;
     println!(
@@ -64,14 +66,26 @@ fn persistable_slug(slug: &str) -> String {
     }
 }
 
-fn profile_for_save(row: &AgentRow) -> Option<String> {
-    (row.kind != AgentKind::NativeProfile)
+fn profile_for_save(row: &AgentRow, harness: Harness) -> Option<String> {
+    (row.kind != AgentKind::NativeProfile && harness == row.harness)
         .then(|| row.profile.clone())
         .flatten()
 }
 
 fn select_harness(row: &AgentRow, theme: &ColorfulTheme) -> Result<Option<Harness>> {
-    let available = Harness::ALL;
+    let available = if row.require_native_profile
+        || (row.profile.is_none() && !row.native_harnesses.is_empty())
+    {
+        row.native_harnesses.as_slice()
+    } else {
+        &Harness::ALL
+    };
+    if available.is_empty() {
+        bail!(
+            "no installed harness still provides the native profile for {:?}",
+            row.slug
+        );
+    }
     let labels = available
         .iter()
         .map(|harness| harness_name(*harness))

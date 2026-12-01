@@ -122,7 +122,6 @@ fn agents_header_shows_active_harness_filter_and_help_hints() {
         agent("codex", AgentKind::Generic),
         HomeChoice::Agent(AgentRow {
             slug: "infra-pi".into(),
-            agent_slug: "infra-pi".into(),
             description: "Pi infra profile".into(),
             harness: Harness::Pi,
             profile: None,
@@ -130,6 +129,8 @@ fn agents_header_shows_active_harness_filter_and_help_hints() {
             per_session_key: None,
             kind: AgentKind::NativeProfile,
             native_profile: None,
+            native_harnesses: vec![Harness::Pi],
+            require_native_profile: true,
         }),
     ]);
     let mut terminal = terminal();

@@ -169,3 +169,18 @@ async fn blacklisted_agent_is_unknown_for_fresh_launch() {
         );
     }
 }
+
+#[test]
+fn existing_sessions_keep_their_harness_when_the_role_is_rebound() {
+    let (_root, home, _env) = isolated_home();
+    crate::identity::add_local_agent(&home, "writer", "claude-code", None, None, 1).unwrap();
+    let source = resolve_harness_source(
+        crate::session::Harness::Codex,
+        "writer",
+        Some("pty"),
+        LaunchIntent::Managed,
+    )
+    .unwrap();
+    assert_eq!(source.harness, crate::session::Harness::Codex);
+    assert_eq!(source.command, ["codex"]);
+}

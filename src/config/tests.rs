@@ -256,3 +256,28 @@ fn add_blacklisted_agents_rejects_empty_and_invalid_slugs() {
     assert!(add_blacklisted_agents(&path, &[]).is_err());
     assert!(add_blacklisted_agents(&path, &["bad slug!".into()]).is_err());
 }
+
+#[test]
+fn harness_order_accepts_partial_lists_of_canonical_names() {
+    use crate::session::Harness;
+
+    let config = Config::from_json_str(
+        r#"{"agents":{"harnessOrder":["codex","claude-code"]}}"#,
+        "host",
+    )
+    .unwrap();
+    assert_eq!(config.harness_order, [Harness::Codex, Harness::ClaudeCode]);
+    assert!(Config::from_json_str("{}", "host")
+        .unwrap()
+        .harness_order
+        .is_empty());
+
+    for (names, diagnostic) in [
+        (r#"["claude"]"#, "unknown harness"),
+        (r#"["pi","pi"]"#, "duplicate harness"),
+    ] {
+        let body = format!(r#"{{"agents":{{"harnessOrder":{names}}}}}"#);
+        let error = Config::from_json_str(&body, "host").unwrap_err();
+        assert!(error.to_string().contains(diagnostic), "{error:#}");
+    }
+}

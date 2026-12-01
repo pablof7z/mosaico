@@ -42,9 +42,10 @@ capabilities, or identity-bearing environment variables affect a decision.
 - Explicit Mosaico agents remain pinned to their configured canonical harness.
   Native profiles and generic detected harness agents acquire launch policy at
   realization time: interactive launch selects or creates PTY, while managed
-  provisioning selects or creates the supported RPC transport. If one role is
-  supplied by multiple harnesses without an explicit binding, launch remains
-  ambiguous and must fail rather than silently choose one.
+  provisioning selects or creates the supported RPC transport. A role supplied
+  by several harnesses has one public slug. An explicit binding wins. Otherwise
+  Mosaico uses the first installed provider in `agents.harnessOrder`, with
+  unlisted providers following in alphabetical order.
 - Route by the advertised use criteria, workspace, and ownership. If dispatch
   reports missing, ambiguous, or incompatible activation, surface that exact
   failure; do not substitute a different role or backend invisibly.

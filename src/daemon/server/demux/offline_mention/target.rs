@@ -57,7 +57,7 @@ fn configured_agent_slug(state: &DaemonState, pubkey: &str) -> anyhow::Result<Op
     Ok(state
         .agent_inventory(None)?
         .durable_agent_for_pubkey(pubkey)
-        .map(|agent| agent.agent_slug.clone()))
+        .map(|agent| agent.slug.clone()))
 }
 
 #[cfg(test)]
@@ -82,6 +82,7 @@ mod tests {
                 profile: None,
                 preset: None,
                 per_session_key: Some(false),
+                require_native_profile: false,
                 byline: None,
             },
             1,

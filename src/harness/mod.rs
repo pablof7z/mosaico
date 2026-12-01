@@ -12,6 +12,7 @@ pub mod presets;
 pub mod profile;
 mod transport;
 
+use anyhow::Context as _;
 use std::path::Path;
 
 pub use driver::{
@@ -92,6 +93,15 @@ pub fn apply_native_agent(
         crate::agent_catalog::NativeAgentActivation::NativeSelector { name } => {
             profile::plan_profile(resolved.driver.profile, Some(name), scratch, None)?
         }
+        crate::agent_catalog::NativeAgentActivation::PiAgentDir(path) => ProfilePlan {
+            extra_env: vec![(
+                "PI_CODING_AGENT_DIR".into(),
+                path.to_str()
+                    .context("Pi agent directory is not UTF-8")?
+                    .to_owned(),
+            )],
+            ..ProfilePlan::default()
+        },
         crate::agent_catalog::NativeAgentActivation::CodexRoot(agent) => {
             if resolved.harness != Harness::Codex {
                 anyhow::bail!("Codex custom-agent activation requires the Codex harness");
@@ -120,6 +130,7 @@ pub fn supports_native_agent(harness: Harness, transport: Transport) -> bool {
             | (Harness::Hermes, Transport::Pty | Transport::Acp)
             | (Harness::Kimi, Transport::Pty)
             | (Harness::Agy, Transport::Pty | Transport::Acp)
+            | (Harness::Pi, Transport::Pty | Transport::PiRpc)
     )
 }
 

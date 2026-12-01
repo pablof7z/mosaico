@@ -49,7 +49,7 @@ fn takeover(handle: &str, turn_open: bool) -> HomeChoice {
 fn agent(slug: &str, kind: AgentKind) -> HomeChoice {
     HomeChoice::Agent(AgentRow {
         slug: slug.into(),
-        agent_slug: slug.into(),
+
         description: format!("Use {slug} for implementation work"),
         harness: Harness::Codex,
         profile: None,
@@ -57,6 +57,8 @@ fn agent(slug: &str, kind: AgentKind) -> HomeChoice {
         per_session_key: None,
         kind,
         native_profile: None,
+        native_harnesses: Vec::new(),
+        require_native_profile: false,
     })
 }
 

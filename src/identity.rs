@@ -46,18 +46,16 @@ struct StoredKey {
     /// the configured `(harness, transport)` driver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     profile: Option<String>,
+    /// A binding chosen from discovered native implementations must keep using one.
+    #[serde(
+        default,
+        rename = "requireNativeProfile",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    require_native_profile: bool,
     /// Optional reusable argument preset from `~/.mosaico/presets.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<String>,
-}
-
-impl StoredKey {
-    fn effective_byline(&self) -> Option<String> {
-        self.byline
-            .as_ref()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    }
 }
 
 /// The single parser for an on-disk agent record. Directory and exact-key
@@ -185,6 +183,7 @@ pub fn load_or_create(
         per_session_key: true,
         harness,
         profile,
+        require_native_profile: false,
         preset,
     };
     std::fs::create_dir_all(agents_dir(mosaico_home))

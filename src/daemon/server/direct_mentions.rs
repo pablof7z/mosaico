@@ -119,6 +119,7 @@ mod tests {
                 profile: None,
                 preset: None,
                 per_session_key: Some(false),
+                require_native_profile: false,
                 byline: None,
             },
             1,
