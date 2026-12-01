@@ -4,6 +4,13 @@ import { join } from "node:path"
 
 const PROTOCOL = 72
 const CLIENT_VERSION = "pi-mosaico"
+const INSTANCE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/
+
+function effectiveProtocol(): number {
+  const raw = process.env.MOSAICO_PROTOCOL
+  if (raw && /^\d+$/.test(raw)) return Number.parseInt(raw, 10)
+  return PROTOCOL
+}
 
 export type Params = Record<string, unknown>
 
@@ -104,7 +111,7 @@ export class DaemonConnection {
           reject(error)
         },
       }
-      this.socket.once("connect", () => this.write({ protocol: PROTOCOL, client_version: CLIENT_VERSION }))
+      this.socket.once("connect", () => this.write({ protocol: effectiveProtocol(), client_version: CLIENT_VERSION }))
     })
   }
 
@@ -124,7 +131,7 @@ export class DaemonConnection {
         return
       }
       if (this.handshake) {
-        if (frame.protocol !== PROTOCOL) {
+        if (frame.protocol !== effectiveProtocol()) {
           this.handshake.reject(new Error("Mosaico daemon protocol is incompatible; restart Pi after updating Mosaico."))
         } else {
           this.handshake.resolve()
@@ -194,7 +201,25 @@ export async function daemonStream(method: string, params: Params, signal?: Abor
 }
 
 export function mosaicoHome(): string {
-  return process.env.MOSAICO_HOME || join(homedir(), ".mosaico")
+  const instance = process.env.MOSAICO
+  const override = process.env.MOSAICO_HOME
+  if (instance !== undefined && override !== undefined) {
+    throw new Error("MOSAICO cannot be combined with MOSAICO_HOME")
+  }
+  if (instance !== undefined) {
+    if (!INSTANCE_NAME_RE.test(instance)) {
+      throw new Error(
+        "invalid MOSAICO instance name: use 1-63 lowercase letters, digits, '-' or '_'; the first character must be a letter or digit",
+      )
+    }
+    const base = process.env.HOME || homedir()
+    return instance === "default" ? join(base, ".mosaico") : join(base, ".mosaico-instances", instance)
+  }
+  if (override !== undefined) {
+    if (!override) throw new Error("MOSAICO_HOME cannot be empty")
+    return override
+  }
+  return join(process.env.HOME || homedir(), ".mosaico")
 }
 
 function daemonSocketPath(): string {

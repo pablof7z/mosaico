@@ -121,20 +121,9 @@ pub(super) fn attachments(args: &Value, caller: &Map<String, Value>) -> Result<V
 
 pub(super) fn agent_specs(args: &Value) -> Result<Value> {
     let agents = array(args, "agents")?;
-    let specs = agents
-        .as_array()
-        .expect("validated agent array")
-        .iter()
-        .map(|value| {
-            let raw = value.as_str().expect("validated string");
-            let parsed = crate::idref::parse_agent_backend_ref(raw)
-                .with_context(|| format!("malformed agent {raw:?}"))?;
-            let backend = parsed
-                .backend
-                .context("channel agents require slug@backend")?;
-            Ok(json!({"slug": parsed.slug, "backend": backend}))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let specs = crate::channel_render::parse_agent_specs(
+        agents.as_array().expect("validated agent array"),
+    )?;
     Ok(json!(specs))
 }
 

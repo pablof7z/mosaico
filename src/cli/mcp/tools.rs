@@ -1,5 +1,5 @@
 use super::protocol::required_string;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{json, Value};
 
 mod search;
@@ -134,13 +134,7 @@ async fn dispatch(args: &Value, identity: &Value) -> Result<String> {
         "message": required_string(args, "message")?,
     });
     let v = daemon_identity("dispatch", params, identity).await?;
-    let dispatch_id = crate::idref::event_short_id(v["dispatch_event_id"].as_str().unwrap_or("?"));
-    let message_id = crate::idref::event_short_id(v["message_event_id"].as_str().unwrap_or("?"));
-    let workspace = v["workspace"].as_str().unwrap_or("?");
-    let route = v["route_channel"].as_str().unwrap_or("?");
-    Ok(format!(
-        "dispatched {dispatch_id} in {workspace} via {route}; message {message_id}"
-    ))
+    Ok(crate::channel_render::format_dispatch_result(&v))
 }
 
 async fn react(args: &Value, identity: &Value) -> Result<String> {
@@ -149,10 +143,7 @@ async fn react(args: &Value, identity: &Value) -> Result<String> {
         "emoji": required_string(args, "emoji")?,
     });
     let v = daemon_identity("channel_react", params, identity).await?;
-    let id = v["id"].as_str().unwrap_or("?");
-    let target = v["target"].as_str().unwrap_or("?");
-    let emoji = v["emoji"].as_str().unwrap_or("?");
-    Ok(format!("reacted {emoji} {id} to {target}"))
+    Ok(crate::channel_render::format_react_result(&v))
 }
 
 async fn channel_create(args: &Value, identity: &Value) -> Result<String> {
@@ -166,18 +157,7 @@ async fn channel_create(args: &Value, identity: &Value) -> Result<String> {
         identity,
     )
     .await?;
-    let channel = v["channel"].as_str().unwrap_or("?");
-    let oid = v["orchestration_event_id"].as_str().unwrap_or("");
-    let mut text = if v["joined"].as_bool().unwrap_or(false) {
-        format!("{channel} created and joined")
-    } else {
-        format!("{channel} created")
-    };
-    if !oid.is_empty() {
-        let short = &oid[..oid.len().min(8)];
-        text.push_str(&format!("\n  orchestration kind:9 {short}"));
-    }
-    Ok(text)
+    Ok(crate::channel_render::format_channel_create_result(&v))
 }
 
 async fn channel_mutation(method: &str, args: &Value, identity: &Value) -> Result<String> {
@@ -188,39 +168,17 @@ async fn channel_mutation(method: &str, args: &Value, identity: &Value) -> Resul
     )
     .await?;
     if method == "channel_join" {
-        let channel = v["channel"].as_str().unwrap_or("?");
-        let mut text = format!("joined channel {channel}");
-        if let Some(notice) = v["history_notice"].as_str().filter(|n| !n.is_empty()) {
-            text.push('\n');
-            text.push_str(notice);
-        }
-        Ok(text)
+        Ok(crate::channel_render::format_channel_join_result(&v))
     } else {
-        let channel = v["channel"].as_str().unwrap_or("?");
-        Ok(format!("left channel {channel}"))
+        Ok(crate::channel_render::format_channel_leave_result(&v))
     }
 }
 
 fn agent_specs(args: &Value) -> Result<Vec<Value>> {
-    args.get("agents")
-        .and_then(Value::as_array)
-        .map(|agents| {
-            agents
-                .iter()
-                .map(|agent| {
-                    let raw = agent
-                        .as_str()
-                        .context("agents entries must be strings like slug@backend")?;
-                    let parsed = crate::idref::parse_agent_backend_ref(raw)
-                        .with_context(|| format!("malformed agent {raw:?}"))?;
-                    let backend = parsed
-                        .backend
-                        .with_context(|| format!("agent {raw:?} must include @backend"))?;
-                    Ok(json!({ "slug": parsed.slug, "backend": backend }))
-                })
-                .collect()
-        })
-        .unwrap_or_else(|| Ok(Vec::new()))
+    match args.get("agents").and_then(Value::as_array) {
+        Some(agents) => crate::channel_render::parse_agent_specs(agents),
+        None => Ok(Vec::new()),
+    }
 }
 
 fn tool_ok(text: String) -> Value {

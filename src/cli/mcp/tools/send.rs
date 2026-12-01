@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::Context;
 
 pub(super) async fn channel_send(
     args: &Value,
@@ -17,12 +18,7 @@ pub(super) async fn channel_send(
             "attachments": attachment_specs(args, allow_local_attachments)?,
         });
         let v = daemon_identity("channel_reply", params, identity).await?;
-        let id = v["id"].as_str().unwrap_or("?");
-        let notices =
-            crate::channel_render::send_notice_lines(&v, crate::channel_render::NoticeHint::Tool)?;
-        let mut lines = vec![format!("sent reply {id}")];
-        lines.extend(notices);
-        return Ok(lines.join("\n"));
+        return crate::channel_render::format_reply_result(&v);
     }
     let send = daemon_identity(
         "channel_send",
@@ -30,20 +26,11 @@ pub(super) async fn channel_send(
         identity,
     )
     .await?;
-    let id = send["id"].as_str().unwrap_or("?");
-    let notices =
-        crate::channel_render::send_notice_lines(&send, crate::channel_render::NoticeHint::Tool)?;
-    let Some(timeout_seconds) = wait_seconds else {
-        let mut lines = vec![format!("sent chat {id}")];
-        lines.extend(notices);
-        return Ok(lines.join("\n"));
+    let outcome = match wait_seconds {
+        Some(timeout_seconds) => Some(wait::for_reply(&send, timeout_seconds, identity).await?),
+        None => None,
     };
-    let outcome = wait::for_reply(&send, timeout_seconds, identity).await?;
-    let wait_text = crate::channel_render::format_wait_result(&outcome, crate::util::now_secs())?;
-    let mut lines = vec![format!("sent chat {id}")];
-    lines.extend(notices);
-    lines.push(wait_text);
-    Ok(lines.join("\n"))
+    crate::channel_render::format_send_result(&send, outcome.as_ref(), crate::util::now_secs())
 }
 
 pub(super) fn channel_send_params(args: &Value, allow_local_attachments: bool) -> Result<Value> {

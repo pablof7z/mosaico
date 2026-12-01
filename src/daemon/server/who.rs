@@ -65,14 +65,11 @@ pub(in crate::daemon::server) fn rpc_who(
     // the backend key never appears as a channel member (its kind:0 may be absent,
     // so identity — not profile-row availability — is the reliable signal).
     let backend_pk = state.backend_pubkey();
-    let mut snapshot = state.with_store(|s| {
-        crate::who_snapshot::load_who_snapshot(s, current_root.as_deref(), now, &host)
-    })?;
-    state.with_store(|store| publicize_snapshot(store, &mut snapshot));
-    let mut out = serde_json::to_value(&snapshot)?;
-
-    if let Some(scope) = current_root.as_deref() {
-        let human = state.with_store(|s| {
+    let (snapshot, human) = state.with_store(|s| -> Result<_> {
+        let mut snapshot =
+            crate::who_snapshot::load_who_snapshot(s, current_root.as_deref(), now, &host)?;
+        publicize_snapshot(s, &mut snapshot);
+        let human = if let Some(scope) = current_root.as_deref() {
             crate::fabric_context::render_fabric_context_human_scoped(
                 s,
                 crate::fabric_context::FabricContextInput {
@@ -91,24 +88,28 @@ pub(in crate::daemon::server) fn rpc_who(
                     force: true,
                 },
                 p.human_color,
-            )
-        })?;
-        if let Some(mut human) = human {
-            human_view::append_other_roots(&mut human, &snapshot.other_roots, p.human_color);
-            out["fabric_human"] = serde_json::Value::String(human);
-        }
-    } else if p.all_workspaces {
-        let roots = state.with_store(all_known_roots)?;
-        let human = state.with_store(|s| {
-            crate::fabric_context::render_fabric_all_workspaces_human(
+            )?
+            .map(|mut human| {
+                human_view::append_other_roots(&mut human, &snapshot.other_roots, p.human_color);
+                human
+            })
+        } else if p.all_workspaces {
+            let roots = all_known_roots(s)?;
+            Some(crate::fabric_context::render_fabric_all_workspaces_human(
                 s,
                 &roots,
                 now,
                 &host,
                 &backend_pk,
                 p.human_color,
-            )
-        })?;
+            )?)
+        } else {
+            None
+        };
+        Ok((snapshot, human))
+    })?;
+    let mut out = serde_json::to_value(&snapshot)?;
+    if let Some(human) = human {
         out["fabric_human"] = serde_json::Value::String(human);
     }
     Ok(out)

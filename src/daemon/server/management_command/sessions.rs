@@ -35,7 +35,7 @@ pub(super) fn list_sessions(
             row.channels.into_iter().collect::<Vec<_>>().join(", "),
             row.state,
             text,
-            age(row.last_seen, now)
+            crate::util::relative_time(row.last_seen, now)
         ));
     }
     Ok(lines.join("\n"))
@@ -224,19 +224,6 @@ fn truncate(s: &str, max_chars: usize) -> String {
         out.push(ch);
     }
     out
-}
-
-fn age(ts: u64, now: u64) -> String {
-    let secs = now.saturating_sub(ts);
-    if secs < 60 {
-        format!("{secs}s ago")
-    } else if secs < 60 * 60 {
-        format!("{}m ago", secs / 60)
-    } else if secs < 24 * 60 * 60 {
-        format!("{}h ago", secs / (60 * 60))
-    } else {
-        format!("{}d ago", secs / (24 * 60 * 60))
-    }
 }
 
 #[cfg(test)]

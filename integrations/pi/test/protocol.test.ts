@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { caller, piProfileAgent } from "../protocol.ts"
+import { caller, mosaicoHome, piProfileAgent } from "../protocol.ts"
 
 function fakeCtx() {
   return {
@@ -85,4 +85,22 @@ test("hosted caller without a launch agent falls back to the harness slug", () =
       assert.equal(caller(fakeCtx()).agent, "pi")
     },
   )
+})
+
+test("mosaicoHome honors MOSAICO named instances and rejects conflicting overrides", () => {
+  withEnv({ HOME: "/Users/x", MOSAICO: "lab", MOSAICO_HOME: undefined }, () => {
+    assert.equal(mosaicoHome(), "/Users/x/.mosaico-instances/lab")
+  })
+  withEnv({ HOME: "/Users/x", MOSAICO: "default", MOSAICO_HOME: undefined }, () => {
+    assert.equal(mosaicoHome(), "/Users/x/.mosaico")
+  })
+  withEnv({ HOME: "/Users/x", MOSAICO: undefined, MOSAICO_HOME: "/tmp/custom" }, () => {
+    assert.equal(mosaicoHome(), "/tmp/custom")
+  })
+  withEnv({ HOME: "/Users/x", MOSAICO: "lab", MOSAICO_HOME: "/tmp/custom" }, () => {
+    assert.throws(() => mosaicoHome(), /MOSAICO cannot be combined with MOSAICO_HOME/)
+  })
+  withEnv({ HOME: "/Users/x", MOSAICO: "../bad", MOSAICO_HOME: undefined }, () => {
+    assert.throws(() => mosaicoHome(), /invalid MOSAICO instance name/)
+  })
 })

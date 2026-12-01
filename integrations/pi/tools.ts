@@ -108,6 +108,11 @@ const tools: ToolSpec[] = [
         minimum: 1,
         description: "Maximum number of recent messages to return.",
       } as Schema,
+      offset: {
+        type: "integer",
+        minimum: 0,
+        description: "Number of newest messages to skip before returning results.",
+      } as Schema,
     }),
   },
   {

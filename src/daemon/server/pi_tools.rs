@@ -83,12 +83,13 @@ async fn execute(state: &Arc<DaemonState>, params: &Value) -> Result<String> {
             crate::channel_render::format_search_response(&v)
         }
         "mosaico_channel_read" => {
-            allow_only(&args, &["channel", "id", "since", "limit"])?;
+            allow_only(&args, &["channel", "id", "since", "limit", "offset"])?;
             let mut call = caller;
             insert(&mut call, "channel", optional(&args, "channel"));
             insert(&mut call, "id", optional(&args, "id"));
             insert(&mut call, "since", optional(&args, "since"));
             insert(&mut call, "limit", optional(&args, "limit"));
+            insert(&mut call, "offset", optional(&args, "offset"));
             insert(&mut call, "tail", true);
             insert(&mut call, "live", false);
             let rows = super::channel_read_tail::channel_read_snapshot(state, &Value::Object(call))
@@ -108,10 +109,7 @@ async fn execute(state: &Arc<DaemonState>, params: &Value) -> Result<String> {
             insert(&mut call, "id", required(&args, "id")?);
             insert(&mut call, "emoji", required(&args, "emoji")?);
             let v = super::channel_send::rpc_channel_react(state, &Value::Object(call)).await?;
-            let id = v["id"].as_str().unwrap_or("?");
-            let target = v["target"].as_str().unwrap_or("?");
-            let emoji = v["emoji"].as_str().unwrap_or("?");
-            Ok(format!("reacted {emoji} {id} to {target}"))
+            Ok(crate::channel_render::format_react_result(&v))
         }
         "mosaico_channel_create" => {
             allow_only(&args, &["channel", "about", "agents"])?;
@@ -120,18 +118,7 @@ async fn execute(state: &Arc<DaemonState>, params: &Value) -> Result<String> {
             insert(&mut call, "about", required(&args, "about")?);
             insert(&mut call, "agents", agent_specs(&args)?);
             let v = super::rpc_channel_create(state, &Value::Object(call)).await?;
-            let channel = v["channel"].as_str().unwrap_or("?");
-            let oid = v["orchestration_event_id"].as_str().unwrap_or("");
-            let mut text = if v["joined"].as_bool().unwrap_or(false) {
-                format!("{channel} created and joined")
-            } else {
-                format!("{channel} created")
-            };
-            if !oid.is_empty() {
-                let short = &oid[..oid.len().min(8)];
-                text.push_str(&format!("\n  orchestration kind:9 {short}"));
-            }
-            Ok(text)
+            Ok(crate::channel_render::format_channel_create_result(&v))
         }
         "mosaico_channel_join" => channel_mutation(state, caller, &args, true).await,
         "mosaico_channel_leave" => channel_mutation(state, caller, &args, false).await,
@@ -143,15 +130,7 @@ async fn execute(state: &Arc<DaemonState>, params: &Value) -> Result<String> {
             }
             insert(&mut call, "channels", array(&args, "channels")?);
             let v = super::session_dispatch::rpc_dispatch(state, &Value::Object(call)).await?;
-            let dispatch_id =
-                crate::idref::event_short_id(v["dispatch_event_id"].as_str().unwrap_or("?"));
-            let message_id =
-                crate::idref::event_short_id(v["message_event_id"].as_str().unwrap_or("?"));
-            let workspace = v["workspace"].as_str().unwrap_or("?");
-            let route = v["route_channel"].as_str().unwrap_or("?");
-            Ok(format!(
-                "dispatched {dispatch_id} in {workspace} via {route}; message {message_id}"
-            ))
+            Ok(crate::channel_render::format_dispatch_result(&v))
         }
         other => anyhow::bail!("unsupported Pi agent tool {other:?}"),
     }
@@ -181,32 +160,24 @@ async fn send(
     insert(&mut call, "wait_intent", args.get("seconds").is_some());
     insert(&mut call, "attachments", attachments(args, caller)?);
     let sent = super::rpc_channel_send(state, &Value::Object(call)).await?;
-    let id = sent["id"].as_str().unwrap_or("?");
-    let notice_lines =
-        crate::channel_render::send_notice_lines(&sent, crate::channel_render::NoticeHint::Tool)?;
-    let Some(timeout_secs) = args.get("seconds") else {
-        let mut lines = notice_lines;
-        lines.push(format!("sent chat {id}"));
-        return Ok(lines.join("\n"));
+    let wait_result = match args.get("seconds") {
+        None => None,
+        Some(timeout_secs) => {
+            let timeout_secs = timeout_secs
+                .as_u64()
+                .filter(|v| *v > 0)
+                .context("seconds must be a positive integer")?;
+            let mut wait = caller.clone();
+            insert(&mut wait, "timeout_secs", timeout_secs);
+            insert(
+                &mut wait,
+                "reply_to",
+                sent["id"].as_str().context("send returned no id")?,
+            );
+            Some(super::channel_wait::rpc_channel_wait(state, &Value::Object(wait)).await?)
+        }
     };
-    let timeout_secs = timeout_secs
-        .as_u64()
-        .filter(|v| *v > 0)
-        .context("seconds must be a positive integer")?;
-    let mut wait = caller.clone();
-    insert(&mut wait, "timeout_secs", timeout_secs);
-    insert(
-        &mut wait,
-        "reply_to",
-        sent["id"].as_str().context("send returned no id")?,
-    );
-    let wait_result = super::channel_wait::rpc_channel_wait(state, &Value::Object(wait)).await?;
-    let wait_text =
-        crate::channel_render::format_wait_result(&wait_result, crate::util::now_secs())?;
-    let mut lines = vec![format!("sent chat {id}")];
-    lines.extend(notice_lines);
-    lines.push(wait_text);
-    Ok(lines.join("\n"))
+    crate::channel_render::format_send_result(&sent, wait_result.as_ref(), crate::util::now_secs())
 }
 
 async fn reply(
@@ -220,12 +191,7 @@ async fn reply(
     insert(&mut call, "message", required(args, "message")?);
     insert(&mut call, "attachments", attachments(args, caller)?);
     let v = super::channel_send::rpc_channel_reply(state, &Value::Object(call)).await?;
-    let id = v["id"].as_str().unwrap_or("?");
-    let notice_lines =
-        crate::channel_render::send_notice_lines(&v, crate::channel_render::NoticeHint::Tool)?;
-    let mut lines = vec![format!("sent reply {id}")];
-    lines.extend(notice_lines);
-    Ok(lines.join("\n"))
+    crate::channel_render::format_reply_result(&v)
 }
 
 async fn channel_mutation(
@@ -238,17 +204,10 @@ async fn channel_mutation(
     insert(&mut caller, "channel", required(args, "channel")?);
     if join {
         let v = super::rpc_channel_join(state, &Value::Object(caller)).await?;
-        let channel = v["channel"].as_str().unwrap_or("?");
-        let mut text = format!("joined channel {channel}");
-        if let Some(notice) = v["history_notice"].as_str().filter(|n| !n.is_empty()) {
-            text.push('\n');
-            text.push_str(notice);
-        }
-        Ok(text)
+        Ok(crate::channel_render::format_channel_join_result(&v))
     } else {
         let v = super::rpc_channel_leave(state, &Value::Object(caller)).await?;
-        let channel = v["channel"].as_str().unwrap_or("?");
-        Ok(format!("left channel {channel}"))
+        Ok(crate::channel_render::format_channel_leave_result(&v))
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::Context;
 
 pub(super) async fn ambient(args: &Value, identity: &Value) -> Result<Value> {
     daemon_identity("channel_wait", ambient_params(args)?, identity).await

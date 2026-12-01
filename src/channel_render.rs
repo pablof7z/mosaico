@@ -71,6 +71,96 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
+// ── Shared agent-tool response rendering & argument parsing ──────────────────
+
+pub(crate) fn format_send_result(
+    sent: &Value,
+    wait_result: Option<&Value>,
+    now: u64,
+) -> Result<String> {
+    let id = sent["id"].as_str().unwrap_or("?");
+    let notices = send_notice_lines(sent, NoticeHint::Tool)?;
+    let mut lines = vec![format!("sent chat {id}")];
+    lines.extend(notices);
+    if let Some(outcome) = wait_result {
+        lines.push(format_wait_result(outcome, now)?);
+    }
+    Ok(lines.join("\n"))
+}
+
+pub(crate) fn format_reply_result(result: &Value) -> Result<String> {
+    let id = result["id"].as_str().unwrap_or("?");
+    let notices = send_notice_lines(result, NoticeHint::Tool)?;
+    let mut lines = vec![format!("sent reply {id}")];
+    lines.extend(notices);
+    Ok(lines.join("\n"))
+}
+
+pub(crate) fn format_dispatch_result(result: &Value) -> String {
+    let dispatch_id =
+        crate::idref::event_short_id(result["dispatch_event_id"].as_str().unwrap_or("?"));
+    let message_id =
+        crate::idref::event_short_id(result["message_event_id"].as_str().unwrap_or("?"));
+    let workspace = result["workspace"].as_str().unwrap_or("?");
+    let route = result["route_channel"].as_str().unwrap_or("?");
+    format!("dispatched {dispatch_id} in {workspace} via {route}; message {message_id}")
+}
+
+pub(crate) fn format_react_result(result: &Value) -> String {
+    let id = result["id"].as_str().unwrap_or("?");
+    let target = result["target"].as_str().unwrap_or("?");
+    let emoji = result["emoji"].as_str().unwrap_or("?");
+    format!("reacted {emoji} {id} to {target}")
+}
+
+pub(crate) fn format_channel_create_result(result: &Value) -> String {
+    let channel = result["channel"].as_str().unwrap_or("?");
+    let oid = result["orchestration_event_id"].as_str().unwrap_or("");
+    let mut text = if result["joined"].as_bool().unwrap_or(false) {
+        format!("{channel} created and joined")
+    } else {
+        format!("{channel} created")
+    };
+    if !oid.is_empty() {
+        let short = &oid[..oid.len().min(8)];
+        text.push_str(&format!("\n  orchestration kind:9 {short}"));
+    }
+    text
+}
+
+pub(crate) fn format_channel_join_result(result: &Value) -> String {
+    let channel = result["channel"].as_str().unwrap_or("?");
+    let mut text = format!("joined channel {channel}");
+    if let Some(notice) = result["history_notice"].as_str().filter(|n| !n.is_empty()) {
+        text.push('\n');
+        text.push_str(notice);
+    }
+    text
+}
+
+pub(crate) fn format_channel_leave_result(result: &Value) -> String {
+    let channel = result["channel"].as_str().unwrap_or("?");
+    format!("left channel {channel}")
+}
+
+/// Parse `["slug@backend", ...]` channel-create agent specs into RPC objects.
+pub(crate) fn parse_agent_specs(agents: &[Value]) -> Result<Vec<Value>> {
+    agents
+        .iter()
+        .map(|agent| {
+            let raw = agent
+                .as_str()
+                .context("agents entries must be strings like slug@backend")?;
+            let parsed = crate::idref::parse_agent_backend_ref(raw)
+                .with_context(|| format!("malformed agent {raw:?}"))?;
+            let backend = parsed
+                .backend
+                .with_context(|| format!("agent {raw:?} must include @backend"))?;
+            Ok(serde_json::json!({ "slug": parsed.slug, "backend": backend }))
+        })
+        .collect()
+}
+
 // ── Wait result rendering ─────────────────────────────────────────────────────
 
 /// Render a `channel_wait` RPC result as the agent-native text string.

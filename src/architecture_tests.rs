@@ -91,6 +91,21 @@ fn production_module_layers_preserve_acyclic_boundaries() {
     );
 }
 
+#[test]
+fn pi_extension_protocol_constant_matches_daemon_protocol_version() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations/pi/daemon.ts");
+    let source = std::fs::read_to_string(&path).expect("read integrations/pi/daemon.ts");
+    let expected = format!(
+        "const PROTOCOL = {}",
+        crate::daemon::protocol::PROTOCOL_VERSION_BASE
+    );
+    assert!(
+        source.lines().any(|line| line.trim() == expected),
+        "{} must declare `{expected}` to match Rust daemon protocol version",
+        path.display()
+    );
+}
+
 fn top_level_module(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     let first = rel.components().next()?.as_os_str().to_str()?;
