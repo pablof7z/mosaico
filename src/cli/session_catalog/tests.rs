@@ -141,7 +141,9 @@ fn open_turn_is_included_in_rough_busy_hint_and_json() {
         workspace: Some("mosaico".into()),
     };
 
-    let text = render::text(&page, 100);
+    let text = render::text(&page, 100, render::TextOptions::plain());
+    assert!(!text.contains('\u{1b}'));
+    assert!(text.contains("● @busy-codex   mosaico  working"));
     assert!(text.contains("busy ~1m"));
     assert!(text.contains("open: mosaico busy-codex"));
     assert!(text.contains("continue with --offset 1"));
@@ -152,6 +154,104 @@ fn open_turn_is_included_in_rough_busy_hint_and_json() {
     assert_eq!(value["sessions"][0]["open_command"], "mosaico busy-codex");
     assert_eq!(value["page"]["has_more"], true);
     assert_eq!(value["page"]["next_offset"], 1);
+}
+
+#[test]
+fn colored_output_uses_picker_palette_and_right_aligns_status() {
+    use crate::cli::interactive::session_picker::data::ChannelRef;
+    use crate::console_style::{
+        session_state_color_index, workspace_color_index, CHANNEL_COLOR_INDEX, MUTED_COLOR_INDEX,
+    };
+
+    let mut working = row(
+        "reed-538-codex",
+        "opensidian",
+        "Fix Bullet startup in Obsidian",
+        SessionState::Working,
+        10_000,
+    );
+    working.workspaces[0].channels.push(ChannelRef {
+        id: "bugs".into(),
+        name: "bugs".into(),
+    });
+    working.turn_count = 4;
+
+    let mut suspended = row(
+        "bravo-534-codex",
+        "ignored",
+        "Commit plugins",
+        SessionState::Suspended,
+        10_000,
+    );
+    suspended.workspaces.clear();
+    suspended.state_since = 6_400; // 1 hour ago, even though last_seen is now
+
+    let page = Page {
+        sessions: vec![working, suspended],
+        total: 2,
+        limit: 20,
+        offset: 0,
+        workspace: None,
+    };
+
+    let colored = render::text(
+        &page,
+        10_000,
+        render::TextOptions {
+            color: true,
+            width: Some(90),
+        },
+    );
+
+    let ws_color = workspace_color_index("opensidian");
+    let working_color = session_state_color_index(SessionState::Working);
+    let suspended_color = session_state_color_index(SessionState::Suspended);
+
+    assert!(colored.contains(&format!("\u{1b}[38;5;{working_color}m●\u{1b}[0m")));
+    assert!(colored.contains("\u{1b}[1m@reed-538-codex\u{1b}[0m"));
+    assert!(colored.contains(&format!("\u{1b}[1;38;5;{ws_color}mopensidian\u{1b}[0m")));
+    assert!(colored.contains(&format!(
+        "\u{1b}[38;5;{CHANNEL_COLOR_INDEX}m#opensidian/bugs\u{1b}[0m"
+    )));
+    assert!(colored.contains(&format!("\u{1b}[38;5;{working_color}mworking\u{1b}[0m")));
+    assert!(colored.contains(&format!(
+        "\u{1b}[38;5;{MUTED_COLOR_INDEX}m(no workspace)\u{1b}[0m"
+    )));
+    assert!(colored.contains(&format!(
+        "\u{1b}[38;5;{suspended_color}msuspended · 1 hour ago\u{1b}[0m"
+    )));
+
+    // Stripping ANSI escapes should leave header lines right-aligned to 90 visible columns.
+    let plain_lines: Vec<String> = colored.lines().map(strip_ansi).collect();
+    assert_eq!(plain_lines[0].chars().count(), 90, "{}", plain_lines[0]);
+    assert!(plain_lines[0].ends_with("working"), "{}", plain_lines[0]);
+    assert_eq!(plain_lines[1], "  Fix Bullet startup in Obsidian");
+    assert!(plain_lines[2].starts_with("  busy ~0s · 4 turns · open: mosaico reed-538-codex"));
+    assert_eq!(plain_lines[3], "");
+    assert_eq!(plain_lines[4].chars().count(), 90, "{}", plain_lines[4]);
+    assert!(
+        plain_lines[4].ends_with("suspended · 1 hour ago"),
+        "{}",
+        plain_lines[4]
+    );
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 #[test]

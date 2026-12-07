@@ -127,7 +127,10 @@ pub(super) async fn run(action: SessionCatalogAction) -> Result<()> {
     if json {
         println!("{}", render::json(&page, now)?);
     } else {
-        print!("{}", render::text(&page, now));
+        print!(
+            "{}",
+            render::text(&page, now, render::TextOptions::for_stdout())
+        );
     }
     Ok(())
 }

@@ -1,36 +1,96 @@
 use super::Page;
+use crate::cli::interactive::session_picker::data::WorkspaceGroup;
+use crate::console_style::{
+    paint_bold, paint_indexed, paint_muted, paint_session_state, paint_workspace_bold,
+    stdout_color_enabled, CHANNEL_COLOR_INDEX,
+};
+use crate::session_state::SessionState;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
+use std::io::IsTerminal as _;
+use unicode_width::UnicodeWidthStr as _;
 
-pub(super) fn text(page: &Page, now: u64) -> String {
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TextOptions {
+    pub(super) color: bool,
+    pub(super) width: Option<usize>,
+}
+
+impl TextOptions {
+    pub(super) fn for_stdout() -> Self {
+        let is_tty = std::io::stdout().is_terminal();
+        Self {
+            color: stdout_color_enabled(),
+            width: is_tty
+                .then(|| {
+                    crossterm::terminal::size()
+                        .ok()
+                        .map(|(w, _)| usize::from(w))
+                })
+                .flatten(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn plain() -> Self {
+        Self {
+            color: false,
+            width: None,
+        }
+    }
+}
+
+pub(super) fn text(page: &Page, now: u64, opts: TextOptions) -> String {
     let mut out = String::new();
-    for row in &page.sessions {
-        let workspaces = workspace_names(row);
+    for (index, row) in page.sessions.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let handle = format!("@{}", row.handle);
+        let (scope, scope_width) = render_scope(&row.workspaces, opts.color);
+        let status = state_status(row, now);
+        let left_width = 2 + handle.width() + 3 + scope_width;
+        let gap = match opts.width {
+            Some(term_width) => term_width
+                .saturating_sub(left_width + status.width())
+                .max(2),
+            None => 2,
+        };
+
+        let _ = writeln!(
+            out,
+            "{} {}   {}{}{}",
+            paint_session_state("●", row.state, opts.color),
+            paint_bold(&handle, opts.color),
+            scope,
+            " ".repeat(gap),
+            paint_session_state(&status, row.state, opts.color),
+        );
+
+        let work = work_summary(row);
+        if !work.is_empty() {
+            let _ = writeln!(out, "  {work}");
+        }
+
         let busy = busy_hint(row.approximate_busy_seconds(now));
-        let activity = activity_hint(row.last_activity(), now);
         let turns = format!(
             "{} turn{}",
             row.turn_count,
             if row.turn_count == 1 { "" } else { "s" }
         );
-        let _ = writeln!(
-            out,
-            "@{}  {} · busy {} · {} · {} · {}",
-            row.handle, row.state, busy, turns, workspaces, activity
-        );
-        let work = work_summary(row);
-        if !work.is_empty() {
-            let _ = writeln!(out, "  {work}");
-        }
-        let _ = writeln!(out, "  open: mosaico {}", row.handle);
+        let meta = format!("busy {busy} · {turns} · open: mosaico {}", row.handle);
+        let _ = writeln!(out, "  {}", paint_muted(&meta, opts.color));
     }
+
     if page.sessions.is_empty() {
-        out.push_str("No matching sessions.\n");
+        let _ = writeln!(out, "{}", paint_muted("No matching sessions.", opts.color));
+    } else {
+        out.push('\n');
     }
+
     let shown_end = page.offset.saturating_add(page.sessions.len());
-    let _ = writeln!(
-        out,
+    let footer = format!(
         "Showing {}-{} of {}{}",
         if page.sessions.is_empty() {
             0
@@ -43,6 +103,7 @@ pub(super) fn text(page: &Page, now: u64) -> String {
             .map(|offset| format!("; continue with --offset {offset}"))
             .unwrap_or_default()
     );
+    let _ = writeln!(out, "{}", paint_muted(&footer, opts.color));
     out
 }
 
@@ -98,38 +159,89 @@ pub(super) fn json(page: &Page, now: u64) -> Result<String> {
     }))?)
 }
 
-fn workspace_names(row: &super::SessionRow) -> String {
-    if row.workspaces.is_empty() {
-        return "(no workspace)".to_string();
+fn render_scope(workspaces: &[WorkspaceGroup], color: bool) -> (String, usize) {
+    if workspaces.is_empty() {
+        let label = "(no workspace)";
+        return (paint_muted(label, color), label.width());
     }
-    row.workspaces
-        .iter()
-        .map(|workspace| {
-            if workspace.name.is_empty() {
-                workspace.id.as_str()
-            } else {
-                workspace.name.as_str()
+    let mut out = String::new();
+    let mut width = 0;
+    for (index, workspace) in workspaces.iter().enumerate() {
+        if index > 0 {
+            out.push_str(&paint_muted(" · ", color));
+            width += " · ".width();
+        }
+        let label = if workspace.name.is_empty() {
+            workspace.id.as_str()
+        } else {
+            workspace.name.as_str()
+        };
+        out.push_str(&paint_workspace_bold(label, &workspace.id, color));
+        width += label.width();
+
+        let channels = workspace
+            .channels
+            .iter()
+            .filter(|channel| channel.id != workspace.id)
+            .collect::<Vec<_>>();
+        if !channels.is_empty() {
+            out.push_str(": ");
+            width += 2;
+            for (channel_index, channel) in channels.iter().enumerate() {
+                if channel_index > 0 {
+                    out.push(' ');
+                    width += 1;
+                }
+                let formatted = crate::channel_ref::format_channel_ref(
+                    &workspace.id,
+                    std::slice::from_ref(&channel.name),
+                );
+                width += formatted.width();
+                out.push_str(&paint_indexed(&formatted, CHANNEL_COLOR_INDEX, color));
             }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+        }
+    }
+    (out, width)
+}
+
+fn state_status(row: &super::SessionRow, now: u64) -> String {
+    let since = if row.state_since > 0 {
+        row.state_since
+    } else {
+        row.last_activity()
+    };
+    if row.state == SessionState::Working || since == 0 {
+        row.state.to_string()
+    } else {
+        format!("{} · {}", row.state, crate::util::relative_time(since, now))
+    }
 }
 
 fn work_summary(row: &super::SessionRow) -> String {
     let title = row.title.trim();
     let activity = row.activity.trim();
-    match (title.is_empty(), activity.is_empty() || activity == title) {
+    let work = match (title.is_empty(), activity.is_empty() || activity == title) {
         (true, _) => activity.to_string(),
         (false, true) => title.to_string(),
         (false, false) => format!("{title} — {activity}"),
-    }
-}
-
-fn activity_hint(last_activity: u64, now: u64) -> String {
-    if last_activity == 0 {
-        "activity unknown".to_string()
+    };
+    let Some(outcome) = row
+        .native_outcome
+        .as_ref()
+        .filter(|outcome| outcome.is_failure())
+    else {
+        return work;
+    };
+    let detail = outcome.error_message.trim();
+    let failure = if detail.is_empty() {
+        format!("native {}", outcome.outcome.replace('_', " "))
     } else {
-        crate::util::relative_time(last_activity, now)
+        format!("native {}: {detail}", outcome.outcome.replace('_', " "))
+    };
+    if work.is_empty() {
+        failure
+    } else {
+        format!("{work} — {failure}")
     }
 }
 

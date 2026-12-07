@@ -6,12 +6,8 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 const ACCENT: Color = Color::Indexed(45);
-const WORKING: Color = Color::Indexed(78);
-const IDLE: Color = Color::Indexed(45);
-const SUSPENDED: Color = Color::Indexed(214);
-const OFFLINE: Color = Color::Indexed(245);
-const CHANNEL: Color = Color::Indexed(75);
-const MUTED: Color = Color::Indexed(245);
+const CHANNEL: Color = Color::Indexed(crate::console_style::CHANNEL_COLOR_INDEX);
+const MUTED: Color = Color::Indexed(crate::console_style::MUTED_COLOR_INDEX);
 
 pub(super) fn lines(row: &SessionRow, now: u64, width: usize, focused: bool) -> [Line<'static>; 2] {
     let greyed = matches!(row.transport.as_str(), "acp" | "app-server" | "pi-rpc");
@@ -55,12 +51,7 @@ pub(super) fn lines(row: &SessionRow, now: u64, width: usize, focused: bool) -> 
 }
 
 fn state_color(state: crate::session_state::SessionState) -> Color {
-    match state {
-        crate::session_state::SessionState::Working => WORKING,
-        crate::session_state::SessionState::Idle => IDLE,
-        crate::session_state::SessionState::Suspended => SUSPENDED,
-        crate::session_state::SessionState::Offline => OFFLINE,
-    }
+    crate::console_style::session_state_ratatui_color(state)
 }
 
 fn scope_spans(workspaces: &[WorkspaceGroup]) -> Vec<Span<'static>> {
