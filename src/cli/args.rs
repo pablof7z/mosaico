@@ -103,7 +103,7 @@ pub(super) enum Cmd {
     /// Resume a session by its native Claude, Codex, Grok, Hermes, Kimi, Pi, AGY, or OpenCode id.
     #[command(hide = true)]
     Resume(ResumeArgs),
-    /// Find and list local agent sessions.
+    /// Find, list, or send messages to local agent sessions.
     #[command(hide = true)]
     Session {
         #[command(subcommand)]

@@ -11,6 +11,8 @@ mod message_notice;
 mod non_mention;
 #[path = "messaging/self_target.rs"]
 mod self_target;
+#[path = "messaging/session_send.rs"]
+mod session_send;
 #[path = "messaging/session_start.rs"]
 mod session_start;
 #[path = "messaging/target_wire.rs"]

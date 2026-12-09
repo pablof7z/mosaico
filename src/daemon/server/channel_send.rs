@@ -11,6 +11,7 @@ mod params;
 mod react;
 mod recipient;
 mod reply;
+mod session;
 #[cfg(test)]
 mod tests;
 pub(in crate::daemon::server) use params::caller_params;
@@ -18,6 +19,7 @@ pub(in crate::daemon::server) use react::rpc_channel_react;
 pub(in crate::daemon::server) use recipient::resolve_recipient;
 use recipient::TaggedRecipient;
 pub(in crate::daemon::server) use reply::rpc_channel_reply;
+pub(in crate::daemon::server) use session::rpc_session_send;
 
 pub(super) enum SelfTargetAction<'a> {
     Reply,

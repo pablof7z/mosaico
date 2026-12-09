@@ -1,6 +1,7 @@
 //! Scriptable local-session discovery over the operator-session projection.
 
 mod render;
+mod send;
 
 use super::interactive::session_picker::data::{fetch_sessions, SessionRow};
 use crate::session_state::SessionState;
@@ -17,6 +18,11 @@ pub(super) enum SessionCatalogAction {
     List(ListArgs),
     /// Fuzzy-search sessions across local workspaces.
     Find(FindArgs),
+    /// Send a signed chat message to a local session.
+    ///
+    /// The signing key must belong to the destination channel. Mosaico uses
+    /// the target's joined session room, workspace root, or sole joined channel.
+    Send(send::SendArgs),
 }
 
 #[derive(Args)]
@@ -87,7 +93,6 @@ enum Mode<'a> {
 }
 
 pub(super) async fn run(action: SessionCatalogAction) -> Result<()> {
-    let rows = fetch_sessions().await?;
     let now = crate::util::now_secs();
     let (page, json) = match action {
         SessionCatalogAction::List(args) => {
@@ -100,7 +105,12 @@ pub(super) async fn run(action: SessionCatalogAction) -> Result<()> {
                 })
             };
             (
-                query(rows, Mode::List, workspace.as_deref(), &args.common)?,
+                query(
+                    fetch_sessions().await?,
+                    Mode::List,
+                    workspace.as_deref(),
+                    &args.common,
+                )?,
                 args.common.json,
             )
         }
@@ -112,7 +122,7 @@ pub(super) async fn run(action: SessionCatalogAction) -> Result<()> {
             let current = current_workspace().ok();
             (
                 query(
-                    rows,
+                    fetch_sessions().await?,
                     Mode::Find {
                         query: query_text,
                         current_workspace: current.as_deref(),
@@ -123,6 +133,7 @@ pub(super) async fn run(action: SessionCatalogAction) -> Result<()> {
                 args.common.json,
             )
         }
+        SessionCatalogAction::Send(args) => return send::run(args).await,
     };
     if json {
         println!("{}", render::json(&page, now)?);

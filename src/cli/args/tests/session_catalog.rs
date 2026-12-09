@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn session_send_accepts_message_forms_and_rejects_conflicting_bodies() {
+    let prefix = ["mosaico", "session", "send", "@worker", "--nsec", "example"];
+    for body in [
+        &["--message", "hello"][..],
+        &["hello"][..],
+        &["-"][..],
+        &["--message", "-"][..],
+    ] {
+        assert!(Cli::try_parse_from(prefix.into_iter().chain(body.iter().copied())).is_ok());
+    }
+
+    let err = Cli::try_parse_from(prefix.into_iter().chain(["hello", "--message", "again"]))
+        .err()
+        .expect("conflicting message sources");
+    assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+}
+
+#[test]
 fn list_parses_pagination_and_all_workspaces() {
     let cli = Cli::try_parse_from([
         "mosaico",

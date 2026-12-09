@@ -44,6 +44,7 @@ pub(super) async fn dispatch(state: &Arc<DaemonState>, req: &Request) -> Respons
         "session_end" => rpc_session_end(state, &req.params).await,
         "session_kill" => rpc_session_kill(state, &req.params).await,
         "session_pty_wrap" => rpc_session_pty_wrap(state, &req.params).await,
+        "session_send" => channel_send::rpc_session_send(state, &req.params).await,
         "session_delivery_open" => session_delivery::rpc_open(state, &req.params),
         "session_delivery_wait" => session_delivery::rpc_wait(state, &req.params).await,
         "session_delivery_ack" => session_delivery::rpc_ack(state, &req.params).await,

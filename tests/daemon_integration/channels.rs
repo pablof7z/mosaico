@@ -37,7 +37,8 @@ mod session_rooms;
 /// A valid (throwaway) operator nsec for the local relay — the HUMAN's key.
 /// `userNsec` is ONLY used to sign user-prompt events; its pubkey is whitelisted
 /// so it's granted admin in every group (signed by `mosaicoPrivateKey`).
-const EXAMPLE_USER_NSEC: &str = "nsec1eulru7a67wt9ndqxv424kmgvd6uyd8defdxh7y9peut28f2p2vhs35m5h4";
+pub(crate) const EXAMPLE_USER_NSEC: &str =
+    "nsec1eulru7a67wt9ndqxv424kmgvd6uyd8defdxh7y9peut28f2p2vhs35m5h4";
 /// A valid (throwaway) backend seckey (hex) — distinct from the user's key, per
 /// doctrine: `userNsec` is the human, `mosaicoPrivateKey` is the backend. The
 /// backend is the management signer (group create/lock/put-user/etc.) and is
