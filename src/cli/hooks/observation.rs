@@ -35,6 +35,7 @@ pub(super) async fn report_observation(
     watch_pid: Option<i32>,
     profile: Option<String>,
 ) -> Result<String> {
+    let pid_is_shared = watch_pid.is_some_and(process_is_shared_host);
     let params = session_start_params(
         |key| std::env::var(key).ok(),
         host,
@@ -44,6 +45,7 @@ pub(super) async fn report_observation(
         harness_session_id,
         resume_id,
         watch_pid,
+        pid_is_shared,
         profile,
     );
     let v = super::super::daemon_call_hook_async_with_items("session_start", params, |item| {
@@ -68,6 +70,7 @@ fn session_start_params(
     harness_session_id: Option<String>,
     resume_id: Option<String>,
     watch_pid: Option<i32>,
+    pid_is_shared: bool,
     profile: Option<String>,
 ) -> serde_json::Value {
     let var = |key: &str| env(key).filter(|s| !s.is_empty());
@@ -86,6 +89,7 @@ fn session_start_params(
         "resume_id": resume_id,
         "cwd": cwd.to_string_lossy(),
         "watch_pid": watch_pid,
+        "pid_is_shared": pid_is_shared,
         "pty_session": pty_session,
         "pubkey": pubkey,
         "endpoint_kind": pty_session.as_ref().map(|_| "pty"),
@@ -113,10 +117,21 @@ pub(super) fn render_init_progress(item: &serde_json::Value) {
     eprintln!("[mosaico init +{elapsed}ms] {phase}: {message}");
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ObservedHarnessProcess {
+    pub(crate) harness: &'static str,
+    pub(crate) pid: i32,
+    pub(crate) shared_host: bool,
+}
+
 /// Identify the nearest supported harness ancestor independently of the hook
 /// adapter's host claim. Returning `None` is intentional: callers must diagnose
 /// missing observation instead of inferring a harness from payload shape.
 pub(super) fn find_ancestor_harness() -> Option<(&'static str, i32)> {
+    find_ancestor_harness_process().map(|obs| (obs.harness, obs.pid))
+}
+
+pub(super) fn find_ancestor_harness_process() -> Option<ObservedHarnessProcess> {
     let mut pid = std::process::id() as i32;
     let mut seen = std::collections::HashSet::new();
     for _ in 0..16 {
@@ -124,8 +139,8 @@ pub(super) fn find_ancestor_harness() -> Option<(&'static str, i32)> {
         if ppid <= 1 || !seen.insert(ppid) {
             return None;
         }
-        if let Some(harness) = harness_for_process(ppid) {
-            return Some((harness, ppid));
+        if let Some(obs) = observe_process(ppid) {
+            return Some(obs);
         }
         pid = ppid;
     }
@@ -133,9 +148,34 @@ pub(super) fn find_ancestor_harness() -> Option<(&'static str, i32)> {
 }
 
 pub(super) fn harness_for_process(pid: i32) -> Option<&'static str> {
+    observe_process(pid).map(|obs| obs.harness)
+}
+
+pub(super) fn process_is_shared_host(pid: i32) -> bool {
+    observe_process(pid).is_some_and(|obs| obs.shared_host)
+}
+
+fn observe_process(pid: i32) -> Option<ObservedHarnessProcess> {
     let command = ps_comm(pid).to_lowercase();
     let args = ps_args(pid).unwrap_or_default().to_lowercase();
-    harness_from_process(&command, &args)
+    let harness = harness_from_process(&command, &args)?;
+    let shared_host = is_shared_host_process(harness, &command, &args);
+    Some(ObservedHarnessProcess {
+        harness,
+        pid,
+        shared_host,
+    })
+}
+
+fn is_shared_host_process(harness: &str, command: &str, args: &str) -> bool {
+    match harness {
+        "codex" => {
+            command.contains("app-server-daemon")
+                || args.contains("app-server-daemon")
+                || args.split_whitespace().any(|tok| tok == "app-server")
+        }
+        _ => false,
+    }
 }
 
 fn harness_from_process(command: &str, args: &str) -> Option<&'static str> {

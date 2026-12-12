@@ -9,11 +9,14 @@ Spawns an in-daemon `SessionTask` (publishes profile and presence, declares its
 SDK product demand, and routes mentions — today's `runtime::run_session`).
 
 ```jsonc
-params: {"agent": "coder", "observed_harness": "claude-code", "claimed_harness": "claude-code"|null, "admitted_preset": "unrestricted"|null, "admitted_transport": "pty"|"acp"|"app-server"|"pi-rpc"|null, "endpoint_provenance": "launch"|"hook", "pty_session": "endpoint-id"|null, "endpoint_kind": "pty"|"acp"|"app-server"|"pi-rpc"|null, "profile": "reviewer"|null, "harness_session": "native-id"|null, "cwd": "/path", "watch_pid": 12345|null}
+params: {"agent": "coder", "observed_harness": "claude-code", "claimed_harness": "claude-code"|null, "admitted_preset": "unrestricted"|null, "admitted_transport": "pty"|"acp"|"app-server"|"pi-rpc"|null, "endpoint_provenance": "launch"|"hook", "pty_session": "endpoint-id"|null, "endpoint_kind": "pty"|"acp"|"app-server"|"pi-rpc"|null, "profile": "reviewer"|null, "harness_session": "native-id"|null, "cwd": "/path", "watch_pid": 12345|null, "pid_is_shared": false}
 result: {"pubkey": "hex"}
 ```
 
-`harness_session` is a typed harness locator and never identity. A session is
+`harness_session` is a typed harness locator and never identity. When `pid_is_shared`
+is `true` (multi-session host daemons such as `codex app-server-daemon`), `watch_pid`
+is used only for process liveness polling: the daemon does not bind a 1:1 `pid`
+locator or retire other running sessions sharing that PID. A session is
 addressed by its dashed public handle, such as `@quill-codex`, backed by the
 session's own minted pubkey. The npub is its permanent copy-paste resume value;
 the handle is a seven-day offline lease. The provider opens the workspace root

@@ -16,6 +16,10 @@ pub(super) struct SessionStartParams {
     pub(super) cwd: Option<String>,
     #[serde(default)]
     pub(super) watch_pid: Option<i32>,
+    /// True when `watch_pid` belongs to a multi-session host daemon (such as
+    /// `codex app-server-daemon`) rather than a 1:1 session process.
+    #[serde(default)]
+    pub(super) pid_is_shared: bool,
     #[serde(default)]
     pub(super) pty_session: Option<String>,
     #[serde(default)]

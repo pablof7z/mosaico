@@ -1,4 +1,4 @@
-use super::{extract_agent_flag, harness_from_process};
+use super::{extract_agent_flag, harness_from_process, is_shared_host_process};
 
 fn argv(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
@@ -127,9 +127,35 @@ fn session_start_params_forward_agent_session_name_as_a_soft_hint() {
         None,
         None,
         None,
+        false,
         None,
     );
 
     assert_eq!(params["session_name_hint"], "orchestrator-child-7");
+    assert_eq!(params["pid_is_shared"], false);
     assert!(params["session_name"].is_null());
+}
+
+#[test]
+fn detects_shared_codex_app_server_host_processes() {
+    assert!(is_shared_host_process(
+        "codex",
+        "/users/dev/.codex/packages/app-server-daemon/releases/1.0/app-server-daemon",
+        "/users/dev/.codex/packages/app-server-daemon/releases/1.0/app-server-daemon"
+    ));
+    assert!(is_shared_host_process(
+        "codex",
+        "/usr/local/bin/codex",
+        "/usr/local/bin/codex app-server --listen stdio://"
+    ));
+    assert!(!is_shared_host_process(
+        "codex",
+        "/usr/local/bin/codex",
+        "/usr/local/bin/codex --yolo"
+    ));
+    assert!(!is_shared_host_process(
+        "agy",
+        "agy",
+        "agy --dangerously-skip-permissions"
+    ));
 }

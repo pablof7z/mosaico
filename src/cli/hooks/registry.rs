@@ -1,4 +1,4 @@
-use super::observation::find_ancestor_harness;
+use super::observation::{find_ancestor_harness_process, ObservedHarnessProcess};
 use crate::cli::turn::EmitFormat;
 use crate::session::Harness;
 
@@ -152,8 +152,8 @@ fn hook_event_name(hook_type: &str) -> &'static str {
     }
 }
 
-pub(super) fn caller_watch_pid_anchor() -> Option<(&'static str, i32)> {
-    find_ancestor_harness()
+pub(super) fn caller_watch_pid_anchor() -> Option<ObservedHarnessProcess> {
+    find_ancestor_harness_process()
 }
 
 #[cfg(test)]

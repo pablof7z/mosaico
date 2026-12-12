@@ -45,7 +45,7 @@ pub(super) fn resolve_existing_pubkey(
             .harness_session
             .as_ref()
             .is_some_and(|value| !value.is_empty());
-    if resolved.is_some() || has_stronger_locator {
+    if resolved.is_some() || has_stronger_locator || params.pid_is_shared {
         return Ok(resolved);
     }
     let pid = params.watch_pid.map(|pid| pid.to_string());
@@ -121,14 +121,16 @@ pub(super) fn bind_locators(
     {
         store.set_native_resume_locator(pubkey, harness, native, now)?;
     }
-    if let Some(pid) = params.watch_pid {
-        store.put_session_locator(
-            harness,
-            crate::state::LOCATOR_PID,
-            &pid.to_string(),
-            pubkey,
-            now,
-        )?;
+    if !params.pid_is_shared {
+        if let Some(pid) = params.watch_pid {
+            store.put_session_locator(
+                harness,
+                crate::state::LOCATOR_PID,
+                &pid.to_string(),
+                pubkey,
+                now,
+            )?;
+        }
     }
     Ok(())
 }

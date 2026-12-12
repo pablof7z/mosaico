@@ -11,6 +11,7 @@ mod pre_tool;
 mod prompt;
 mod registry;
 
+pub(super) use observation::ObservedHarnessProcess;
 use observation::{
     find_ancestor_harness, find_direct_agent_invocation, harness_for_process, report_observation,
 };
@@ -22,7 +23,7 @@ use registry::{find_hook_host, HostDef};
 // Standard harnesses add one HOOK_HOSTS entry; non-standard needs extend
 // HostDef fields rather than adding branches to hook_run.
 
-pub(super) fn caller_watch_pid_anchor() -> Option<(&'static str, i32)> {
+pub(super) fn caller_watch_pid_anchor() -> Option<observation::ObservedHarnessProcess> {
     registry::caller_watch_pid_anchor()
 }
 

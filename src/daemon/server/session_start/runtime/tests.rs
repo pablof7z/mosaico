@@ -81,3 +81,59 @@ fn bind_locators_records_native_resume_locator() {
         .expect("hosted ACP launch must record a native_resume locator");
     assert_eq!(locator.locator_value, "acp-session-123");
 }
+
+#[tokio::test]
+async fn shared_pid_does_not_bind_or_resolve_pid_locator() {
+    let state = DaemonState::new_for_test().await;
+    state
+        .with_store(|store| -> anyhow::Result<()> {
+            store.reserve_hook_session_for_test(&crate::state::RegisterSession {
+                pubkey: "pk-a".into(),
+                observed_harness: "codex".into(),
+                agent_slug: "codex".into(),
+                launch_channel_h: "mosaico".into(),
+                work_root: "mosaico".into(),
+                child_pid: Some(68975),
+                now: 1,
+            })?;
+            let params = SessionStartParams {
+                harness_session: Some("thread-a".into()),
+                watch_pid: Some(68975),
+                pid_is_shared: true,
+                ..Default::default()
+            };
+            bind_locators(store, &params, "codex", "pk-a", 1)?;
+            assert_eq!(
+                store
+                    .resolve_pubkey_by_locator(
+                        "codex",
+                        crate::state::LOCATOR_NATIVE_RESUME,
+                        "thread-a"
+                    )?
+                    .as_deref(),
+                Some("pk-a")
+            );
+            assert_eq!(
+                store.resolve_pubkey_by_locator("codex", crate::state::LOCATOR_PID, "68975")?,
+                None
+            );
+            Ok(())
+        })
+        .unwrap();
+
+    // Even if a legacy pid locator existed, pid_is_shared refuses to resolve via PID.
+    state
+        .with_store(|store| {
+            store.put_session_locator("codex", crate::state::LOCATOR_PID, "68975", "pk-a", 2)
+        })
+        .unwrap();
+    let shared_lookup = SessionStartParams {
+        watch_pid: Some(68975),
+        pid_is_shared: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve_existing_pubkey(&state, &shared_lookup, "codex").unwrap(),
+        None
+    );
+}

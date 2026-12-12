@@ -82,25 +82,34 @@ pub(in crate::daemon::server) fn resolve_session(
                 format!("unknown public session {selector:?}; use an npub, hex pubkey, or handle")
             });
     }
-    // 2. Hosted PTY endpoint.
+    // 2. Hosted PTY endpoint (fail closed: never fall through to weaker locators).
     if let Some(pty_session) = anchor.pty_session.filter(|s| !s.is_empty()) {
-        if let Some(rec) = state.with_store(|s| {
-            s.running_session_for_locator(None, crate::state::LOCATOR_PTY, pty_session)
-        })? {
-            return Ok(rec);
-        }
+        return state
+            .with_store(|s| {
+                s.running_session_for_locator(None, crate::state::LOCATOR_PTY, pty_session)
+            })?
+            .with_context(|| {
+                format!("no running mosaico session for hosted endpoint {pty_session:?}")
+            });
     }
-    // 3. Harness-native resume locator reported by a hook (live only).
+    // 3. Harness-native resume locator reported by a hook or thread env var
+    // (live only, fail closed: never fall through to watch_pid).
     if let (Some(hs), Some(harness)) = (
         anchor.harness_session.filter(|s| !s.is_empty()),
         anchor.harness.filter(|harness| !harness.is_empty()),
     ) {
         let harness = crate::session::Harness::from_str(harness).as_str();
-        if let Some(rec) = state.with_store(|s| {
-            s.running_session_for_locator(Some(harness), crate::state::LOCATOR_NATIVE_RESUME, hs)
-        })? {
-            return Ok(rec);
-        }
+        return state
+            .with_store(|s| {
+                s.running_session_for_locator(
+                    Some(harness),
+                    crate::state::LOCATOR_NATIVE_RESUME,
+                    hs,
+                )
+            })?
+            .with_context(|| {
+                format!("no running {harness} mosaico session for harness session {hs:?}")
+            });
     }
     // 4. Watched harness process — exact for native harness shells that were
     // not launched through mosaico and therefore lack a PTY anchor.
@@ -120,8 +129,8 @@ pub(in crate::daemon::server) fn resolve_session(
 
 #[cfg(test)]
 mod tests {
-    use super::work_root_for;
-    use crate::state::Store;
+    use super::{resolve_session, work_root_for, CallerAnchor, DaemonState};
+    use crate::state::{RegisterSession, StopReason, Store, LOCATOR_NATIVE_RESUME, LOCATOR_PID};
 
     #[test]
     fn work_root_for_walks_to_top_level_root() {
@@ -135,5 +144,77 @@ mod tests {
         assert_eq!(work_root_for(&store, "deep").unwrap(), "root");
         assert_eq!(work_root_for(&store, "root").unwrap(), "root");
         assert!(work_root_for(&store, "unknown").is_err());
+    }
+
+    #[tokio::test]
+    async fn harness_session_does_not_fall_through_to_watch_pid_when_stopped() {
+        let state = DaemonState::new_for_test().await;
+        state
+            .with_store(|store| -> anyhow::Result<()> {
+                store.reserve_hook_session_for_test(&RegisterSession {
+                    pubkey: "pk-a".into(),
+                    observed_harness: "codex".into(),
+                    agent_slug: "codex".into(),
+                    launch_channel_h: "mosaico".into(),
+                    work_root: "mosaico".into(),
+                    child_pid: Some(68975),
+                    now: 1,
+                })?;
+                store.put_session_locator("codex", LOCATOR_NATIVE_RESUME, "thread-a", "pk-a", 1)?;
+                store.mark_runtime_stopped("pk-a", StopReason::Superseded, 2)?;
+
+                store.reserve_hook_session_for_test(&RegisterSession {
+                    pubkey: "pk-b".into(),
+                    observed_harness: "codex".into(),
+                    agent_slug: "codex".into(),
+                    launch_channel_h: "mosaico".into(),
+                    work_root: "mosaico".into(),
+                    child_pid: Some(68975),
+                    now: 2,
+                })?;
+                store.put_session_locator("codex", LOCATOR_PID, "68975", "pk-b", 2)?;
+                Ok(())
+            })
+            .unwrap();
+
+        let anchor = CallerAnchor {
+            harness: Some("codex"),
+            harness_session: Some("thread-a"),
+            watch_pid: Some(68975),
+            ..Default::default()
+        };
+        let err = resolve_session(&state, &anchor)
+            .expect_err("stopped harness_session must not fall through to sibling watch_pid");
+        assert!(err.to_string().contains("thread-a"));
+    }
+
+    #[tokio::test]
+    async fn pty_session_does_not_fall_through_to_watch_pid() {
+        let state = DaemonState::new_for_test().await;
+        state
+            .with_store(|store| -> anyhow::Result<()> {
+                store.reserve_hook_session_for_test(&RegisterSession {
+                    pubkey: "pk-b".into(),
+                    observed_harness: "codex".into(),
+                    agent_slug: "codex".into(),
+                    launch_channel_h: "mosaico".into(),
+                    work_root: "mosaico".into(),
+                    child_pid: Some(68975),
+                    now: 1,
+                })?;
+                store.put_session_locator("codex", LOCATOR_PID, "68975", "pk-b", 1)?;
+                Ok(())
+            })
+            .unwrap();
+
+        let anchor = CallerAnchor {
+            pty_session: Some("missing-pty"),
+            harness: Some("codex"),
+            watch_pid: Some(68975),
+            ..Default::default()
+        };
+        let err = resolve_session(&state, &anchor)
+            .expect_err("missing pty_session must not fall through to watch_pid");
+        assert!(err.to_string().contains("missing-pty"));
     }
 }

@@ -7,6 +7,7 @@ pub(crate) struct InvocationContext {
     session: Option<String>,
     pty_session: Option<String>,
     harness: Option<&'static str>,
+    harness_session: Option<String>,
     watch_pid: Option<i32>,
     agent: Option<String>,
     cwd: Option<String>,
@@ -14,39 +15,62 @@ pub(crate) struct InvocationContext {
 
 impl InvocationContext {
     pub(crate) fn from_current_process() -> Self {
-        let session = std::env::var("MOSAICO_PUBKEY")
-            .ok()
-            .filter(|value| !value.is_empty());
-        let pty_session = super::pty_session_env();
-        let admitted_harness = std::env::var("MOSAICO_OBSERVED_HARNESS")
-            .ok()
-            .filter(|value| !value.is_empty())
-            .and_then(|value| match crate::session::Harness::from_str(&value) {
-                crate::session::Harness::Unknown => None,
-                harness => Some(harness.as_str()),
-            });
-        let watch_anchor = if pty_session.is_none() && admitted_harness.is_none() {
-            super::hooks::caller_watch_pid_anchor()
+        Self::from_env_and_anchor(
+            |key| std::env::var(key).ok(),
+            super::hooks::caller_watch_pid_anchor,
+            std::env::current_dir()
+                .ok()
+                .map(|p| p.to_string_lossy().to_string()),
+        )
+    }
+
+    fn from_env_and_anchor(
+        env: impl Fn(&str) -> Option<String>,
+        watch_anchor_fn: impl FnOnce() -> Option<super::hooks::ObservedHarnessProcess>,
+        cwd: Option<String>,
+    ) -> Self {
+        let var = |key: &str| env(key).filter(|value| !value.is_empty());
+        let session = var("MOSAICO_PUBKEY");
+        let pty_session = var("MOSAICO_PTY_SESSION");
+        let admitted_harness =
+            var("MOSAICO_OBSERVED_HARNESS").and_then(
+                |value| match crate::session::Harness::from_str(&value) {
+                    crate::session::Harness::Unknown => None,
+                    harness => Some(harness.as_str()),
+                },
+            );
+        let native_thread = if pty_session.is_none() {
+            var("CODEX_THREAD_ID").map(|thread_id| ("codex", thread_id))
         } else {
             None
         };
-        let (harness, watch_pid) = admitted_harness.map_or_else(
-            || {
-                watch_anchor
-                    .map(|(harness, pid)| (Some(harness), Some(pid)))
-                    .unwrap_or((None, None))
-            },
-            |harness| (Some(harness), None),
-        );
+        let (harness, harness_session, watch_pid) =
+            if let Some((native_harness, thread_id)) = native_thread {
+                (
+                    Some(admitted_harness.unwrap_or(native_harness)),
+                    Some(thread_id),
+                    None,
+                )
+            } else if pty_session.is_none() && admitted_harness.is_none() {
+                match watch_anchor_fn() {
+                    Some(obs) => (
+                        Some(obs.harness),
+                        None,
+                        (!obs.shared_host).then_some(obs.pid),
+                    ),
+                    None => (None, None, None),
+                }
+            } else {
+                (admitted_harness, None, None)
+            };
         Self {
             session,
             pty_session,
             harness,
+            harness_session,
             watch_pid,
-            agent: super::agent_env_slug(),
-            cwd: std::env::current_dir()
-                .ok()
-                .map(|p| p.to_string_lossy().to_string()),
+            agent: var("MOSAICO_AGENT"),
+            cwd,
         }
     }
 
@@ -55,6 +79,7 @@ impl InvocationContext {
             "session": self.session,
             "pty_session": self.pty_session,
             "harness": self.harness,
+            "harness_session": self.harness_session,
             "watch_pid": self.watch_pid,
             "agent": self.agent,
             "cwd": self.cwd,
@@ -86,5 +111,62 @@ mod tests {
         );
         assert_eq!(params["session"], "pubkey");
         assert_eq!(params["cwd"], "/override");
+    }
+
+    #[test]
+    fn codex_thread_id_anchors_unhosted_cli_on_harness_session_without_watch_pid() {
+        let ctx = InvocationContext::from_env_and_anchor(
+            |key| match key {
+                "CODEX_THREAD_ID" => Some("01a25f2c-2fc3-7552-b5da-a56521d4e8ed".into()),
+                _ => None,
+            },
+            || unreachable!("CODEX_THREAD_ID should bypass ancestor watch_pid lookup"),
+            Some("/work/mosaico".into()),
+        );
+        let json = ctx.to_rpc_json();
+        assert_eq!(json["harness"], "codex");
+        assert_eq!(
+            json["harness_session"],
+            "01a25f2c-2fc3-7552-b5da-a56521d4e8ed"
+        );
+        assert!(json["watch_pid"].is_null());
+    }
+
+    #[test]
+    fn shared_host_process_omits_watch_pid_when_no_thread_env_is_present() {
+        let ctx = InvocationContext::from_env_and_anchor(
+            |_| None,
+            || {
+                Some(super::super::hooks::ObservedHarnessProcess {
+                    harness: "codex",
+                    pid: 68975,
+                    shared_host: true,
+                })
+            },
+            Some("/work/mosaico".into()),
+        );
+        let json = ctx.to_rpc_json();
+        assert_eq!(json["harness"], "codex");
+        assert!(json["harness_session"].is_null());
+        assert!(json["watch_pid"].is_null());
+    }
+
+    #[test]
+    fn single_session_process_keeps_watch_pid_when_unhosted() {
+        let ctx = InvocationContext::from_env_and_anchor(
+            |_| None,
+            || {
+                Some(super::super::hooks::ObservedHarnessProcess {
+                    harness: "agy",
+                    pid: 92701,
+                    shared_host: false,
+                })
+            },
+            Some("/work/mosaico".into()),
+        );
+        let json = ctx.to_rpc_json();
+        assert_eq!(json["harness"], "agy");
+        assert!(json["harness_session"].is_null());
+        assert_eq!(json["watch_pid"], 92701);
     }
 }

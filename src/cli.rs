@@ -52,16 +52,6 @@ pub(crate) fn agent_env_slug() -> Option<String> {
     select_agent_env(std::env::var("MOSAICO_AGENT").ok())
 }
 
-/// The hosted PTY session this CLI invocation runs in. It is present in the
-/// harness env from process birth and is 1:1 with the session, so the daemon
-/// resolves its typed PTY locator to the caller's pubkey. Native harness shells
-/// fall back to native locators, watched pid, or channel scan.
-pub(crate) fn pty_session_env() -> Option<String> {
-    std::env::var("MOSAICO_PTY_SESSION")
-        .ok()
-        .filter(|s| !s.is_empty())
-}
-
 /// Build the typed caller identity and channel it into the daemon's stable RPC
 /// JSON shape. One definition keeps senders from drifting; merge call-specific
 /// fields on top with [`rpc_params`].

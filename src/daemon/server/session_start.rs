@@ -107,15 +107,17 @@ pub(in crate::daemon::server) async fn rpc_session_start(
         None
     };
 
-    replacement::retire_conflicting_pid_runtime(
-        state,
-        &pubkey,
-        &p.agent,
-        harness_name,
-        p.watch_pid,
-        &work_root,
-    )
-    .await?;
+    if !p.pid_is_shared {
+        replacement::retire_conflicting_pid_runtime(
+            state,
+            &pubkey,
+            &p.agent,
+            harness_name,
+            p.watch_pid,
+            &work_root,
+        )
+        .await?;
+    }
     let existing = state.with_store(|store| store.get_session(&pubkey))?;
     let already_running = existing
         .as_ref()
