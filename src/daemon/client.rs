@@ -11,22 +11,20 @@
 use super::protocol::{
     client_hello, daemon_too_new_message, handshake_decision, please_exit, HandshakeDecision,
     Request, Response, Welcome, DAEMON_HANDSHAKE_IO_TIMEOUT, DAEMON_RESPAWN_GRACE,
-    DAEMON_STARTUP_TIMEOUT,
 };
-use super::{lock_path, socket_path};
-use crate::config;
+use super::socket_path;
 use anyhow::{bail, Context, Result};
-use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{
     unix::{OwnedReadHalf, OwnedWriteHalf},
     UnixStream,
 };
 
-mod startup;
-
-use startup::spawn_daemon_if_absent;
-pub use startup::StartupLock;
+async fn spawn_daemon_if_absent() -> Result<()> {
+    tokio::task::spawn_blocking(super::startup::ensure_daemon_running)
+        .await
+        .context("daemon startup task panicked")?
+}
 
 /// A live connection to the daemon, post-handshake.
 pub struct Client {

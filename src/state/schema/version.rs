@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use rusqlite::Connection;
 use std::fmt;
 
-pub(super) const SCHEMA_VERSION: u32 = 28;
+pub(super) const SCHEMA_VERSION: u32 = 29;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SchemaMismatch {

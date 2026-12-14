@@ -52,28 +52,16 @@ fn cli_subprocess_blocking_path_session_start_and_who() {
         "session-start did not register an opencode pubkey"
     );
     let sid = sid.unwrap();
-    // Forensics logs are now scoped to per-session dirs. The session-start hook
-    // payload has no session_id key (opencode with no id), so it lands in _unscoped.
+    // Hooks must not write unbounded per-session forensic logs on disk.
     let hook_log_path = home
         .dir
         .path()
         .join("sessions")
         .join("_unscoped")
         .join("hook-calls.jsonl");
-    let hook_log = std::fs::read_to_string(&hook_log_path).expect("hook forensic log");
-    let first_hook: serde_json::Value =
-        serde_json::from_str(hook_log.lines().next().expect("hook log line"))
-            .expect("hook log json");
-    assert_eq!(first_hook["hook"]["host"], "opencode");
-    assert_eq!(first_hook["hook"]["type"], "session-start");
-    assert_eq!(first_hook["stdin"]["raw"], payload);
-    assert_eq!(
-        first_hook["process"]["argv"][0],
-        bin().display().to_string()
-    );
     assert!(
-        first_hook["parent_chain"].as_array().is_some(),
-        "parent chain should be captured"
+        !hook_log_path.exists(),
+        "hooks must not write forensic hook-calls.jsonl logs"
     );
 
     // who --all-workspaces shows the agent (blocking client + real renderer).

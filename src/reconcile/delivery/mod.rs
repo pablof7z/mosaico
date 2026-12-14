@@ -25,17 +25,6 @@ pub enum DeliveryAction {
     ClearDeadEndpoint,
 }
 
-impl DeliveryAction {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Inject => "inject",
-            Self::DeferDebounced => "defer_debounced",
-            Self::DeferNoEndpoint => "defer_no_endpoint",
-            Self::ClearDeadEndpoint => "clear_dead_endpoint",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeliveryDecision {
     pub pubkey: String,

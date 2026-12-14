@@ -5,9 +5,10 @@ use crate::state::ConfirmedAdmissionCommit;
 mod repair;
 #[cfg(test)]
 pub(super) use repair::cleanup_still_due;
+pub(super) use repair::RepairBackoff;
 
-pub(super) async fn reconcile_running(state: &Arc<DaemonState>) {
-    repair::reconcile_running(state).await;
+pub(super) async fn reconcile_running(state: &Arc<DaemonState>, backoff: &mut RepairBackoff) {
+    repair::reconcile_running(state, backoff).await;
 }
 
 /// Revalidate a relay-admission task while `standing_sync` is held. Existing

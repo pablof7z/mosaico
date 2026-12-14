@@ -66,7 +66,7 @@ fn request_shutdown() -> bool {
 fn wait_for_exit() -> bool {
     let deadline = Instant::now() + DAEMON_SHUTDOWN_TIMEOUT;
     loop {
-        match crate::daemon::client::StartupLock::try_acquire() {
+        match crate::daemon::StartupLock::try_acquire() {
             Ok(Some(_lock)) => {
                 eprintln!("[mosaico] daemon stopped");
                 return true;

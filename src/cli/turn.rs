@@ -27,7 +27,6 @@ pub(super) enum EmitFormat {
 
 pub(super) struct HookContextResult {
     pub(super) context: Option<String>,
-    pub(super) audit: serde_json::Value,
     pub(super) emitted: bool,
 }
 
@@ -47,22 +46,12 @@ pub(super) async fn turn_start(
         if let Some(notice) = degraded_notice {
             emit_context(&notice, emit);
             return Ok(HookContextResult {
-                context: Some(notice.clone()),
-                audit: serde_json::json!({
-                    "kind": "turn_start",
-                    "skipped": "empty-session-id",
-                    "output": { "emitted": true, "bytes": notice.len(), "text": notice },
-                }),
+                context: Some(notice),
                 emitted: true,
             });
         }
         return Ok(HookContextResult {
             context: None,
-            audit: serde_json::json!({
-                "kind": "turn_start",
-                "skipped": "empty-session-id",
-                "output": { "emitted": false, "bytes": 0, "text": null },
-            }),
             emitted: false,
         });
     }
@@ -81,23 +70,13 @@ pub(super) async fn turn_start(
                 tracing::error!(error = %format!("{e:#}"), "turn_start: daemon RPC failed; emitting degraded marker only");
                 emit_context(&notice, emit);
                 return Ok(HookContextResult {
-                    context: Some(notice.clone()),
-                    audit: serde_json::json!({
-                        "kind": "turn_start",
-                        "daemon_rpc_error": format!("{e:#}"),
-                        "output": { "emitted": true, "bytes": notice.len(), "text": notice },
-                    }),
+                    context: Some(notice),
                     emitted: true,
                 });
             }
             eprintln!("[mosaico] turn-start hook skipped: {e:#}");
             return Ok(HookContextResult {
                 context: None,
-                audit: serde_json::json!({
-                    "kind": "turn_start",
-                    "daemon_rpc_error": format!("{e:#}"),
-                    "output": { "emitted": false, "bytes": 0, "text": null },
-                }),
                 emitted: false,
             });
         }
@@ -112,13 +91,11 @@ pub(super) async fn turn_start(
         emit_context(&ctx, emit);
         return Ok(HookContextResult {
             context: Some(ctx),
-            audit: v["audit"].clone(),
             emitted: true,
         });
     }
     Ok(HookContextResult {
         context: None,
-        audit: v["audit"].clone(),
         emitted: false,
     })
 }
@@ -135,11 +112,6 @@ pub(super) async fn turn_check(
     if crate::daemon::is_inhibited() {
         return Ok(HookContextResult {
             context: None,
-            audit: serde_json::json!({
-                "kind": "turn_check",
-                "skipped": "daemon-inhibited",
-                "output": { "emitted": false, "bytes": 0, "text": null },
-            }),
             emitted: false,
         });
     }
@@ -153,13 +125,11 @@ pub(super) async fn turn_check(
             emit_context(ctx, emit);
             return Ok(HookContextResult {
                 context: Some(ctx.to_string()),
-                audit: v["audit"].clone(),
                 emitted: true,
             });
         }
         Ok(HookContextResult {
             context: None,
-            audit: v["audit"].clone(),
             emitted: false,
         })
     })
@@ -170,11 +140,6 @@ pub(super) async fn turn_check(
             eprintln!("[mosaico] post-tool-use hook skipped: {e:#}");
             Ok(HookContextResult {
                 context: None,
-                audit: serde_json::json!({
-                    "kind": "turn_check",
-                    "daemon_rpc_error": format!("{e:#}"),
-                    "output": { "emitted": false, "bytes": 0, "text": null },
-                }),
                 emitted: false,
             })
         }

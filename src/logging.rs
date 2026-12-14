@@ -146,6 +146,68 @@ where
     }
 }
 
+// ── size-capped rotating log writer ───────────────────────────────────────────
+
+const MAX_DAEMON_LOG_BYTES: u64 = 10 * 1024 * 1024;
+
+struct RotatingFileWriter {
+    path: std::path::PathBuf,
+    max_bytes: u64,
+    file: std::fs::File,
+    written: u64,
+}
+
+impl RotatingFileWriter {
+    fn open(path: &Path, max_bytes: u64) -> std::io::Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        let written = file.metadata().map(|m| m.len()).unwrap_or(0);
+        Ok(Self {
+            path: path.to_path_buf(),
+            max_bytes,
+            file,
+            written,
+        })
+    }
+
+    fn rotated_path(&self) -> std::path::PathBuf {
+        let mut s = self.path.as_os_str().to_os_string();
+        s.push(".1");
+        std::path::PathBuf::from(s)
+    }
+
+    fn rotate_if_needed(&mut self, incoming: u64) -> std::io::Result<()> {
+        if self.written.saturating_add(incoming) <= self.max_bytes {
+            return Ok(());
+        }
+        let _ = std::io::Write::flush(&mut self.file);
+        let backup = self.rotated_path();
+        let _ = std::fs::rename(&self.path, &backup);
+        self.file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&self.path)?;
+        self.written = 0;
+        Ok(())
+    }
+}
+
+impl std::io::Write for RotatingFileWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = self.rotate_if_needed(buf.len() as u64);
+        let n = self.file.write(buf)?;
+        self.written = self.written.saturating_add(n as u64);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
 // ── public init ───────────────────────────────────────────────────────────────
 
 pub fn init_daemon_logging(log_path: &Path) -> Result<()> {
@@ -153,13 +215,9 @@ pub fn init_daemon_logging(log_path: &Path) -> Result<()> {
 
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("mosaico=info"));
+    let rotating = RotatingFileWriter::open(log_path, MAX_DAEMON_LOG_BYTES)?;
 
     if std::io::stdout().is_terminal() {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_path)?;
-
         let stdout_layer = layer()
             .event_format(DaemonFormatter)
             .with_ansi(true)
@@ -168,7 +226,7 @@ pub fn init_daemon_logging(log_path: &Path) -> Result<()> {
         let file_layer = layer()
             .event_format(DaemonFormatter)
             .with_ansi(false)
-            .with_writer(std::sync::Mutex::new(file));
+            .with_writer(std::sync::Mutex::new(rotating));
 
         tracing_subscriber::registry()
             .with(filter)
@@ -176,16 +234,42 @@ pub fn init_daemon_logging(log_path: &Path) -> Result<()> {
             .with(file_layer)
             .init();
     } else {
-        let stdout_layer = layer()
+        let file_layer = layer()
             .event_format(DaemonFormatter)
             .with_ansi(false)
-            .with_writer(std::io::stdout);
+            .with_writer(std::sync::Mutex::new(rotating));
 
         tracing_subscriber::registry()
             .with(filter)
-            .with(stdout_layer)
+            .with(file_layer)
             .init();
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn rotating_writer_caps_file_size_and_keeps_one_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("daemon.log");
+        let mut writer = RotatingFileWriter::open(&path, 64).unwrap();
+        for i in 0..20 {
+            writeln!(writer, "line-{i:02}-payload-padding").unwrap();
+        }
+        writer.flush().unwrap();
+
+        let active_len = std::fs::metadata(&path).unwrap().len();
+        let backup = path.with_extension("log.1");
+        let backup_len = std::fs::metadata(&backup).unwrap().len();
+        assert!(active_len <= 64, "active log exceeded cap: {active_len}");
+        assert!(
+            backup_len > 0 && backup_len <= 64,
+            "backup len: {backup_len}"
+        );
+    }
 }

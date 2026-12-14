@@ -16,8 +16,7 @@ selected key, sends once through the configured relay, and reports the relay's
 acknowledgement. Failed or unconfirmed ordinary writes have no background queue.
 
 Do not run another `containers/mosaico/run --profile <live-profile>` command,
-including a bare `mosaico` invocation, `channel`, `debug explain`, or `debug
-hook-tail`. A second daemon can replace the socket and destroy the live agent's
+including a bare `mosaico` invocation, `channel`, or `who`. A second daemon can replace the socket and destroy the live agent's
 delivery path. Stop the launched container first if same-profile CLI inspection
 is required.
 
@@ -25,8 +24,6 @@ After stopping it, supported diagnostics include:
 
 ```bash
 bash containers/mosaico/run --profile claude mosaico
-bash containers/mosaico/run --profile claude mosaico debug explain event:<id>
-bash containers/mosaico/run --profile claude mosaico debug hook-tail
 ```
 
 ## Report

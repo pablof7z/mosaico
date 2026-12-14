@@ -25,6 +25,7 @@ pub enum PublishReason {
     Renewed,
 }
 
+#[cfg(test)]
 impl PublishReason {
     pub fn as_str(self) -> &'static str {
         match self {

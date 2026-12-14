@@ -8,7 +8,6 @@ pub struct RetentionPruneReport {
     pub delivered_inbox: usize,
     pub completed_event_claims: usize,
     pub native_turn_attempts: usize,
-    pub receipts: usize,
     pub channel_readiness_attempts: usize,
     pub event_arrivals: usize,
 }
@@ -18,7 +17,6 @@ impl RetentionPruneReport {
         self.delivered_inbox
             + self.completed_event_claims
             + self.native_turn_attempts
-            + self.receipts
             + self.channel_readiness_attempts
             + self.event_arrivals
     }
@@ -51,10 +49,6 @@ impl Store {
              WHERE finished_at>0 AND finished_at<?1",
             params![completed_ledgers_before],
         )?;
-        let receipts = self.conn.execute(
-            "DELETE FROM receipts WHERE created_at > 0 AND created_at < ?1",
-            params![completed_ledgers_before],
-        )?;
         let channel_readiness_attempts = self.conn.execute(
             "DELETE FROM channel_readiness_attempts WHERE created_at > 0 AND created_at < ?1",
             params![completed_ledgers_before],
@@ -68,7 +62,6 @@ impl Store {
             delivered_inbox,
             completed_event_claims,
             native_turn_attempts,
-            receipts,
             channel_readiness_attempts,
             event_arrivals,
         })

@@ -8,15 +8,6 @@ pub(super) enum AgyScopeRejection {
     MissingCliAncestry,
 }
 
-impl AgyScopeRejection {
-    pub(super) fn note(self) -> &'static str {
-        match self {
-            Self::NonCliSurface => "agy-non-cli-surface",
-            Self::MissingCliAncestry => "agy-missing-cli-ancestry",
-        }
-    }
-}
-
 /// Detect non-CLI Antigravity product directories in `transcriptPath` or
 /// `artifactDirectoryPath`. Antigravity CLI uses `antigravity-cli/`, whereas
 /// Antigravity App uses `antigravity/` and IDE uses `antigravity-ide/`.

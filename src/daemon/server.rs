@@ -1,9 +1,9 @@
 //! The daemon process: sole owner of state.db and Nostr provider I/O.
-use super::client::StartupLock;
 use super::protocol::{
     protocol_version, Hello, PleaseExit, Request, Response, Welcome, ERR_PROTOCOL_SKEW,
 };
 use super::tail_event::TailEvent;
+use super::StartupLock;
 use super::{socket_path, store_path};
 use crate::config::{self, Config};
 use crate::domain::{ChatMessage, DomainEvent};
@@ -134,7 +134,7 @@ impl DaemonState {
         _trigger: &str,
         fact: crate::reconcile::DeliveryScanFact,
     ) -> Result<Vec<crate::reconcile::DeliveryEffect>> {
-        crate::delivery_seam::drive(&self.store, fact)
+        crate::delivery_seam::drive(fact)
     }
     pub(crate) fn fabric_provider(&self) -> Arc<Nip29Provider> {
         self.provider()
@@ -211,7 +211,7 @@ use channels_rpc::{
     ensure_session_room, rpc_channel_archive, rpc_channel_create, rpc_channel_delete,
     rpc_channel_edit, rpc_channel_list,
 };
-use diagnostics::{log_nip29_role_decision, rpc_explain, rpc_local_backend};
+use diagnostics::{log_nip29_role_decision, rpc_local_backend};
 use engine_lifecycle::{cancel_session, engine_params_for, reconcile_sessions, spawn_session};
 pub use lifecycle::run;
 use lifecycle::{write_json, ClientGuard, InitProgress};

@@ -7,14 +7,12 @@ use super::{PendingPublishJobs, StatusOutcome};
 use crate::domain::Status;
 use crate::fabric_provider::{ConfirmedGroupScope, Nip29Provider};
 use crate::reconcile::StatusEffect;
-use crate::state::Store;
 
 const PUBLISH_ATTEMPTS: usize = 3;
 const RETRY_DELAY: Duration = Duration::from_millis(250);
 
 /// What one job's publication achieved.
 pub(super) struct PublishReport {
-    pub(super) ids: Vec<String>,
     /// Some effect stopped only because the local publish gate could not yet
     /// verify its channel from the group view; it can succeed once the view
     /// delivers the group.
@@ -30,7 +28,6 @@ pub(super) async fn apply_status_effects(
     prior_deferrals: u32,
     pending: &Arc<Mutex<PendingPublishJobs>>,
 ) -> PublishReport {
-    let mut ids = Vec::new();
     let mut deferred = false;
     for effect in &outcome.effects {
         let (status, require_member) = match effect {
@@ -49,7 +46,6 @@ pub(super) async fn apply_status_effects(
                         source_ref,
                         "status accepted by relay"
                     );
-                    ids.push(event_id);
                     break;
                 }
                 Err(error) => {
@@ -80,7 +76,7 @@ pub(super) async fn apply_status_effects(
             }
         }
     }
-    PublishReport { ids, deferred }
+    PublishReport { deferred }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -141,37 +137,4 @@ async fn enqueue_status(
         }
     };
     Ok(event_id.to_hex())
-}
-
-pub(super) fn record_status_receipt(
-    store: &Mutex<Store>,
-    outcome: &StatusOutcome,
-    event_ids: &[String],
-) {
-    let Some(artifact_ref) = event_ids.first().cloned() else {
-        return;
-    };
-    let effects = outcome
-        .effects
-        .iter()
-        .map(|effect| match effect {
-            StatusEffect::Publish { reason, .. } => reason.as_str(),
-            StatusEffect::Expire { .. } => "expire",
-        })
-        .collect::<Vec<_>>();
-    let changed_summary = serde_json::json!({
-        "pubkey": outcome.pubkey,
-        "effects": effects,
-    })
-    .to_string();
-    let row = crate::state::receipts::NewReceipt {
-        surface: "status".into(),
-        transaction_id: outcome.revision as i64,
-        revision: outcome.revision as i64,
-        changed_summary,
-        commands: serde_json::to_string(&effects).unwrap_or_else(|_| "[]".into()),
-        artifact_ref: Some(artifact_ref),
-        created_at: crate::instrument::now_millis(),
-    };
-    crate::instrument::record_receipt(&store.lock().expect("store mutex poisoned"), row);
 }

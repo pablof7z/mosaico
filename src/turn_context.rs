@@ -46,9 +46,6 @@ pub(crate) fn render_hook_context(
 pub(crate) struct TurnContext {
     pub(crate) text: Option<String>,
     pub(crate) receipt: HookContextReceipt,
-    /// Monotonic render identifiers for the receipts ledger.
-    pub(crate) transaction_id: i64,
-    pub(crate) revision: i64,
 }
 
 impl TurnContext {

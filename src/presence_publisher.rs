@@ -10,7 +10,6 @@ use tokio::sync::mpsc;
 
 use crate::fabric_provider::{ConfirmedGroupScope, Nip29Provider};
 use crate::reconcile::{StatusOutcome, StatusReconciler};
-use crate::state::Store;
 
 #[cfg(test)]
 use crate::{domain::Status, reconcile::StatusEffect};
@@ -107,10 +106,7 @@ pub(crate) struct PresencePublisher {
 }
 
 impl PresencePublisher {
-    pub(crate) fn spawn(
-        provider: Arc<RwLock<Arc<Nip29Provider>>>,
-        store: Arc<Mutex<Store>>,
-    ) -> PresencePublisher {
+    pub(crate) fn spawn(provider: Arc<RwLock<Arc<Nip29Provider>>>) -> PresencePublisher {
         let pending = Arc::new(Mutex::new(PendingPublishJobs::default()));
         let deferred = Arc::new(Mutex::new(deferred::DeferredJobs::default()));
         let publish_pending = pending.clone();
@@ -121,7 +117,6 @@ impl PresencePublisher {
             deferred.clone(),
             Arc::new(move |job: PublishJob| {
                 let provider = publish_provider.clone();
-                let store = store.clone();
                 let pending = publish_pending.clone();
                 let deferred = publish_deferred.clone();
                 Box::pin(async move {
@@ -139,7 +134,6 @@ impl PresencePublisher {
                         &pending,
                     )
                     .await;
-                    publication::record_status_receipt(&store, &job.outcome, &report.ids);
                     deferred
                         .lock()
                         .expect("deferred presence queue poisoned")

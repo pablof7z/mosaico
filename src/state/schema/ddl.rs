@@ -165,6 +165,8 @@ CREATE TABLE IF NOT EXISTS inbox (
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_pending
     ON inbox(target_pubkey, state, created_at);
+CREATE INDEX IF NOT EXISTS idx_inbox_delivered_at
+    ON inbox(delivered_at);
 
 CREATE TABLE IF NOT EXISTS event_claims (
     event_id       TEXT NOT NULL,
@@ -194,4 +196,6 @@ CREATE TABLE IF NOT EXISTS channel_resolution_intents (
     created_at  INTEGER NOT NULL,
     PRIMARY KEY (parent, name)
 );
+CREATE INDEX IF NOT EXISTS idx_channel_resolution_intents_channel
+    ON channel_resolution_intents(channel_h);
 "#;

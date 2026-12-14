@@ -35,6 +35,6 @@ notification-delta projection, multi-relay router, or compatibility facade.
 Presence and profiles may coalesce and retry only because they are replaceable
 desired state; chat and management writes never inherit that policy.
 
-Local routes, inbox work, arrival fences, and receipts survive restart because
+Local routes, inbox work, and arrival fences survive restart because
 they are local execution facts. They never prove current relay membership or
 resurrect a message removed from the current NIP-29 view.

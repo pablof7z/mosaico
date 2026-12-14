@@ -19,8 +19,6 @@ fn advisory_updates_the_exact_emitted_text_and_receipt() {
             Some("fabric"),
             Vec::new(),
         ),
-        transaction_id: 1,
-        revision: 1,
     };
     turn.append_advisory("<channel-topology-nudge />", "channel-topology-nudge");
 

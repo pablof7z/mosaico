@@ -9,16 +9,14 @@
 
 use super::protocol::{
     client_hello, daemon_too_new_message, handshake_decision, please_exit, HandshakeDecision,
-    DAEMON_HANDSHAKE_IO_TIMEOUT, DAEMON_RESPAWN_GRACE, DAEMON_STARTUP_TIMEOUT,
+    DAEMON_HANDSHAKE_IO_TIMEOUT, DAEMON_RESPAWN_GRACE,
 };
 use super::socket_path;
-use super::spawn::spawn_detached_daemon;
-use crate::config;
 use anyhow::{anyhow, bail, Context, Result};
 use std::fmt;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const DEFAULT_RESPONSE_IO_TIMEOUT: Duration = Duration::from_secs(2);
 const SLOW_RESPONSE_IO_TIMEOUT: Duration = Duration::from_secs(25);
@@ -27,7 +25,12 @@ const SLOW_RESPONSE_IO_TIMEOUT: Duration = Duration::from_secs(25);
 /// request, and return the `ok` payload. Mirrors the async client's behavior
 /// including the version-skew exit+respawn, but synchronously.
 pub fn call(method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
-    call_with_attempt(method, &params, try_call, spawn_if_absent)
+    call_with_attempt(
+        method,
+        &params,
+        try_call,
+        super::startup::ensure_daemon_running,
+    )
 }
 
 fn call_with_attempt<F, S>(
@@ -235,61 +238,6 @@ fn method_policy(method: &str) -> MethodPolicy {
             "ping" | "who" | "my_session" | "pty_status" | "pty_resumable" | "channel_members"
         ),
     }
-}
-
-/// Synchronous spawn-if-absent: under the startup `flock`, reclaim a stale
-/// socket and spawn a detached daemon, then poll-connect.
-fn spawn_if_absent() -> Result<()> {
-    config::ensure_dir(&config::mosaico_home())?;
-
-    let mut noted_wait = false;
-    let mut spawned_child: Option<std::process::Child> = None;
-    let wait_deadline = Instant::now() + DAEMON_STARTUP_TIMEOUT;
-    while Instant::now() < wait_deadline {
-        if daemon_answers_ping() {
-            return Ok(());
-        }
-        if let Some(lock) = super::client::StartupLock::try_acquire()? {
-            eprintln!("[mosaico] starting daemon...");
-            let sock = socket_path();
-            if sock.exists() {
-                let _ = std::fs::remove_file(&sock);
-            }
-            spawned_child = Some(spawn_detached_daemon()?);
-            drop(lock);
-            break;
-        }
-        if !noted_wait {
-            eprintln!("[mosaico] waiting for daemon to finish startup...");
-            noted_wait = true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-
-    let mut noted_ready = false;
-    let deadline = Instant::now() + DAEMON_STARTUP_TIMEOUT;
-    while Instant::now() < deadline {
-        if daemon_answers_ping() {
-            return Ok(());
-        }
-        if let Some(child) = spawned_child.as_mut() {
-            match super::poll_spawned_child(child) {
-                super::SpawnedChildStatus::LostRace => spawned_child = None,
-                super::SpawnedChildStatus::Crashed(msg) => bail!("{msg}"),
-                super::SpawnedChildStatus::Running => {}
-            }
-        }
-        if !noted_ready {
-            eprintln!("[mosaico] waiting for daemon to answer RPCs...");
-            noted_ready = true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    bail!("daemon socket exists but did not answer the handshake within 30s");
-}
-
-fn daemon_answers_ping() -> bool {
-    matches!(try_call("ping", &serde_json::json!({})), Ok(Outcome::Ok(_)))
 }
 
 #[cfg(test)]

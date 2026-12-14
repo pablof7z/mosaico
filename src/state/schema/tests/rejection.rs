@@ -47,7 +47,7 @@ fn declining_reset_keeps_incompatible_db_and_aborts() {
             mismatch,
             &SchemaMismatch::Older {
                 found: 27,
-                expected: 28
+                expected: 29
             }
         );
         Ok(false)

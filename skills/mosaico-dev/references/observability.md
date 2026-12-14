@@ -7,7 +7,7 @@ Do not infer success from one surface.
 
 An active launch container owns the daemon for its bind-mounted profile. Never
 start a second container with that profile to inspect `sessions`, `channel`,
-`debug explain`, `debug hook-tail`, or any other daemon-backed command. The
+`channel`, `who`, or any other daemon-backed command. The
 second daemon can replace the socket and evict the live session.
 
 While the launch is alive, use:
@@ -120,29 +120,12 @@ obligations to inspect.
 For an earlier failure, search the full file with timestamps. Keep logs until
 the result has been reported.
 
-## Hook forensics
+## Hook inspection
 
-After the launch container is stopped:
-
-```bash
-bash containers/mosaico/run --profile claude mosaico debug hook-tail
-```
-
-Use it for SessionStart, prompt/context injection, Stop/PostToolUse, installed
-hook paths, and stale hook configuration. If its TUI cannot open, use daemon and
-relay logs instead.
-
-For Grok, also inspect `.container-state/grok/home/.grok/hooks/mosaico.json` and
+For Grok, inspect `.container-state/grok/home/.grok/hooks/mosaico.json` and
 confirm hook commands name `grok`, not `claude-code`. Correlate the hook process
-with the launched PTY PID before treating it as session provenance.
-
-Explain a published artifact with the current diagnostic path:
-
-```bash
-bash containers/mosaico/run --profile claude mosaico debug explain event:<id>
-```
-
-Again, run neither command concurrently with a same-profile launched agent.
+with the launched PTY PID before treating it as session provenance. Use daemon
+and relay logs for turn and publication diagnostics.
 
 ## Probe directory
 

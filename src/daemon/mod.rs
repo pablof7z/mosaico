@@ -15,6 +15,8 @@ pub(crate) mod storage_paths;
 pub mod tail_event;
 
 mod spawn;
+mod startup;
+pub use startup::StartupLock;
 
 use crate::config;
 use std::path::PathBuf;
@@ -41,15 +43,26 @@ pub fn log_path() -> PathBuf {
 /// unreadable/absent log yields a placeholder rather than propagating a
 /// second error.
 pub(crate) fn tail_daemon_log() -> String {
+    use std::io::{Read as _, Seek as _, SeekFrom};
     const MAX_LINES: usize = 20;
-    match std::fs::read_to_string(log_path()) {
-        Ok(contents) => {
-            let lines: Vec<&str> = contents.lines().collect();
-            let start = lines.len().saturating_sub(MAX_LINES);
-            lines[start..].join("\n")
-        }
-        Err(e) => format!("(could not read daemon.log: {e})"),
+    const MAX_TAIL_BYTES: u64 = 16 * 1024;
+    let mut file = match std::fs::File::open(log_path()) {
+        Ok(f) => f,
+        Err(e) => return format!("(could not read daemon.log: {e})"),
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let seek_to = len.saturating_sub(MAX_TAIL_BYTES);
+    if seek_to > 0 {
+        let _ = file.seek(SeekFrom::Start(seek_to));
     }
+    let mut buf = Vec::new();
+    if let Err(e) = file.read_to_end(&mut buf) {
+        return format!("(could not read daemon.log: {e})");
+    }
+    let contents = String::from_utf8_lossy(&buf);
+    let lines: Vec<&str> = contents.lines().collect();
+    let start = lines.len().saturating_sub(MAX_LINES);
+    lines[start..].join("\n")
 }
 
 /// Outcome of polling a daemon `Child` this process just spawned.

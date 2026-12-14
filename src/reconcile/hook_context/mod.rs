@@ -15,8 +15,6 @@ const COORDINATION_REMINDER_COOLDOWN_TURNS: u64 = 8;
 pub struct HookContextOutcome {
     pub text: Option<String>,
     pub receipt: HookContextReceipt,
-    pub transaction_id: i64,
-    pub revision: i64,
 }
 
 #[derive(Default)]
@@ -27,7 +25,6 @@ pub struct HookContextState {
     last_now: Option<i64>,
     last_headless_mode: Option<bool>,
     coordination_cooldown_from_turn: Option<u64>,
-    revision: i64,
 }
 
 impl HookContextState {
@@ -90,7 +87,6 @@ impl HookContextState {
         self.last_view = Some(view);
         self.last_cursor = Some(cursor);
         self.last_now = Some(now);
-        self.revision = self.revision.saturating_add(1);
 
         HookContextOutcome {
             receipt: HookContextReceipt::new(
@@ -103,8 +99,6 @@ impl HookContextState {
                 input_causes,
             ),
             text,
-            transaction_id: self.revision,
-            revision: self.revision,
         }
     }
 

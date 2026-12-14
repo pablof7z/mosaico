@@ -34,7 +34,7 @@ pub(super) fn run() -> Result<()> {
     if !super::request_shutdown() {
         bail!("selected daemon did not stop; no runtime state was deleted")
     }
-    let Some(_startup) = crate::daemon::client::StartupLock::try_acquire()? else {
+    let Some(_startup) = crate::daemon::StartupLock::try_acquire()? else {
         bail!("selected daemon is running or starting; no runtime state was deleted")
     };
 

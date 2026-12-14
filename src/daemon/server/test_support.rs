@@ -61,7 +61,7 @@ impl DaemonState {
         let nostr = Arc::new(std::sync::RwLock::new(nostr));
         let nip29_view = Arc::new(std::sync::RwLock::new(view));
         let presence_publisher =
-            crate::presence_publisher::PresencePublisher::spawn(provider.clone(), store.clone());
+            crate::presence_publisher::PresencePublisher::spawn(provider.clone());
         let catalog = CatalogState::new();
         *catalog.harnesses.lock().unwrap() = installed_harnesses;
         Arc::new(DaemonState {

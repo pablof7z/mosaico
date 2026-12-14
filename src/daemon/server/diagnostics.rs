@@ -30,18 +30,3 @@ pub(in crate::daemon::server) fn log_nip29_role_decision(
 #[cfg(test)]
 #[path = "diagnostics/tests.rs"]
 mod tests;
-
-/// `explain <handle>`: resolve a `scheme:value` handle against the receipts
-/// ledger. The store is daemon-owned, so the CLI reaches the pure
-/// [`crate::explain`] engine through this one RPC (like `who`).
-pub(in crate::daemon::server) fn rpc_explain(
-    state: &Arc<DaemonState>,
-    params: &serde_json::Value,
-) -> Result<serde_json::Value> {
-    let handle = params
-        .get("handle")
-        .and_then(|h| h.as_str())
-        .context("explain: missing `handle` param")?;
-    let handle = crate::explain::parse_handle(handle)?;
-    state.with_store(|s| crate::explain::explain(s, &handle))
-}

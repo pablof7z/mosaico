@@ -1,4 +1,3 @@
-use super::hook_forensics::HookCallLog;
 use super::HostDef;
 
 /// Harness user-prompt text used to corroborate PTY inject acceptance.
@@ -31,7 +30,6 @@ pub(super) fn note_empty_session_id(
     hook_type: &str,
     sid: &str,
     obj: Option<&serde_json::Map<String, serde_json::Value>>,
-    call_log: &HookCallLog,
 ) {
     if sid.is_empty()
         && matches!(
@@ -47,14 +45,6 @@ pub(super) fn note_empty_session_id(
              fabric injection skipped this turn",
             host.name(),
             host.session_id_fields
-        );
-        call_log.note(
-            "empty-session-id",
-            serde_json::json!({
-                "host": host.name(),
-                "hook_type": hook_type,
-                "fields_tried": host.session_id_fields,
-            }),
         );
     }
 }

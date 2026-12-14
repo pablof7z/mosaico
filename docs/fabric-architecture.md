@@ -29,7 +29,7 @@ flowchart LR
 | `NostrRuntime` | One `nostr-sdk` client, one relay connection, SDK subscription ids, reconnect behavior, a bounded `nostr-memory` database, and exact-relay sends | NIP-29 policy, key selection, durable writes, generic retries |
 | `Nip29Provider` and `fabric/nip29` | Product demand shapes, NIP-29 encoding/decoding, membership policy, and signing with caller-selected keys | Sockets, connection recovery, key selection, a second raw event store |
 | `Nip29View` | One atomically replaced decoded current level | Event history, deltas, persistence, invented absence |
-| `state.db` | Sessions, local routes and fences, signer custody, inbox/claims, filesystem bindings, attachment locations, and local receipts | Relay event payloads, group/profile/status/message caches, publication obligations |
+| `state.db` | Sessions, local routes and fences, signer custody, inbox/claims, filesystem bindings, and attachment locations | Relay event payloads, group/profile/status/message caches, publication obligations |
 
 This shape is intentionally not a generic Nostr framework. Mosaico has one
 product, one relay selection, and one NIP-29 wire contract. Abstractions exist

@@ -1,4 +1,4 @@
-//! Operational ledgers that explain local attempts and reconciler decisions.
+//! Operational ledgers that explain local attempts and turn execution.
 
 pub(super) const OPERATIONAL_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS channel_readiness_attempts (
@@ -9,15 +9,8 @@ CREATE TABLE IF NOT EXISTS channel_readiness_attempts (
 );
 CREATE INDEX IF NOT EXISTS idx_channel_readiness_attempts_channel
     ON channel_readiness_attempts(channel_h, created_at);
-
-CREATE TABLE IF NOT EXISTS receipts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, surface TEXT NOT NULL,
-    transaction_id INTEGER NOT NULL, revision INTEGER NOT NULL,
-    changed_summary TEXT NOT NULL, commands TEXT NOT NULL,
-    artifact_ref TEXT, created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_receipts_surface ON receipts(surface, created_at);
-CREATE INDEX IF NOT EXISTS idx_receipts_artifact_ref ON receipts(artifact_ref);
+CREATE INDEX IF NOT EXISTS idx_channel_readiness_attempts_created_at
+    ON channel_readiness_attempts(created_at);
 "#;
 
 pub(in crate::state::schema) const NATIVE_TURN_SCHEMA: &str = r#"

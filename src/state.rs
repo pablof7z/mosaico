@@ -197,7 +197,6 @@ mod profiles;
 mod workspace_roots;
 pub use workspace_roots::WorkspaceBinding;
 mod reactions;
-pub mod receipts;
 mod retention;
 pub(crate) mod work_start;
 pub use retention::{RetentionPruneReport, COMPLETED_LEDGER_RETENTION_SECS};

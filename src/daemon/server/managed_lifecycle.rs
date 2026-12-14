@@ -32,11 +32,14 @@ pub(super) fn spawn(state: Arc<DaemonState>) {
     });
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(RECONCILE_INTERVAL);
+        // Slow standing repairs must delay the next tick, never trigger a burst.
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut repair_backoff = standing::RepairBackoff::default();
         loop {
             tick.tick().await;
             replay_supervisor_exits(&state).await;
             presentation::reconcile(&state).await;
-            standing::reconcile_running(&state).await;
+            standing::reconcile_running(&state, &mut repair_backoff).await;
             eviction::reconcile_stopping(&state).await;
             eviction::evict_due_idle_sessions(&state).await;
         }

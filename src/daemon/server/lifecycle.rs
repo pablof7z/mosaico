@@ -49,8 +49,7 @@ pub async fn run() -> Result<()> {
     ));
     let provider = Arc::new(std::sync::RwLock::new(provider));
     let nostr = Arc::new(std::sync::RwLock::new(nostr));
-    let presence_publisher =
-        crate::presence_publisher::PresencePublisher::spawn(provider.clone(), store.clone());
+    let presence_publisher = crate::presence_publisher::PresencePublisher::spawn(provider.clone());
     let state = Arc::new(DaemonState {
         store,
         provider,

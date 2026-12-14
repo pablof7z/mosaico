@@ -2,7 +2,6 @@ use clap::{Args, Command, CommandFactory, Parser, Subcommand};
 
 use super::admin::ChannelAction;
 use super::agents::AgentsArgs;
-use super::debug::DebugAction;
 use super::dispatch::DispatchArgs;
 use super::harness::HarnessAction;
 use super::install::SetupArgs;
@@ -136,12 +135,6 @@ pub(super) enum Cmd {
     My {
         #[command(subcommand)]
         action: MyAction,
-    },
-    /// Local debugging tools for hook injection and command telemetry.
-    #[command(hide = true)]
-    Debug {
-        #[command(subcommand)]
-        action: DebugAction,
     },
     /// Internal portable-pty supervisor process.
     #[command(name = "__pty-supervisor", hide = true)]

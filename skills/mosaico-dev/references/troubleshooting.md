@@ -128,8 +128,8 @@ same-profile command. After it is stopped, remove only a stale socket if needed
 and relaunch.
 
 While an agent is alive, only host log reads, croissant logs, `nak`, and
-`probe-lab` are safe. Same-profile `sessions`, `channel`, `debug explain`, and
-`debug hook-tail` must wait until the launch container stops.
+`probe-lab` are safe. Same-profile `sessions`, `channel`, and `who` must wait
+until the launch container stops.
 
 ## Stale local state
 

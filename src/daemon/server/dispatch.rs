@@ -58,7 +58,6 @@ pub(super) async fn dispatch(state: &Arc<DaemonState>, req: &Request) -> Respons
         "turn_check" => rpc_turn_check(state, &req.params).await,
         "turn_end" => rpc_turn_end(state, &req.params).await,
         "cross_project_path_classify" => cross_project_boundary::rpc_classify(state, &req.params),
-        "explain" => rpc_explain(state, &req.params),
         "local_backend" => rpc_local_backend(state),
         "root_channels" => rpc::rpc_root_channels(state),
         "channel_members" => rpc::rpc_channel_members(state, &req.params).await,

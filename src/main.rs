@@ -1,6 +1,5 @@
 use clap::Parser;
 use mosaico::cli::{self, Cli};
-use mosaico::command_forensics::CommandCallLog;
 
 fn main() {
     let argv = std::env::args().collect::<Vec<_>>();
@@ -21,8 +20,6 @@ fn main() {
 
     // Select the crypto provider before the first TLS handshake.
     let _ = rustls::crypto::ring::default_provider().install_default();
-
-    let command_log = CommandCallLog::start(&argv);
 
     // `--help --all` (in any order) prints the full help with hidden subcommands
     // revealed. clap intercepts `--help` before our code runs, so detect it here.
@@ -50,7 +47,6 @@ fn main() {
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => {
-                command_log.finish_result(&Err(anyhow::anyhow!(error.to_string())));
                 eprintln!("mosaico: {error:#}");
                 std::process::exit(1);
             }
@@ -60,7 +56,6 @@ fn main() {
     let cli = match Cli::try_parse_from(argv.clone()) {
         Ok(cli) => cli,
         Err(err) => {
-            command_log.finish_clap_error(&err);
             let code = err.exit_code();
             if missing_channel_name(&err) {
                 // Unquoted `#channel` is a shell comment, so the path never arrives.
@@ -76,13 +71,11 @@ fn main() {
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(e) => {
-            command_log.finish_runtime_error(&format!("failed to start runtime: {e}"));
             eprintln!("mosaico: failed to start runtime: {e}");
             std::process::exit(1);
         }
     };
     let result = rt.block_on(cli::run(cli));
-    command_log.finish_result(&result);
     if let Err(e) = result {
         eprintln!("mosaico: {e:#}");
         std::process::exit(1);

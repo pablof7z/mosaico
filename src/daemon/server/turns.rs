@@ -126,7 +126,6 @@ pub(in crate::daemon::server) async fn rpc_turn_start(
         turn.append_advisory(&nudge, "channel-topology-nudge");
     }
     let audit = turn.receipt.to_json();
-    record_hook_receipt(state, &turn);
     drive_cursor_request(state, &rec, turn.receipt.now.max(0) as u64, true)
         .context("applying cursor turn_start projection")?;
     if owns_lifecycle {
@@ -137,26 +136,6 @@ pub(in crate::daemon::server) async fn rpc_turn_start(
         .map(serde_json::Value::String)
         .unwrap_or(serde_json::Value::Null);
     Ok(serde_json::json!({ "context": context, "audit": audit }))
-}
-
-/// Slice 8: persist the hook-context render's receipt (the "why this injected
-/// shape" trace) keyed by `<session>:<kind>:<now>` so `explain hook:<session>@ts`
-/// can replay it. Off the hot path — a failed insert is logged, never fatal.
-fn record_hook_receipt(state: &Arc<DaemonState>, turn: &crate::turn_context::TurnContext) {
-    let r = &turn.receipt;
-    let created_at = crate::instrument::now_millis();
-    let row = crate::state::receipts::NewReceipt {
-        surface: "hook_context".into(),
-        transaction_id: turn.transaction_id,
-        revision: turn.revision,
-        changed_summary: r.to_json().to_string(),
-        commands: "[]".into(),
-        artifact_ref: Some(format!("{}:{}:{}", r.pubkey, r.kind, r.now)),
-        created_at,
-    };
-    state.with_store(|s| {
-        crate::instrument::record_receipt(s, row);
-    });
 }
 
 pub(in crate::daemon::server) async fn rpc_turn_check(
@@ -207,7 +186,6 @@ pub(in crate::daemon::server) async fn rpc_turn_check(
         turn.append_advisory(&nudge, "channel-topology-nudge");
     }
     let audit = turn.receipt.to_json();
-    record_hook_receipt(state, &turn);
     if owns_lifecycle {
         work_start_reaction::publish_for_started_turn(state, &rec);
     }

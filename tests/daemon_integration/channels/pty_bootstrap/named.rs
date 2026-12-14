@@ -38,28 +38,12 @@ fn pty_spawn_uses_requested_public_name_and_rejects_conflict() {
     let original_routes = store.list_session_routes(&session.pubkey).unwrap();
     assert_eq!(identity.slug, "codex");
     assert_eq!(identity.handle, "forensic-researcher-codex");
-    let latest_live_presence_receipt = |after: i64| {
-        Store::open(&home.store_path())
-            .ok()?
-            .latest_receipts_for_surface("status", 100)
-            .ok()?
-            .into_iter()
-            .find(|receipt| {
-                receipt.id > after
-                    && (receipt.commands.contains("\"opened\"")
-                        || receipt.commands.contains("\"admitted\""))
-                    && serde_json::from_str::<serde_json::Value>(&receipt.changed_summary)
-                        .is_ok_and(|summary| summary["pubkey"] == session.pubkey)
-            })
-            .map(|receipt| receipt.id)
-    };
-    let mut first_open_receipt = None;
     assert!(
         wait_until(std::time::Duration::from_secs(25), || {
-            first_open_receipt = latest_live_presence_receipt(0);
-            first_open_receipt.is_some()
+            let who = run_cli(&home, &["who", "--all-workspaces"]);
+            who.status.success() && String::from_utf8_lossy(&who.stdout).contains(&identity.handle)
         }),
-        "fresh session published no live presence receipt"
+        "fresh session published no live presence"
     );
 
     let error = rt().block_on(async {
@@ -102,14 +86,6 @@ fn pty_spawn_uses_requested_public_name_and_rejects_conflict() {
         }),
         "named session did not stop before resume"
     );
-    let receipt_cursor = Store::open(&home.store_path())
-        .unwrap()
-        .latest_receipts_for_surface("status", 1)
-        .unwrap()
-        .into_iter()
-        .next()
-        .map(|receipt| receipt.id)
-        .unwrap_or(first_open_receipt.unwrap());
 
     let resumed =
         run_cli_with_env_in_dir(&home, &[&identity.handle, "--", "--yolo"], &[], &work_dir);
@@ -163,9 +139,10 @@ fn pty_spawn_uses_requested_public_name_and_rejects_conflict() {
     );
     assert!(
         wait_until(std::time::Duration::from_secs(25), || {
-            latest_live_presence_receipt(receipt_cursor).is_some()
+            let who = run_cli(&home, &["who", "--all-workspaces"]);
+            who.status.success() && String::from_utf8_lossy(&who.stdout).contains(&identity.handle)
         }),
-        "resumed session published no live presence receipt"
+        "resumed session published no live presence"
     );
     let _ = mosaico::pty::kill(&resumed_meta.id);
     stop_daemon(&home);

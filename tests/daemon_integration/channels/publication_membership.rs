@@ -36,28 +36,30 @@ fn status_publication_never_rejoins_after_explicit_last_route_leave() {
         let store = Store::open(&home.store_path()).unwrap();
         pubkey_for_harness_session(&store, "claude-code", &sid).unwrap()
     };
+    let handle = Store::open(&home.store_path())
+        .unwrap()
+        .session_identity(&pubkey)
+        .unwrap()
+        .map(|id| id.handle)
+        .unwrap_or_default();
     if !wait_until(Duration::from_secs(25), || {
         let store = Store::open(&home.store_path()).unwrap();
+        let who = run_cli(&home, &["who", "--all-workspaces"]);
         store.has_session_route(&pubkey, &channel).unwrap_or(false)
             && observed_channel_members(&format!("#{channel}")).is_some_and(|members| {
                 members
                     .iter()
                     .any(|member| member["pubkey"].as_str() == Some(pubkey.as_str()))
             })
-            && !store
-                .latest_receipts_for_surface("status", 1)
-                .unwrap_or_default()
-                .is_empty()
+            && who.status.success()
+            && String::from_utf8_lossy(&who.stdout).contains(&handle)
     }) {
         let store = Store::open(&home.store_path()).unwrap();
         panic!(
             "session did not establish its sole route, membership, and presence; \
-             routes={:?}; members={:?}; receipts={:?}; standing={:?}; daemon_log={}",
+             routes={:?}; members={:?}; standing={:?}; daemon_log={}",
             store.list_session_routes(&pubkey).unwrap_or_default(),
             observed_channel_members(&format!("#{channel}")),
-            store
-                .latest_receipts_for_surface("status", 5)
-                .unwrap_or_default(),
             store.get_session_standing(&pubkey, &channel).ok().flatten(),
             std::fs::read_to_string(home.dir.path().join("daemon.log"))
                 .unwrap_or_else(|error| format!("<{error}>")),
@@ -69,11 +71,6 @@ fn status_publication_never_rejoins_after_explicit_last_route_leave() {
         !admission_log.contains("status submission to Nostr runtime failed"),
         "session startup attempted presence before membership confirmation:\n{admission_log}"
     );
-    let before_receipt = Store::open(&home.store_path())
-        .unwrap()
-        .latest_receipts_for_surface("status", 1)
-        .unwrap()[0]
-        .id;
 
     rt().block_on(async {
         let mut client = Client::connect_or_spawn().await.expect("connect");
@@ -95,16 +92,15 @@ fn status_publication_never_rejoins_after_explicit_last_route_leave() {
 
     assert!(
         wait_until(Duration::from_secs(15), || {
-            Store::open(&home.store_path())
-                .unwrap()
-                .latest_receipts_for_surface("status", 1)
-                .unwrap_or_default()
-                .first()
-                .is_some_and(|receipt| {
-                    receipt.id > before_receipt && receipt.commands.contains("expire")
-                })
+            let store = Store::open(&home.store_path()).unwrap();
+            store.list_session_routes(&pubkey).unwrap().is_empty()
+                && store
+                    .get_session_standing(&pubkey, &channel)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|s| s.state == mosaico::state::StandingState::Absent)
         }),
-        "presence publisher did not process the post-leave expiry"
+        "post-leave route removal and absent standing did not settle"
     );
     let store = Store::open(&home.store_path()).unwrap();
     assert!(store.list_session_routes(&pubkey).unwrap().is_empty());

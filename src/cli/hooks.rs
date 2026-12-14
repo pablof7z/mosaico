@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 mod agy;
 mod applicability;
-mod hook_forensics;
 mod kimi_stop;
 mod observation;
 mod pre_tool;
@@ -33,36 +32,14 @@ pub(super) async fn hook_run(host_name: String, hook_type: String) -> Result<()>
     use std::io::Read as _;
 
     let mut buf = String::new();
-    let read_error = std::io::stdin()
-        .read_to_string(&mut buf)
-        .err()
-        .map(|e| e.to_string());
-    let parsed = serde_json::from_str::<serde_json::Value>(&buf);
-    let parse_error = parsed.as_ref().err().map(|e| e.to_string());
-    let raw = parsed.unwrap_or(serde_json::Value::Null);
-    let parsed_json = parse_error.is_none().then_some(&raw);
-    let call_log = hook_forensics::HookCallLog::start(
-        &host_name,
-        &hook_type,
-        &buf,
-        read_error.as_deref(),
-        parse_error.as_deref(),
-        parsed_json,
-    );
-    let result = hook_dispatch(host_name, hook_type, raw, &call_log).await;
-    call_log.finish(&result);
-    result
+    let _ = std::io::stdin().read_to_string(&mut buf);
+    let raw = serde_json::from_str::<serde_json::Value>(&buf).unwrap_or(serde_json::Value::Null);
+    hook_dispatch(host_name, hook_type, raw).await
 }
 
-async fn hook_dispatch(
-    host_name: String,
-    hook_type: String,
-    raw: serde_json::Value,
-    call_log: &hook_forensics::HookCallLog,
-) -> Result<()> {
+async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Value) -> Result<()> {
     let Some(host) = find_hook_host(&host_name) else {
         eprintln!("[mosaico] unknown host {host_name:?}; run `--host help` to list");
-        call_log.note("unknown-host", serde_json::json!({ "host": host_name }));
         return Ok(());
     };
 
@@ -70,10 +47,6 @@ async fn hook_dispatch(
     // Top Of Mind file to Goose processes it owns. Leave standalone Goose
     // sessions untouched instead of pretending they have fabric awareness.
     if host.name() == "goose" && std::env::var_os(crate::goose_integration::MOIM_ENV).is_none() {
-        call_log.note(
-            "unhosted-goose",
-            serde_json::json!({ "hook_type": hook_type }),
-        );
         return Ok(());
     }
 
@@ -105,8 +78,7 @@ async fn hook_dispatch(
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
 
-    if let Some((note, detail)) = applicability::inapplicable() {
-        call_log.note(note, detail);
+    if applicability::inapplicable().is_some() {
         return Ok(());
     }
 
@@ -135,11 +107,11 @@ async fn hook_dispatch(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    note_empty_session_id(host, &hook_type, &sid, obj, call_log);
+    note_empty_session_id(host, &hook_type, &sid, obj);
 
     match hook_type.as_str() {
         "session-start" => {
-            if host.name() == "agy" && !agy::check_session_start(obj, call_log) {
+            if host.name() == "agy" && !agy::check_session_start(obj) {
                 return Ok(());
             }
             let has_pty_anchor = std::env::var("MOSAICO_PTY_SESSION")
@@ -164,13 +136,6 @@ async fn hook_dispatch(
                 .or_else(|| watch_pid.and_then(harness_for_process))
                 .or_else(|| find_ancestor_harness().map(|(harness, _)| harness));
             let Some(observed_harness) = observed_harness else {
-                call_log.note(
-                    "missing-observed-harness",
-                    serde_json::json!({
-                        "claimed_harness": host.name(),
-                        "watch_pid": watch_pid,
-                    }),
-                );
                 eprintln!(
                     "[mosaico] cannot observe a supported harness process for claimed host {:?}; session-start skipped",
                     host.name()
@@ -192,14 +157,6 @@ async fn hook_dispatch(
                 // Fail open: a harness that owns its id but dropped it here sent a
                 // malformed payload — reporting an anchorless observation would
                 // mint an orphan session later hooks could never match.
-                call_log.note(
-                    "missing-session-id",
-                    serde_json::json!({
-                        "host": host.name(),
-                        "hook_type": hook_type,
-                        "fields_tried": host.session_id_fields,
-                    }),
-                );
                 return Ok(());
             }
 
@@ -217,18 +174,6 @@ async fn hook_dispatch(
             {
                 let detail = format!("{e:#}");
                 eprintln!("[mosaico] session-start hook skipped: {detail}");
-                // This is the FIRST point registration is attempted — if it's
-                // a deterministic misconfiguration (see `is_persistent_identity_conflict`)
-                // it will fail identically on every subsequent reassert too, so
-                // it must be durably recorded here, not just at the point it's
-                // later rediscovered.
-                call_log.note(
-                    "session-start-failed",
-                    serde_json::json!({
-                        "observed_harness": observed_harness,
-                        "error": detail,
-                    }),
-                );
                 return Ok(());
             }
         }
@@ -275,18 +220,6 @@ async fn hook_dispatch(
                     {
                         let detail = format!("{e:#}");
                         eprintln!("[mosaico] session reassert skipped: {detail}");
-                        // `eprintln!` alone is not durable: harness hook runners
-                        // don't surface a hook's stderr to the transcript or
-                        // persist it anywhere, so without this the real cause
-                        // is unrecoverable after the fact (see issue: a
-                        // degraded-notice turn left no trace of *why*).
-                        call_log.note(
-                            "reassert-failed",
-                            serde_json::json!({
-                                "observed_harness": observed_harness,
-                                "error": detail,
-                            }),
-                        );
                         degraded_notice = Some(
                             "<mosaico>\n⚠ Fabric temporarily unavailable — this session could not be \
                              reasserted with the daemon, so your inbox and channel awareness for this \
@@ -298,13 +231,6 @@ async fn hook_dispatch(
                 } else {
                     eprintln!(
                         "[mosaico] session reassert skipped: could not observe a supported harness process"
-                    );
-                    call_log.note(
-                        "reassert-failed",
-                        serde_json::json!({
-                            "observed_harness": Option::<&str>::None,
-                            "error": "could not observe a supported harness process",
-                        }),
                     );
                     // Don't silently drop awareness for the turn: hand the turn a
                     // visible degradation marker so the agent knows the fabric was
@@ -323,13 +249,6 @@ async fn hook_dispatch(
             if host.name() == "goose" {
                 crate::goose_integration::sync_hook_context(&hook_type, result.context.as_deref())?;
             }
-            call_log.context_audit(
-                host.name(),
-                &hook_type,
-                Some(&sid),
-                result.audit,
-                result.context.as_deref(),
-            );
         }
         "post-tool-use" => {
             let explicit = if sid.is_empty() { None } else { Some(sid) };
@@ -337,13 +256,6 @@ async fn hook_dispatch(
             if host.name() == "goose" {
                 crate::goose_integration::sync_hook_context(&hook_type, result.context.as_deref())?;
             }
-            call_log.context_audit(
-                host.name(),
-                &hook_type,
-                explicit.as_deref(),
-                result.audit,
-                result.context.as_deref(),
-            );
         }
         "pre-tool-use" => {
             if let Some(output) = pre_tool::check(host, &sid, &cwd, &raw).await {
@@ -361,11 +273,10 @@ async fn hook_dispatch(
                 profile,
                 obj,
                 emit,
-                call_log,
             };
             agy::dispatch(args).await?;
         }
-        "stop" => kimi_stop::run(host, &sid, emit, call_log).await?,
+        "stop" => kimi_stop::run(host, &sid, emit).await?,
         other => {
             // Fail open: unknown hook types are ignored so future harness
             // versions can add hooks without breaking this binary.

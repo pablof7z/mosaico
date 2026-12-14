@@ -17,7 +17,6 @@
 //!   registration and `Stop` lifecycle effects while still receiving fabric
 //!   context through `PreInvocation`.
 
-use super::hook_forensics::HookCallLog;
 use super::observation::report_observation;
 use super::prompt::extract_user_prompt;
 use super::HostDef;
@@ -81,14 +80,9 @@ pub(super) fn classify_stop(
 
 pub(super) fn check_session_start(
     obj: Option<&serde_json::Map<String, serde_json::Value>>,
-    call_log: &HookCallLog,
 ) -> bool {
     let (_, observed) = observed_agy_process(obj);
-    if let Err(rejection) = check_cli_scope(obj, |k| std::env::var(k).ok(), observed) {
-        call_log.note(
-            rejection.note(),
-            serde_json::json!({ "hook_type": "session-start" }),
-        );
+    if check_cli_scope(obj, |k| std::env::var(k).ok(), observed).is_err() {
         return false;
     }
     !is_managed_transport(|k| std::env::var(k).ok())
@@ -104,7 +98,6 @@ pub(super) struct DispatchArgs<'a> {
     pub(super) profile: Option<String>,
     pub(super) obj: Option<&'a serde_json::Map<String, serde_json::Value>>,
     pub(super) emit: EmitFormat,
-    pub(super) call_log: &'a HookCallLog,
 }
 
 pub(super) async fn dispatch(args: DispatchArgs<'_>) -> Result<()> {
@@ -119,11 +112,10 @@ pub(super) async fn dispatch(args: DispatchArgs<'_>) -> Result<()> {
                 args.profile,
                 args.obj,
                 args.emit,
-                args.call_log,
             )
             .await
         }
-        "stop" => run_stop(args.host, args.sid, args.obj, args.emit, args.call_log).await,
+        "stop" => run_stop(args.sid, args.obj, args.emit).await,
         _ => Ok(()),
     }
 }
@@ -138,14 +130,9 @@ pub(super) async fn run_pre_invocation(
     profile: Option<String>,
     obj: Option<&serde_json::Map<String, serde_json::Value>>,
     emit: EmitFormat,
-    call_log: &HookCallLog,
 ) -> Result<()> {
     let (watch_pid, observed_harness) = observed_agy_process(obj);
-    if let Err(rejection) = check_cli_scope(obj, |k| std::env::var(k).ok(), observed_harness) {
-        call_log.note(
-            rejection.note(),
-            serde_json::json!({ "hook_type": "pre-invocation" }),
-        );
+    if check_cli_scope(obj, |k| std::env::var(k).ok(), observed_harness).is_err() {
         return Ok(());
     }
 
@@ -167,13 +154,6 @@ pub(super) async fn run_pre_invocation(
             {
                 let detail = format!("{e:#}");
                 eprintln!("[mosaico] agy pre-invocation reassert skipped: {detail}");
-                call_log.note(
-                    "reassert-failed",
-                    serde_json::json!({
-                        "observed_harness": observed_harness,
-                        "error": detail,
-                    }),
-                );
                 degraded_notice = Some(
                     "<mosaico>\n⚠ Fabric temporarily unavailable — this session could not be \
                      reasserted with the daemon, so your inbox and channel awareness for this \
@@ -188,38 +168,21 @@ pub(super) async fn run_pre_invocation(
     let inv = invocation_num(obj);
     if inv == 0 {
         let user_prompt = extract_user_prompt(obj);
-        let result = turn_start(sid.to_string(), emit, degraded_notice, user_prompt).await?;
-        call_log.context_audit(
-            host.name(),
-            "pre-invocation",
-            Some(sid),
-            result.audit,
-            result.context.as_deref(),
-        );
+        let _ = turn_start(sid.to_string(), emit, degraded_notice, user_prompt).await?;
     } else {
         let explicit = (!sid.is_empty()).then(|| sid.to_string());
-        let result = turn_check(explicit.clone(), emit).await?;
-        call_log.context_audit(
-            host.name(),
-            "pre-invocation",
-            explicit.as_deref(),
-            result.audit,
-            result.context.as_deref(),
-        );
+        let _ = turn_check(explicit, emit).await?;
     }
     Ok(())
 }
 
 pub(super) async fn run_stop(
-    host: &HostDef,
     sid: &str,
     obj: Option<&serde_json::Map<String, serde_json::Value>>,
     emit: EmitFormat,
-    call_log: &HookCallLog,
 ) -> Result<()> {
     let (_, observed_harness) = observed_agy_process(obj);
-    if let Err(rejection) = check_cli_scope(obj, |k| std::env::var(k).ok(), observed_harness) {
-        call_log.note(rejection.note(), serde_json::json!({ "hook_type": "stop" }));
+    if check_cli_scope(obj, |k| std::env::var(k).ok(), observed_harness).is_err() {
         return Ok(());
     }
     if sid.is_empty() {
@@ -232,13 +195,6 @@ pub(super) async fn run_stop(
             // Only block Stop for an actual unread direct mention in inbox;
             // never force extra turns for ambient presence deltas or notices.
             let result = turn_check(Some(sid.to_string()), emit).await?;
-            call_log.context_audit(
-                host.name(),
-                "stop",
-                Some(sid),
-                result.audit,
-                result.context.as_deref(),
-            );
             if result.emitted {
                 // Bounded single continuation: leave the turn active until the
                 // follow-up Stop fires with continuationActive = true.
