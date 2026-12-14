@@ -43,10 +43,14 @@ pub fn log_path() -> PathBuf {
 /// unreadable/absent log yields a placeholder rather than propagating a
 /// second error.
 pub(crate) fn tail_daemon_log() -> String {
+    tail_file(&log_path())
+}
+
+fn tail_file(path: &std::path::Path) -> String {
     use std::io::{Read as _, Seek as _, SeekFrom};
     const MAX_LINES: usize = 20;
     const MAX_TAIL_BYTES: u64 = 16 * 1024;
-    let mut file = match std::fs::File::open(log_path()) {
+    let mut file = match std::fs::File::open(path) {
         Ok(f) => f,
         Err(e) => return format!("(could not read daemon.log: {e})"),
     };
@@ -59,7 +63,17 @@ pub(crate) fn tail_daemon_log() -> String {
     if let Err(e) = file.read_to_end(&mut buf) {
         return format!("(could not read daemon.log: {e})");
     }
-    let contents = String::from_utf8_lossy(&buf);
+    // When seeking mid-file, skip past the first newline so we never start
+    // mid-line or mid-UTF-8 codepoint (`0x0A` never appears inside UTF-8 bytes).
+    let slice = if seek_to > 0 {
+        match buf.iter().position(|&b| b == b'\n') {
+            Some(pos) => &buf[pos + 1..],
+            None => &buf[..],
+        }
+    } else {
+        &buf[..]
+    };
+    let contents = String::from_utf8_lossy(slice);
     let lines: Vec<&str> = contents.lines().collect();
     let start = lines.len().saturating_sub(MAX_LINES);
     lines[start..].join("\n")
@@ -114,4 +128,24 @@ pub fn set_inhibit() {
 
 pub fn clear_inhibit() {
     let _ = std::fs::remove_file(inhibit_path());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tail_file;
+
+    #[test]
+    fn tail_file_skips_partial_utf8_line_past_16k() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("daemon.log");
+        // 3-byte UTF-8 em-dashes spanning the 16 KiB boundary.
+        let mut content = "—".repeat(7000);
+        content.push('\n');
+        content.push_str("clean-tail-line\n");
+        std::fs::write(&path, content).unwrap();
+
+        let tail = tail_file(&path);
+        assert!(!tail.contains('\u{FFFD}'), "unexpected U+FFFD in {tail:?}");
+        assert_eq!(tail, "clean-tail-line");
+    }
 }

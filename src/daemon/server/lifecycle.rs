@@ -9,14 +9,23 @@ mod shutdown;
 pub async fn run() -> Result<()> {
     let storage = crate::daemon::storage_paths::StoragePaths::current();
     config::ensure_dir(&storage.mosaico_home)?;
-    crate::logging::init_daemon_logging(&storage.daemon_log_path)?;
-    let lock = match StartupLock::try_acquire()? {
-        Some(l) => l,
-        None => {
-            tracing::info!("another daemon already running; exiting");
-            return Ok(());
-        }
+    let Some(lock) = StartupLock::try_acquire()? else {
+        return Ok(());
     };
+    crate::logging::init_daemon_logging(&storage.daemon_log_path)?;
+    let result = run_with_lock(storage, lock).await;
+    if let Err(ref error) = result {
+        // Detached stderr may still point at a rotated daemon.log.1 inode;
+        // emit the fatal error through tracing so it lands in active daemon.log.
+        tracing::error!("mosaico: {error:#}");
+    }
+    result
+}
+
+async fn run_with_lock(
+    storage: crate::daemon::storage_paths::StoragePaths,
+    lock: StartupLock,
+) -> Result<()> {
     let listener = bind_socket()?;
     tracing::info!(
         mosaico_home = %storage.mosaico_home.display(),

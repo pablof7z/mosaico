@@ -105,11 +105,11 @@ The profile-local workspace registry is independent of Git discovery.
 ## Session has no anchor
 
 If the UI persistently shows no session id after the first prompt or after
-`mosaico my session`, inspect installed hooks and hook-call files:
+`mosaico my session`, inspect installed hooks and daemon logs:
 
 ```bash
 jq '.hooks | keys' .container-state/<profile>/home/.claude/settings.json
-find .container-state/<profile>/mosaico/sessions -name hook-calls.jsonl -print
+tail -n 100 .container-state/<profile>/mosaico/daemon.log
 ```
 
 Doctor/install must use the canonical harness name (`claude-code`, `codex`,

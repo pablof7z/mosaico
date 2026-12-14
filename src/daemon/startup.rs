@@ -2,7 +2,7 @@
 //! synchronous (`blocking`) and async (`client`) daemon clients.
 
 use super::protocol::{
-    client_hello, daemon_too_new_message, handshake_decision, HandshakeDecision,
+    client_hello, daemon_too_new_message, handshake_decision, please_exit, HandshakeDecision,
     DAEMON_HANDSHAKE_IO_TIMEOUT, DAEMON_STARTUP_TIMEOUT,
 };
 use super::spawn::spawn_detached_daemon;
@@ -32,7 +32,7 @@ pub(crate) fn ensure_daemon_running() -> Result<()> {
     let mut noted_wait = false;
     let mut noted_ready = false;
     let mut spawned_child: Option<std::process::Child> = None;
-    let deadline = Instant::now() + DAEMON_STARTUP_TIMEOUT;
+    let mut deadline = Instant::now() + DAEMON_STARTUP_TIMEOUT;
 
     while Instant::now() < deadline {
         match probe_handshake() {
@@ -61,6 +61,9 @@ pub(crate) fn ensure_daemon_running() -> Result<()> {
             spawned_child = Some(spawn_detached_daemon()?);
             // Lock is released on drop; the daemon re-acquires it at startup.
             drop(lock);
+            // Interactive schema-reset confirmation can take longer than the
+            // startup timeout; give the newly spawned daemon a fresh budget.
+            deadline = Instant::now() + DAEMON_STARTUP_TIMEOUT;
         } else if !noted_wait {
             if socket_path().exists() {
                 eprintln!("[mosaico] daemon is running but not answering handshakes; waiting...");
@@ -116,7 +119,14 @@ fn probe_handshake() -> ProbeStatus {
     };
     let dproto = welcome["protocol"].as_u64().unwrap_or(0) as u32;
     match handshake_decision(dproto) {
-        HandshakeDecision::Ready | HandshakeDecision::AskOlderDaemonToExit => ProbeStatus::Ready,
+        HandshakeDecision::Ready => ProbeStatus::Ready,
+        HandshakeDecision::AskOlderDaemonToExit => {
+            if let Ok(exit_frame) = serde_json::to_string(&please_exit()) {
+                let _ = writeln!(w, "{exit_frame}");
+                let _ = w.flush();
+            }
+            ProbeStatus::Unavailable
+        }
         HandshakeDecision::DaemonTooNew {
             daemon_protocol,
             client_protocol,

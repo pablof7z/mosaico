@@ -122,7 +122,7 @@ and the read-only `agents list` discovery command.
   launching harnesses, or managing either daemon.
 
 Do not use `who`, `sessions`, bare `agents`, `agents add`, `agents remove`,
-`launch`, `daemon`, `harness`, `debug`,
+`launch`, `daemon`, `harness`,
 `probe`, `install`, `__pty-supervisor`, or `__acp-smoke` as ordinary agent
 coordination. They are human/operator, host-integration, or diagnostic
 surfaces; use one only when the user explicitly asks for that operation. Treat

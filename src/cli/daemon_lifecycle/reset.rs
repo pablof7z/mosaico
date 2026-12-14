@@ -12,6 +12,7 @@ const RUNTIME_FILES: &[&str] = &[
     "state.db-journal",
     "daemon.sock",
     "daemon.log",
+    "daemon.log.1",
 ];
 const RUNTIME_DIRS: &[&str] = &[
     "sessions",

@@ -61,12 +61,9 @@ The installed hook surface must contain only Grok commands:
 ```bash
 jq -r '.hooks[][]?.hooks[]?.command' \
   .container-state/grok/home/.grok/hooks/mosaico.json
-jq -r 'select(.phase=="received") | .hook.host' \
-  .container-state/grok/mosaico/sessions/_unscoped/hook-calls.jsonl \
-  | sort | uniq -c
 ```
 
-Every installed command and received hook host must be `grok`. Correlate the
+Every installed command must invoke `grok`. Correlate the
 hook env's `MOSAICO_PTY_SESSION`, `MOSAICO_PUBKEY`, and `GROK_SESSION_ID` with
 the launch-owned session. Do not accept an imported Claude hook as evidence.
 
