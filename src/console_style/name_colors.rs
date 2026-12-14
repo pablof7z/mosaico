@@ -54,7 +54,7 @@ impl NameColors {
         if self == Self::Plain {
             return None;
         }
-        let rgb = base_rgb(hash_and_hue(name).1);
+        let rgb = base_rgb(hash_slot_and_hue(name).2);
         match self {
             Self::Plain => None,
             Self::Truecolor => Some(Foreground::Rgb(rgb)),
@@ -71,7 +71,11 @@ enum Foreground {
     Rgb([u8; 3]),
 }
 
-fn hash_and_hue(name: &str) -> (u64, u16) {
+const HUES: [u16; 18] = [
+    6, 20, 34, 48, 62, 100, 130, 172, 196, 214, 232, 250, 268, 286, 304, 322, 340, 354,
+];
+
+fn hash_slot_and_hue(name: &str) -> (u64, usize, u16) {
     let normalized: String = name
         .trim_matches([' ', '\t', '\r', '\n'])
         .to_ascii_lowercase()
@@ -82,17 +86,17 @@ fn hash_and_hue(name: &str) -> (u64, u16) {
         .fold(0xcbf29ce484222325_u64, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
         });
-    let hue = if normalized.is_empty() {
+    let slot = if normalized.is_empty() {
         0
     } else {
-        (hash % 360) as u16
+        (hash % HUES.len() as u64) as usize
     };
-    (hash, hue)
+    (hash, slot, HUES[slot])
 }
 
 fn base_rgb(hue: u16) -> [u8; 3] {
-    const SATURATION: f64 = 0.65;
-    const LIGHTNESS: f64 = 0.45;
+    const SATURATION: f64 = 0.55;
+    const LIGHTNESS: f64 = 0.32;
     let chroma = (1.0 - (2.0 * LIGHTNESS - 1.0).abs()) * SATURATION;
     let sector = f64::from(hue) / 60.0;
     let secondary = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
@@ -159,23 +163,24 @@ mod tests {
 
     #[test]
     fn shared_color_recipe_vectors() {
-        for (name, hash, hue, expected_rgb) in [
-            ("tts29", 0xfac844d74b4d1ebb, 307, [0xbd, 0x28, 0xac]),
-            ("household", 0x351ec05e8db2f43a, 90, [0x73, 0xbd, 0x28]),
-            ("mosaico", 0x13fa5d15ad0d3e42, 82, [0x87, 0xbd, 0x28]),
+        for (name, hash, slot, hue, expected_rgb) in [
+            ("tts29", 0xfac844d74b4d1ebb, 1, 20, [0x7e, 0x43, 0x25]),
+            ("household", 0x351ec05e8db2f43a, 0, 6, [0x7e, 0x2e, 0x25]),
+            ("mosaico", 0x13fa5d15ad0d3e42, 10, 232, [0x25, 0x31, 0x7e]),
             (
                 "work-organizer",
                 0x5115c793aa26f1f0,
-                312,
-                [0xbd, 0x28, 0xa0],
+                6,
+                130,
+                [0x25, 0x7e, 0x34],
             ),
-            ("codex", 0x2ffb778dfae54384, 156, [0x28, 0xbd, 0x82]),
-            ("claude", 0x239194803edf98f7, 135, [0x28, 0xbd, 0x4d]),
-            ("digdig", 0xd25732a9a2b95581, 297, [0xb6, 0x28, 0xbd]),
-            ("spiti", 0x8b6b5e8adbd32936, 358, [0xbd, 0x28, 0x2d]),
-            ("Café", 0x48e8823acfa40d89, 353, [0xbd, 0x28, 0x39]),
+            ("codex", 0x2ffb778dfae54384, 12, 268, [0x4f, 0x25, 0x7e]),
+            ("claude", 0x239194803edf98f7, 9, 214, [0x25, 0x4c, 0x7e]),
+            ("digdig", 0xd25732a9a2b95581, 9, 214, [0x25, 0x4c, 0x7e]),
+            ("spiti", 0x8b6b5e8adbd32936, 16, 340, [0x7e, 0x25, 0x43]),
+            ("Café", 0x48e8823acfa40d89, 11, 250, [0x34, 0x25, 0x7e]),
         ] {
-            assert_eq!(hash_and_hue(name), (hash, hue), "{name}");
+            assert_eq!(hash_slot_and_hue(name), (hash, slot, hue), "{name}");
             let actual_rgb = base_rgb(hue);
             for (actual, expected) in actual_rgb.into_iter().zip(expected_rgb) {
                 assert!(actual.abs_diff(expected) <= 1, "{name}: {actual_rgb:?}");
@@ -185,11 +190,20 @@ mod tests {
 
     #[test]
     fn names_trim_ascii_space_fold_ascii_case_and_compose() {
-        assert_eq!(hash_and_hue(" \tTTS29\r\n"), (0xfac844d74b4d1ebb, 307));
-        assert_eq!(hash_and_hue(" CAFE\u{301} "), (0x48e8823acfa40d89, 353));
-        assert_ne!(hash_and_hue("CAFÉ"), hash_and_hue("café"));
-        assert_ne!(hash_and_hue("\u{2003}tts29"), hash_and_hue("tts29"));
-        assert_eq!(hash_and_hue(" \t\n"), (0xcbf29ce484222325, 0));
+        assert_eq!(
+            hash_slot_and_hue(" \tTTS29\r\n"),
+            (0xfac844d74b4d1ebb, 1, 20)
+        );
+        assert_eq!(
+            hash_slot_and_hue(" CAFE\u{301} "),
+            (0x48e8823acfa40d89, 11, 250)
+        );
+        assert_ne!(hash_slot_and_hue("CAFÉ"), hash_slot_and_hue("café"));
+        assert_ne!(
+            hash_slot_and_hue("\u{2003}tts29"),
+            hash_slot_and_hue("tts29")
+        );
+        assert_eq!(hash_slot_and_hue(" \t\n"), (0xcbf29ce484222325, 0, 6));
     }
 
     #[test]
@@ -197,20 +211,20 @@ mod tests {
         assert_eq!(NameColors::Plain.paint("codex", "codex", true), "codex");
         assert_eq!(
             NameColors::Truecolor.paint("codex", "codex", true),
-            "\u{1b}[1;38;2;40;189;130mcodex\u{1b}[0m",
+            "\u{1b}[1;38;2;79;37;126mcodex\u{1b}[0m",
         );
         assert_eq!(
             NameColors::Ansi256.paint("codex", "codex", false),
-            "\u{1b}[38;5;36mcodex\u{1b}[0m",
+            "\u{1b}[38;5;54mcodex\u{1b}[0m",
         );
         assert_eq!(
             NameColors::Ansi16.paint("codex", "codex", false),
-            "\u{1b}[36mcodex\u{1b}[0m",
+            "\u{1b}[35mcodex\u{1b}[0m",
         );
         assert_eq!(
             NameColors::Truecolor.ratatui("codex"),
-            Color::Rgb(40, 189, 130)
+            Color::Rgb(79, 37, 126)
         );
-        assert_eq!(NameColors::Ansi256.ratatui("codex"), Color::Indexed(36));
+        assert_eq!(NameColors::Ansi256.ratatui("codex"), Color::Indexed(54));
     }
 }

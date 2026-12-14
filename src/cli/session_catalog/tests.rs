@@ -209,7 +209,7 @@ fn colored_output_uses_workspace_name_and_right_aligns_status() {
 
     assert!(colored.contains(&format!("\u{1b}[38;5;{working_color}m●\u{1b}[0m")));
     assert!(colored.contains("\u{1b}[1m@reed-538-codex\u{1b}[0m"));
-    assert!(colored.contains("\u{1b}[1;38;2;135;189;40mmosaico\u{1b}[0m"));
+    assert!(colored.contains("\u{1b}[1;38;2;37;49;126mmosaico\u{1b}[0m"));
     assert!(colored.contains(&format!(
         "\u{1b}[38;5;{CHANNEL_COLOR_INDEX}m#opaque-root-id/bugs\u{1b}[0m"
     )));

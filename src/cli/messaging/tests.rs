@@ -75,7 +75,7 @@ fn channel_read_colors_the_sender_name_independent_of_host() {
             "body": "hi",
         });
         let text = render_channel_read_row(&item, NameColors::Truecolor);
-        let expected = format!("\u{1b}[38;2;40;189;130m<codex@{host}>\u{1b}[0m hi");
+        let expected = format!("\u{1b}[38;2;79;37;126m<codex@{host}>\u{1b}[0m hi");
         assert!(text.starts_with(&expected), "{text:?}");
     }
 }

@@ -55,9 +55,9 @@ fn human_who_renderer_colors_workspace_and_sender_names() {
     .expect("human who should render");
 
     // The title displays the route #root, whose workspace metadata names it main.
-    assert!(human.contains("\u{1b}[38;2;40;189;179m#root"), "{human:?}");
+    assert!(human.contains("\u{1b}[38;2;126;37;120m#root"), "{human:?}");
     assert!(
-        human.contains("\u{1b}[38;2;65;40;189m@reviewer\u{1b}[0m on it"),
+        human.contains("\u{1b}[38;2;126;37;67m@reviewer\u{1b}[0m on it"),
         "{human:?}"
     );
     assert!(human.contains("@coder"), "got: {human}");

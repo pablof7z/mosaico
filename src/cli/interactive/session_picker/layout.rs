@@ -189,7 +189,7 @@ mod tests {
             NameColors::Truecolor,
         );
 
-        assert_eq!(spans[0].style.fg, Some(Color::Rgb(135, 189, 40)));
+        assert_eq!(spans[0].style.fg, Some(Color::Rgb(37, 49, 126)));
     }
 
     #[test]

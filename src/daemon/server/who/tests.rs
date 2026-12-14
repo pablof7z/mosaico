@@ -56,7 +56,7 @@ async fn human_who_uses_client_color_mode_without_exposing_agent_fabric() {
     .unwrap();
 
     let human = out["fabric_human"].as_str().expect("human rendering");
-    assert!(human.contains("\u{1b}[38;2;135;189;40m#root"), "{human:?}");
+    assert!(human.contains("\u{1b}[38;2;37;49;126m#root"), "{human:?}");
     assert!(out.get("fabric").is_none());
 }
 

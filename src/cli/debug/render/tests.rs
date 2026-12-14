@@ -27,7 +27,7 @@ fn workspace_color_uses_names_and_ignores_the_channel_sigil() {
     for root in ["#opaque", "#mosaico", "mosaico"] {
         assert_eq!(
             workspace_color(&snapshot, root, NameColors::Truecolor),
-            Color::Rgb(135, 189, 40),
+            Color::Rgb(37, 49, 126),
         );
     }
 }
