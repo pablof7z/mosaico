@@ -96,7 +96,12 @@ async fn execute(state: &Arc<DaemonState>, params: &Value) -> Result<String> {
                 .await?;
             let text = rows
                 .iter()
-                .map(|row| crate::channel_render::render_channel_read_row(row, false))
+                .map(|row| {
+                    crate::channel_render::render_channel_read_row(
+                        row,
+                        crate::console_style::NameColors::Plain,
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
             Ok(text)

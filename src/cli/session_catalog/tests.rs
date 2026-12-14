@@ -157,19 +157,20 @@ fn open_turn_is_included_in_rough_busy_hint_and_json() {
 }
 
 #[test]
-fn colored_output_uses_picker_palette_and_right_aligns_status() {
+fn colored_output_uses_workspace_name_and_right_aligns_status() {
     use crate::cli::interactive::session_picker::data::ChannelRef;
     use crate::console_style::{
-        session_state_color_index, workspace_color_index, CHANNEL_COLOR_INDEX, MUTED_COLOR_INDEX,
+        session_state_color_index, NameColors, CHANNEL_COLOR_INDEX, MUTED_COLOR_INDEX,
     };
 
     let mut working = row(
         "reed-538-codex",
-        "opensidian",
+        "opaque-root-id",
         "Fix Bullet startup in Obsidian",
         SessionState::Working,
         10_000,
     );
+    working.workspaces[0].name = "mosaico".into();
     working.workspaces[0].channels.push(ChannelRef {
         id: "bugs".into(),
         name: "bugs".into(),
@@ -198,20 +199,19 @@ fn colored_output_uses_picker_palette_and_right_aligns_status() {
         &page,
         10_000,
         render::TextOptions {
-            color: true,
+            colors: NameColors::Truecolor,
             width: Some(90),
         },
     );
 
-    let ws_color = workspace_color_index("opensidian");
     let working_color = session_state_color_index(SessionState::Working);
     let suspended_color = session_state_color_index(SessionState::Suspended);
 
     assert!(colored.contains(&format!("\u{1b}[38;5;{working_color}m●\u{1b}[0m")));
     assert!(colored.contains("\u{1b}[1m@reed-538-codex\u{1b}[0m"));
-    assert!(colored.contains(&format!("\u{1b}[1;38;5;{ws_color}mopensidian\u{1b}[0m")));
+    assert!(colored.contains("\u{1b}[1;38;2;135;189;40mmosaico\u{1b}[0m"));
     assert!(colored.contains(&format!(
-        "\u{1b}[38;5;{CHANNEL_COLOR_INDEX}m#opensidian/bugs\u{1b}[0m"
+        "\u{1b}[38;5;{CHANNEL_COLOR_INDEX}m#opaque-root-id/bugs\u{1b}[0m"
     )));
     assert!(colored.contains(&format!("\u{1b}[38;5;{working_color}mworking\u{1b}[0m")));
     assert!(colored.contains(&format!(

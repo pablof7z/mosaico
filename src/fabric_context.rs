@@ -24,7 +24,8 @@ pub(crate) use member_delta::{inject_member_deltas, inject_member_snapshot};
 pub(crate) use messages::is_backend_pubkey;
 pub(crate) use model::FabricView;
 
-use human_render::{render_human_view, render_human_views};
+use crate::console_style::NameColors;
+use human_render::render_human_view;
 use render::render_view;
 
 /// Stringify an already-derived [`FabricView`] into the exact `<mosaico>`
@@ -109,14 +110,14 @@ pub(crate) fn render_fabric_context(
 pub(crate) fn render_fabric_context_human(
     store: &Store,
     input: FabricContextInput<'_>,
-    color: bool,
+    colors: NameColors,
 ) -> anyhow::Result<Option<String>> {
     let force = input.force;
     let view = derive_view(store, input)?;
     if !force && view.is_empty() {
         return Ok(None);
     }
-    Ok(Some(render_human_view(&view, color)))
+    Ok(Some(render_human_view(store, &view, colors)))
 }
 
 /// Operator view for one requested root. Agent snapshots still receive the
@@ -125,7 +126,7 @@ pub(crate) fn render_fabric_context_human(
 pub(crate) fn render_fabric_context_human_scoped(
     store: &Store,
     input: FabricContextInput<'_>,
-    color: bool,
+    colors: NameColors,
 ) -> anyhow::Result<Option<String>> {
     let force = input.force;
     let (mut view, inputs) = derive_view_with_inputs(store, input)?;
@@ -135,7 +136,7 @@ pub(crate) fn render_fabric_context_human_scoped(
     if !force && view.is_empty() {
         return Ok(None);
     }
-    Ok(Some(render_human_view(&view, color)))
+    Ok(Some(render_human_view(store, &view, colors)))
 }
 
 /// Test-only agent XML entry point for a full all-workspaces snapshot.
@@ -160,11 +161,11 @@ pub(crate) fn render_fabric_all_workspaces_human(
     now: u64,
     local_host: &str,
     backend_pubkey: &str,
-    color: bool,
+    colors: NameColors,
 ) -> anyhow::Result<String> {
     let scope = roots.first().map(String::as_str).unwrap_or_default();
     let view = derive_view(store, root_input(scope, now, local_host, backend_pubkey))?;
-    Ok(render_human_views(&[view], color))
+    Ok(render_human_view(store, &view, colors))
 }
 
 fn root_input<'a>(

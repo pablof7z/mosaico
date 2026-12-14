@@ -1,5 +1,6 @@
 use super::host_profiles::advertise_host;
 use super::*;
+use crate::console_style::NameColors;
 use crate::reconcile::{hook_context::FrameKind, HookContextState};
 
 #[test]
@@ -28,9 +29,13 @@ fn canonical_context_and_human_view_keep_host_capabilities() {
     );
     assert!(text.contains("<members>"), "{text}");
 
-    let human = render_fabric_context_human(&store, input(Some(&rec), "root", 0, 100, true), false)
-        .unwrap()
-        .unwrap();
+    let human = render_fabric_context_human(
+        &store,
+        input(Some(&rec), "root", 0, 100, true),
+        NameColors::Plain,
+    )
+    .unwrap()
+    .unwrap();
     assert!(human.contains("Available agents"));
     assert!(human.contains("@helper@laptop  For testing"));
 
@@ -64,9 +69,13 @@ fn human_agent_about_is_compact_and_bounded() {
         2,
     );
 
-    let text = render_fabric_context_human(&store, input(Some(&rec), "root", 0, 100, true), false)
-        .unwrap()
-        .expect("context should render");
+    let text = render_fabric_context_human(
+        &store,
+        input(Some(&rec), "root", 0, 100, true),
+        NameColors::Plain,
+    )
+    .unwrap()
+    .expect("context should render");
     let expected = crate::agent_about::for_injection(&long_about);
     assert!(text.contains(&expected), "got: {text}");
     assert!(expected.chars().count() <= crate::agent_about::AGENT_ABOUT_MAX_CHARS);

@@ -22,7 +22,7 @@ contracts live in [daemon RPC session lifecycle](daemon-rpc-session-lifecycle.md
 ### `who`
 ```jsonc
 params: {"workspace": "…"|null, "all_workspaces": bool, "cwd": "/path"|null,
-         "human_color": bool, "expired": false}
+         "human_color": "plain"|"ansi16"|"ansi256"|"truecolor", "expired": false}
 result: {
   "root": "…", "now": u64,
   "rows": [{
@@ -41,7 +41,8 @@ result: {
 }
 ```
 The result is the exhaustive serde shape of `WhoSnapshot` and may add a top-level
-`fabric_human` terminal rendering. `expired: true` instead selects
+`fabric_human` terminal rendering. If omitted, `human_color` defaults to `"plain"`.
+`expired: true` instead selects
 `{"expired": [{"agent_slug", "pubkey", "npub", "handle", "host", "channel",
 "last_seen", "resumable"}, …]}`. Live and `my_session` XML views share the same
 canonical `WhoAggregation` read so their state and capability rules cannot drift.

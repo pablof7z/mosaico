@@ -1,5 +1,6 @@
 //! Typed `<members>` rendering from the full roster.
 
+use crate::console_style::NameColors;
 use crate::fabric_context::{
     assemble, capture_inputs, render_fabric_context, render_fabric_context_human, render_view_text,
 };
@@ -254,7 +255,7 @@ fn same_named_channels_under_different_workspaces_show_workspace_context() {
     let human = render_fabric_context_human(
         &store,
         input(Some(&rec), "test1-xxx", 200, 300, true),
-        false,
+        NameColors::Plain,
     )
     .expect("valid channel ancestry")
     .expect("human context should render");

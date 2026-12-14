@@ -1,5 +1,6 @@
 use super::data::{DebugKind, DebugLine, HookTailSnapshot, RootPopup, SessionPane};
 use super::util::*;
+use crate::console_style::NameColors;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -8,7 +9,7 @@ use ratatui::{
 };
 
 mod workspace;
-use workspace::pane_title;
+use workspace::{pane_title, workspace_color};
 
 pub(super) struct HookTailState {
     pub(super) root_filters: std::collections::BTreeSet<String>,
@@ -57,7 +58,7 @@ pub(super) fn render_hook_tail(
             }
             title.push(Span::styled(
                 root.clone(),
-                Style::default().fg(crate::console_style::workspace_ratatui_color(root)),
+                Style::default().fg(workspace_color(snapshot, root, NameColors::for_stdout())),
             ));
         }
     }
@@ -202,7 +203,7 @@ fn render_root_popup(
             let focused = i == popup.cursor;
             let prefix = if checked { " [x] " } else { " [ ] " };
             let root_style = Style::default()
-                .fg(crate::console_style::workspace_ratatui_color(p))
+                .fg(workspace_color(snapshot, p, NameColors::for_stdout()))
                 .add_modifier(if focused {
                     Modifier::BOLD
                 } else {
@@ -253,7 +254,8 @@ fn render_grid(
     let rects = grid_rects(area, count);
     for (i, rect) in rects.into_iter().enumerate() {
         if let Some(pane) = snapshot.panes.get(i) {
-            render_pane_grid(f, rect, pane, i == state.focused);
+            let color = workspace_color(snapshot, &pane.root, NameColors::for_stdout());
+            render_pane_grid(f, rect, pane, i == state.focused, color);
         }
     }
 }
@@ -288,7 +290,8 @@ fn render_focus(
         .constraints([Constraint::Min(4), Constraint::Length(detail_height)])
         .split(area);
 
-    render_pane_focus(f, chunks[0], pane, selected);
+    let color = workspace_color(snapshot, &pane.root, NameColors::for_stdout());
+    render_pane_focus(f, chunks[0], pane, selected, color);
     render_detail_panel(f, chunks[1], selected_line);
 }
 
@@ -308,7 +311,13 @@ fn render_empty(f: &mut ratatui::Frame, area: Rect, snapshot: &HookTailSnapshot)
     );
 }
 
-fn render_pane_grid(f: &mut ratatui::Frame, area: Rect, pane: &SessionPane, focused: bool) {
+fn render_pane_grid(
+    f: &mut ratatui::Frame,
+    area: Rect,
+    pane: &SessionPane,
+    focused: bool,
+    workspace_color: Color,
+) {
     let border_color = if focused {
         Color::Yellow
     } else {
@@ -328,13 +337,19 @@ fn render_pane_grid(f: &mut ratatui::Frame, area: Rect, pane: &SessionPane, focu
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(border_color))
-                .title(pane_title(pane)),
+                .title(pane_title(pane, workspace_color)),
         ),
         area,
     );
 }
 
-fn render_pane_focus(f: &mut ratatui::Frame, area: Rect, pane: &SessionPane, selected: usize) {
+fn render_pane_focus(
+    f: &mut ratatui::Frame,
+    area: Rect,
+    pane: &SessionPane,
+    selected: usize,
+    workspace_color: Color,
+) {
     let inner_h = area.height.saturating_sub(2) as usize;
     let n = pane.lines.len();
     // Scroll to keep selected visible
@@ -352,7 +367,7 @@ fn render_pane_focus(f: &mut ratatui::Frame, area: Rect, pane: &SessionPane, sel
         .take(inner_h)
         .map(|(i, l)| render_timeline_line(l, base_ts, i == selected))
         .collect();
-    let mut title = pane_title(pane);
+    let mut title = pane_title(pane, workspace_color);
     title.push_span(Span::raw(format!(" ({}/{})", selected + 1, n)));
     f.render_widget(
         Paragraph::new(lines).block(

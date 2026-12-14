@@ -81,6 +81,14 @@ pub fn agent_ref_from(slug: &str, host: &str, local_host: &str) -> String {
     }
 }
 
+/// Extract the displayed name from a bare or backend-qualified reference.
+pub(crate) fn unqualified_name(reference: &str) -> &str {
+    let reference = reference.trim_start_matches('@');
+    reference
+        .rsplit_once('@')
+        .map_or(reference, |(name, _)| name)
+}
+
 /// Display for a sender on an envelope "From" line. `slug` is expected to be an
 /// already-normalized session handle; callers that provide a bare slug plus
 /// host degrade through the backend-qualified form.

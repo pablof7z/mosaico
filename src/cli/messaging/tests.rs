@@ -1,5 +1,6 @@
 use super::*;
 use crate::channel_render::render_channel_read_row;
+use crate::console_style::NameColors;
 
 #[test]
 fn command_line_message_arguments_expand_literal_newlines() {
@@ -27,7 +28,7 @@ fn channel_read_row_prints_truncation_recovery_command() {
         "truncated": true,
         "created_at": 1_000,
     });
-    let text = render_channel_read_row(&item, false);
+    let text = render_channel_read_row(&item, NameColors::Plain);
     assert!(text.contains("<writer@laptop> word0 word1..."));
     assert!(text.contains("mosaico channel read --id event-123"));
 }
@@ -43,7 +44,7 @@ fn channel_read_row_renders_hostless_sender_bare_not_with_question_mark() {
         "truncated": false,
         "created_at": 1_000,
     });
-    let text = render_channel_read_row(&item, false);
+    let text = render_channel_read_row(&item, NameColors::Plain);
     assert!(text.starts_with("<@Pablo> hi"), "got: {text}");
     assert!(!text.contains('?'), "got: {text}");
 }
@@ -60,6 +61,21 @@ fn channel_read_row_renders_local_attachment_directory() {
         "created_at": 1_000,
     });
 
-    let text = render_channel_read_row(&item, false);
+    let text = render_channel_read_row(&item, NameColors::Plain);
     assert!(text.contains("\n[attachments: /home/alice/.mosaico/tmp/attachments/abcdef]"));
+}
+
+#[test]
+fn channel_read_colors_the_sender_name_independent_of_host() {
+    for host in ["one", "two"] {
+        let item = serde_json::json!({
+            "from_ref": format!("codex@{host}"),
+            "from_slug": "codex",
+            "host": host,
+            "body": "hi",
+        });
+        let text = render_channel_read_row(&item, NameColors::Truecolor);
+        let expected = format!("\u{1b}[38;2;40;189;130m<codex@{host}>\u{1b}[0m hi");
+        assert!(text.starts_with(&expected), "{text:?}");
+    }
 }

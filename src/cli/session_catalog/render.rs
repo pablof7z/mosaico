@@ -1,8 +1,7 @@
 use super::Page;
 use crate::cli::interactive::session_picker::data::WorkspaceGroup;
 use crate::console_style::{
-    paint_bold, paint_indexed, paint_muted, paint_session_state, paint_workspace_bold,
-    stdout_color_enabled, CHANNEL_COLOR_INDEX,
+    paint_bold, paint_indexed, paint_muted, paint_session_state, NameColors, CHANNEL_COLOR_INDEX,
 };
 use crate::session_state::SessionState;
 use anyhow::Result;
@@ -13,7 +12,7 @@ use unicode_width::UnicodeWidthStr as _;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TextOptions {
-    pub(super) color: bool,
+    pub(super) colors: NameColors,
     pub(super) width: Option<usize>,
 }
 
@@ -21,7 +20,7 @@ impl TextOptions {
     pub(super) fn for_stdout() -> Self {
         let is_tty = std::io::stdout().is_terminal();
         Self {
-            color: stdout_color_enabled(),
+            colors: NameColors::for_stdout(),
             width: is_tty
                 .then(|| {
                     crossterm::terminal::size()
@@ -35,7 +34,7 @@ impl TextOptions {
     #[cfg(test)]
     pub(super) fn plain() -> Self {
         Self {
-            color: false,
+            colors: NameColors::Plain,
             width: None,
         }
     }
@@ -43,12 +42,13 @@ impl TextOptions {
 
 pub(super) fn text(page: &Page, now: u64, opts: TextOptions) -> String {
     let mut out = String::new();
+    let color = opts.colors.enabled();
     for (index, row) in page.sessions.iter().enumerate() {
         if index > 0 {
             out.push('\n');
         }
         let handle = format!("@{}", row.handle);
-        let (scope, scope_width) = render_scope(&row.workspaces, opts.color);
+        let (scope, scope_width) = render_scope(&row.workspaces, opts.colors);
         let status = state_status(row, now);
         let left_width = 2 + handle.width() + 3 + scope_width;
         let gap = match opts.width {
@@ -61,11 +61,11 @@ pub(super) fn text(page: &Page, now: u64, opts: TextOptions) -> String {
         let _ = writeln!(
             out,
             "{} {}   {}{}{}",
-            paint_session_state("●", row.state, opts.color),
-            paint_bold(&handle, opts.color),
+            paint_session_state("●", row.state, color),
+            paint_bold(&handle, color),
             scope,
             " ".repeat(gap),
-            paint_session_state(&status, row.state, opts.color),
+            paint_session_state(&status, row.state, color),
         );
 
         let work = work_summary(row);
@@ -80,11 +80,11 @@ pub(super) fn text(page: &Page, now: u64, opts: TextOptions) -> String {
             if row.turn_count == 1 { "" } else { "s" }
         );
         let meta = format!("busy {busy} · {turns} · open: mosaico {}", row.handle);
-        let _ = writeln!(out, "  {}", paint_muted(&meta, opts.color));
+        let _ = writeln!(out, "  {}", paint_muted(&meta, color));
     }
 
     if page.sessions.is_empty() {
-        let _ = writeln!(out, "{}", paint_muted("No matching sessions.", opts.color));
+        let _ = writeln!(out, "{}", paint_muted("No matching sessions.", color));
     } else {
         out.push('\n');
     }
@@ -103,7 +103,7 @@ pub(super) fn text(page: &Page, now: u64, opts: TextOptions) -> String {
             .map(|offset| format!("; continue with --offset {offset}"))
             .unwrap_or_default()
     );
-    let _ = writeln!(out, "{}", paint_muted(&footer, opts.color));
+    let _ = writeln!(out, "{}", paint_muted(&footer, color));
     out
 }
 
@@ -159,7 +159,8 @@ pub(super) fn json(page: &Page, now: u64) -> Result<String> {
     }))?)
 }
 
-fn render_scope(workspaces: &[WorkspaceGroup], color: bool) -> (String, usize) {
+fn render_scope(workspaces: &[WorkspaceGroup], colors: NameColors) -> (String, usize) {
+    let color = colors.enabled();
     if workspaces.is_empty() {
         let label = "(no workspace)";
         return (paint_muted(label, color), label.width());
@@ -176,7 +177,7 @@ fn render_scope(workspaces: &[WorkspaceGroup], color: bool) -> (String, usize) {
         } else {
             workspace.name.as_str()
         };
-        out.push_str(&paint_workspace_bold(label, &workspace.id, color));
+        out.push_str(&colors.paint(label, &workspace.name, true));
         width += label.width();
 
         let channels = workspace

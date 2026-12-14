@@ -1,8 +1,15 @@
+use crate::console_style::NameColors;
 use crate::fabric_context::model::*;
+use crate::state::Store;
 use crate::util::{truncate_words, CHAT_RENDER_WORD_LIMIT};
 use owo_colors::OwoColorize as _;
 use std::fmt::Write as _;
-pub(in crate::fabric_context) fn render_human_view(view: &FabricView, color: bool) -> String {
+pub(in crate::fabric_context) fn render_human_view(
+    store: &Store,
+    view: &FabricView,
+    colors: NameColors,
+) -> String {
+    let color = colors.enabled();
     let mut out = String::new();
     let agents = view
         .hosts
@@ -14,7 +21,7 @@ pub(in crate::fabric_context) fn render_human_view(view: &FabricView, color: boo
     render_agents(&mut out, &agents, "Available agents", color);
     if let Some(workspaces) = &view.workspaces {
         for workspace in workspaces {
-            render_human_workspace(&mut out, workspace, color);
+            render_human_workspace(store, &mut out, workspace, colors);
         }
     }
     for notice in &view.notices {
@@ -37,44 +44,51 @@ pub(in crate::fabric_context) fn render_human_view(view: &FabricView, color: boo
     out
 }
 
-pub(in crate::fabric_context) fn render_human_views(views: &[FabricView], color: bool) -> String {
-    views
-        .iter()
-        .map(|view| render_human_view(view, color))
-        .collect::<Vec<_>>()
-        .join("")
-}
-
-fn render_human_workspace(out: &mut String, view: &WorkspaceView, color: bool) {
+fn render_human_workspace(
+    store: &Store,
+    out: &mut String,
+    view: &WorkspaceView,
+    colors: NameColors,
+) {
+    let color = colors.enabled();
     let root = crate::channel_ref::format_channel_ref(&view.name, &[]);
-    let root = crate::console_style::paint_workspace(&root, &view.name, color);
+    let root = if color {
+        colors.paint(
+            &root,
+            &crate::workspace::name_for_root(store, &view.name),
+            false,
+        )
+    } else {
+        root
+    };
     let _ = writeln!(out, "{}", style(&root, color, Style::Title));
     if !view.about.is_empty() {
         let _ = writeln!(out, "{}", dim(&view.about, color));
     }
     out.push('\n');
-    render_workspace_tree(out, view.root.as_ref(), &view.channels, color);
+    render_workspace_tree(out, view.root.as_ref(), &view.channels, colors);
 }
 
 fn render_workspace_tree(
     out: &mut String,
     root: Option<&ChannelBlock>,
     channels: &[ChannelBlock],
-    color: bool,
+    colors: NameColors,
 ) {
+    let color = colors.enabled();
     if let Some(root) = root {
-        render_channel_body(out, root, color);
+        render_channel_body(out, root, colors);
     }
     if root.is_some_and(|root| !root.children.is_empty()) || !channels.is_empty() {
         let _ = writeln!(out, "{}", style("Channels", color, Style::Header));
         if let Some(root) = root {
             for channel in &root.children {
-                render_channel(out, channel, color, 2);
+                render_channel(out, channel, colors, 2);
             }
         }
     }
     for channel in channels {
-        render_channel(out, channel, color, 2);
+        render_channel(out, channel, colors, 2);
     }
 }
 
@@ -168,7 +182,8 @@ fn render_presence(out: &mut String, presence: &[PresenceRow], color: bool) {
     }
 }
 
-fn render_messages(out: &mut String, channel: &ChannelBlock, color: bool) {
+fn render_messages(out: &mut String, channel: &ChannelBlock, colors: NameColors) {
+    let color = colors.enabled();
     if channel.messages.is_empty() && channel.omitted == 0 {
         return;
     }
@@ -197,7 +212,7 @@ fn render_messages(out: &mut String, channel: &ChannelBlock, color: bool) {
         let _ = writeln!(
             out,
             "    {} {}{}",
-            style(&from, color, Style::Agent),
+            colors.paint(&from, crate::idref::unqualified_name(&m.from), false),
             marker,
             body
         );
@@ -237,7 +252,8 @@ fn render_important(out: &mut String, important: &[ImportantRow], color: bool) {
     out.push('\n');
 }
 
-fn render_channel(out: &mut String, channel: &ChannelBlock, color: bool, indent: usize) {
+fn render_channel(out: &mut String, channel: &ChannelBlock, colors: NameColors, indent: usize) {
+    let color = colors.enabled();
     let pad = " ".repeat(indent);
     let name = channel.path.clone();
     if channel.about.is_empty() {
@@ -250,16 +266,17 @@ fn render_channel(out: &mut String, channel: &ChannelBlock, color: bool, indent:
             channel.about
         );
     }
-    render_channel_body(out, channel, color);
+    render_channel_body(out, channel, colors);
     for child in &channel.children {
-        render_channel(out, child, color, indent + 2);
+        render_channel(out, child, colors, indent + 2);
     }
 }
 
-pub(super) fn render_channel_body(out: &mut String, channel: &ChannelBlock, color: bool) {
+fn render_channel_body(out: &mut String, channel: &ChannelBlock, colors: NameColors) {
+    let color = colors.enabled();
     render_members(out, &channel.members, color);
     render_presence(out, &channel.presence, color);
-    render_messages(out, channel, color);
+    render_messages(out, channel, colors);
 }
 fn render_warnings(out: &mut String, warnings: &[WarningRow], color: bool) {
     if warnings.is_empty() {

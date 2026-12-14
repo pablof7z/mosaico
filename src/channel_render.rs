@@ -3,8 +3,8 @@
 //! doc in `daemon/server/pi_tools.rs`), so renderers live here rather than
 //! inside `cli/`.
 
+use crate::console_style::NameColors;
 use anyhow::{Context, Result};
-use owo_colors::OwoColorize as _;
 use serde::Deserialize;
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -224,21 +224,18 @@ pub(crate) fn render_wait_message(message: &Value, now: u64) -> String {
 // ── Channel read row rendering ────────────────────────────────────────────────
 
 /// Render one streamed `channel_read` row into a single text line (plus an
-/// optional attachments line).  Pass `use_color = false` for the Pi tool
-/// surface; `true` uses ANSI colours keyed to the sender's pubkey.
-pub(crate) fn render_channel_read_row(item: &Value, use_color: bool) -> String {
+/// optional attachments line). Tools use plain text and the CLI uses terminal colors.
+pub(crate) fn render_channel_read_row(item: &Value, colors: NameColors) -> String {
     let from_ref = item["from_ref"].as_str().unwrap_or_default();
-    let slug = item["from_slug"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| from_ref.to_string());
+    let name = item["from_slug"].as_str().filter(|s| !s.is_empty());
+    let slug = name.unwrap_or(from_ref);
+    let color_name = name.unwrap_or_else(|| crate::idref::unqualified_name(from_ref));
     let host = item["host"].as_str().filter(|s| !s.is_empty());
     let sender = match host {
         Some(host) => format!("<{slug}@{host}>"),
         None => format!("<@{slug}>"),
     };
-    let sender = color_by_pubkey(&sender, from_ref, use_color);
+    let sender = colors.paint(&sender, color_name, false);
     let body = item["body"].as_str().unwrap_or_default().trim_end();
     let ts = item["created_at"].as_u64().unwrap_or(0);
     let mut text = format!("{sender} {body}");
@@ -254,23 +251,6 @@ pub(crate) fn render_channel_read_row(item: &Value, use_color: bool) -> String {
         rendered.push_str(&format!("\n[attachments: {directory}]"));
     }
     rendered
-}
-
-fn color_by_pubkey(text: &str, pubkey: &str, use_color: bool) -> String {
-    if !use_color || pubkey.is_empty() {
-        return text.to_string();
-    }
-    let hash = pubkey.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |acc, b| {
-        acc.wrapping_mul(0x0000_0100_0000_01b3) ^ u64::from(b)
-    });
-    match hash % 6 {
-        0 => text.cyan().to_string(),
-        1 => text.green().to_string(),
-        2 => text.yellow().to_string(),
-        3 => text.magenta().to_string(),
-        4 => text.blue().to_string(),
-        _ => text.red().to_string(),
-    }
 }
 
 // ── Channel search response rendering ────────────────────────────────────────

@@ -41,7 +41,7 @@ pub(super) fn load_hook_tail_snapshot(
     if let Some(path) = crate::command_forensics::configured_log_path() {
         unscoped.extend(read_configured_command_log(&path, &mut panes)?);
     }
-    enrich_panes_from_store(&mut panes)?;
+    let root_names = enrich_panes_from_store_path(&mut panes, &crate::daemon::store_path());
 
     let mut roots = BTreeSet::new();
     let mut sessions = BTreeSet::new();
@@ -80,6 +80,7 @@ pub(super) fn load_hook_tail_snapshot(
         panes,
         unscoped,
         roots: roots.into_iter().collect(),
+        root_names,
         sessions: sessions.into_iter().collect(),
     })
 }
@@ -115,16 +116,12 @@ fn seed_live_sessions(panes: &mut BTreeMap<String, SessionPane>) {
     }
 }
 
-fn enrich_panes_from_store(panes: &mut BTreeMap<String, SessionPane>) -> anyhow::Result<()> {
-    enrich_panes_from_store_path(panes, &crate::daemon::store_path())
-}
-
 fn enrich_panes_from_store_path(
     panes: &mut BTreeMap<String, SessionPane>,
     path: &std::path::Path,
-) -> anyhow::Result<()> {
+) -> BTreeMap<String, String> {
     let Ok(store) = crate::state::Store::open(path) else {
-        return Ok(());
+        return BTreeMap::new();
     };
     for pane in panes.values_mut() {
         if let Ok(Some(session)) = store.get_session(&pane.session) {
@@ -138,7 +135,19 @@ fn enrich_panes_from_store_path(
             }
         }
     }
-    Ok(())
+    panes
+        .values()
+        .map(|pane| pane.root.as_str())
+        .filter(|root| !root.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|root| {
+            (
+                root.to_string(),
+                crate::workspace::name_for_root(&store, root),
+            )
+        })
+        .collect()
 }
 
 fn non_empty_str(v: &Value) -> Option<String> {
@@ -432,7 +441,7 @@ mod tests {
                 ..SessionPane::default()
             },
         )]);
-        enrich_panes_from_store_path(&mut panes, &path).unwrap();
+        enrich_panes_from_store_path(&mut panes, &path);
         assert_eq!(panes["pk"].agent, "pearl-cliff-395-haiku");
         assert_eq!(panes["pk"].root, "#aaa");
         assert!(panes["pk"].channels.is_empty());

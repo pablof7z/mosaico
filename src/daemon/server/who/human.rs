@@ -1,8 +1,16 @@
+use crate::console_style::NameColors;
+use crate::state::Store;
 use crate::who_snapshot::OtherRootSummary;
 use owo_colors::OwoColorize as _;
 use std::fmt::Write as _;
 
-pub(super) fn append_other_roots(out: &mut String, other_roots: &[OtherRootSummary], color: bool) {
+pub(super) fn append_other_roots(
+    store: &Store,
+    out: &mut String,
+    other_roots: &[OtherRootSummary],
+    colors: NameColors,
+) {
+    let color = colors.enabled();
     if other_roots.is_empty() {
         return;
     }
@@ -12,11 +20,14 @@ pub(super) fn append_other_roots(out: &mut String, other_roots: &[OtherRootSumma
         style("Other workspaces", color, HumanStyle::Header)
     );
     for root in other_roots {
-        let painted = crate::console_style::paint_workspace(&root.root, &root.root, color);
         let name = if color {
-            painted.bold().to_string()
+            colors.paint(
+                &root.root,
+                &crate::workspace::name_for_root(store, &root.root),
+                true,
+            )
         } else {
-            painted
+            root.root.clone()
         };
         let agents = root
             .agents

@@ -102,10 +102,12 @@ pub async fn channels(action: ChannelAction) -> Result<()> {
                 })),
             )
             .await?;
-            let workspace = crate::console_style::paint_stdout_workspace(&slug, &slug);
+            let workspace = response["channel"].as_str().unwrap_or(&slug);
+            let workspace =
+                crate::console_style::NameColors::for_stdout().paint(workspace, &slug, false);
             println!(
                 "initialized channel {} at {}",
-                response["channel"].as_str().unwrap_or(&workspace),
+                workspace,
                 response["path"].as_str().unwrap_or_default()
             );
         }

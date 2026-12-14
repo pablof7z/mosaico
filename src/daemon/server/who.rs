@@ -1,4 +1,5 @@
 use super::*;
+use crate::console_style::NameColors;
 use std::collections::BTreeSet;
 
 #[path = "who/human.rs"]
@@ -15,7 +16,7 @@ pub(in crate::daemon::server) struct WhoParams {
     #[serde(default)]
     cwd: Option<String>,
     #[serde(default)]
-    human_color: bool,
+    human_color: NameColors,
     /// `who --expired`: list this machine's stopped sessions by public handle so a
     /// user can pick one to resume, instead of the live fabric snapshot.
     #[serde(default)]
@@ -90,7 +91,7 @@ pub(in crate::daemon::server) fn rpc_who(
                 p.human_color,
             )?
             .map(|mut human| {
-                human_view::append_other_roots(&mut human, &snapshot.other_roots, p.human_color);
+                human_view::append_other_roots(s, &mut human, &snapshot.other_roots, p.human_color);
                 human
             })
         } else if p.all_workspaces {

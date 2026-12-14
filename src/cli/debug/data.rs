@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub struct HookTailOpts {
@@ -41,6 +42,7 @@ pub(super) struct HookTailSnapshot {
     pub panes: Vec<SessionPane>,
     pub unscoped: Vec<DebugLine>,
     pub roots: Vec<String>,
+    pub root_names: BTreeMap<String, String>,
     pub sessions: Vec<String>,
 }
 

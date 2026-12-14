@@ -32,7 +32,7 @@ async fn stale_unresolved_process_anchor_does_not_turn_an_operator_into_an_agent
         &serde_json::json!({
             "workspace": "root",
             "watch_pid": 999_999,
-            "human_color": false
+            "human_color": "plain"
         }),
     )
     .unwrap();
@@ -41,21 +41,22 @@ async fn stale_unresolved_process_anchor_does_not_turn_an_operator_into_an_agent
 }
 
 #[tokio::test]
-async fn human_who_never_returns_agent_fabric() {
+async fn human_who_uses_client_color_mode_without_exposing_agent_fabric() {
     let state = DaemonState::new_for_test().await;
     state.with_store(|store| {
         store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-            crate::state::TestGroup::new("root").metadata("root", "", "", 1),
+            crate::state::TestGroup::new("root").metadata("mosaico", "", "", 1),
         ]));
     });
 
     let out = rpc_who(
         &state,
-        &serde_json::json!({ "workspace": "root", "human_color": false }),
+        &serde_json::json!({ "workspace": "root", "human_color": "truecolor" }),
     )
     .unwrap();
 
-    assert!(out.get("fabric_human").is_some());
+    let human = out["fabric_human"].as_str().expect("human rendering");
+    assert!(human.contains("\u{1b}[38;2;135;189;40m#root"), "{human:?}");
     assert!(out.get("fabric").is_none());
 }
 
@@ -95,7 +96,7 @@ async fn raw_who_json_uses_public_channel_paths() {
 
     let out = rpc_who(
         &state,
-        &serde_json::json!({ "channel": "#root-h/review", "human_color": false }),
+        &serde_json::json!({ "channel": "#root-h/review", "human_color": "plain" }),
     )
     .unwrap();
     assert_eq!(out["root"], "#root-h/review");

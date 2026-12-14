@@ -117,7 +117,12 @@ async fn channel_read(args: &Value, identity: &Value) -> Result<String> {
         .await?;
     Ok(rows
         .iter()
-        .map(|row| crate::channel_render::render_channel_read_row(row, false))
+        .map(|row| {
+            crate::channel_render::render_channel_read_row(
+                row,
+                crate::console_style::NameColors::Plain,
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n"))
 }

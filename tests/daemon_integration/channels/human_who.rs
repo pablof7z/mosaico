@@ -49,7 +49,7 @@ fn who_without_agent_anchor_returns_human_fabric_view_with_other_roots() {
                 "who",
                 serde_json::json!({
                     "workspace": &channel,
-                    "human_color": false
+                    "human_color": "plain"
                 }),
             )
             .await

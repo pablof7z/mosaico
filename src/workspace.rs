@@ -26,6 +26,17 @@ pub(crate) use path::{
     channel_for_path_or_unscoped, root_path_for, WorkspacePathResolver,
 };
 
+/// Workspace name for a root slug or its public channel reference.
+pub(crate) fn name_for_root(store: &crate::state::Store, root: &str) -> String {
+    let slug = root.trim_start_matches(crate::channel_ref::CHANNEL_PATH_PREFIX);
+    store
+        .get_channel(slug)
+        .ok()
+        .flatten()
+        .and_then(|channel| channel.human_name().map(str::to_string))
+        .unwrap_or_else(|| slug.to_string())
+}
+
 /// Error returned by [`resolve`]. Carries the working directory that had no
 /// resolvable workspace, so callers can format a helpful message.
 #[derive(Debug)]

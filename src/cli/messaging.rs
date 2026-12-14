@@ -35,8 +35,6 @@ pub(super) struct ChannelReadRequest {
 }
 
 pub(super) async fn channel_read(req: ChannelReadRequest) -> Result<()> {
-    use std::io::IsTerminal as _;
-
     let since_ts = req.since.as_deref().map(super::admin::parse_since);
     let effective_tail = req.tail || req.since.is_none();
     let effective_limit = req.limit.or_else(|| {
@@ -46,7 +44,7 @@ pub(super) async fn channel_read(req: ChannelReadRequest) -> Result<()> {
             None
         }
     });
-    let use_color = std::env::var("NO_COLOR").is_err() && std::io::stdout().is_terminal();
+    let colors = crate::console_style::NameColors::for_stdout();
 
     let params = crate::cli::rpc_params(serde_json::json!({
         "id": req.id,
@@ -62,7 +60,7 @@ pub(super) async fn channel_read(req: ChannelReadRequest) -> Result<()> {
         .stream("channel_read", params, move |item| {
             println!(
                 "{}",
-                crate::channel_render::render_channel_read_row(&item, use_color)
+                crate::channel_render::render_channel_read_row(&item, colors)
             );
         })
         .await

@@ -14,7 +14,7 @@ fn who_params(workspace: &Option<String>, all_workspaces: bool) -> serde_json::V
     crate::cli::rpc_params(serde_json::json!({
         "workspace": workspace,
         "all_workspaces": all_workspaces,
-        "human_color": stdout_color_enabled(),
+        "human_color": crate::console_style::NameColors::for_stdout(),
     }))
 }
 
@@ -94,10 +94,6 @@ fn who_live(workspace: Option<String>, all_workspaces: bool) -> Result<()> {
     }
 
     Ok(())
-}
-
-fn stdout_color_enabled() -> bool {
-    std::env::var_os("NO_COLOR").is_none() && io::stdout().is_terminal()
 }
 
 #[cfg(test)]

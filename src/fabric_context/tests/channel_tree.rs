@@ -1,4 +1,5 @@
 use super::*;
+use crate::console_style::NameColors;
 
 #[test]
 fn session_view_has_self_and_chatter_human_view_does_not() {
@@ -164,10 +165,13 @@ fn full_snapshot_nests_multilevel_channels_by_slash_reference() {
         text
     );
 
-    let human =
-        render_fabric_context_human(&store, input(Some(&rec), "root", 0, 300, false), false)
-            .expect("valid channel ancestry")
-            .expect("human tree should render");
+    let human = render_fabric_context_human(
+        &store,
+        input(Some(&rec), "root", 0, 300, false),
+        NameColors::Plain,
+    )
+    .expect("valid channel ancestry")
+    .expect("human tree should render");
     assert!(human.contains("#root/task"), "{human}");
     assert!(human.contains("#root/task/leaf"), "{human}");
 }

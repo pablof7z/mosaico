@@ -1,6 +1,19 @@
 use super::*;
 
-pub(super) fn pane_title(pane: &SessionPane) -> Line<'static> {
+pub(super) fn workspace_color(
+    snapshot: &HookTailSnapshot,
+    root: &str,
+    colors: NameColors,
+) -> Color {
+    let name = snapshot
+        .root_names
+        .get(root)
+        .map(String::as_str)
+        .unwrap_or_else(|| root.trim_start_matches(crate::channel_ref::CHANNEL_PATH_PREFIX));
+    colors.ratatui(name)
+}
+
+pub(super) fn pane_title(pane: &SessionPane, color: Color) -> Line<'static> {
     let session = if pane.agent.is_empty() {
         pane.short.as_str()
     } else {
@@ -13,10 +26,7 @@ pub(super) fn pane_title(pane: &SessionPane) -> Line<'static> {
     };
     Line::from(vec![
         Span::raw(format!("{session} / ")),
-        Span::styled(
-            pane.root.clone(),
-            Style::default().fg(crate::console_style::workspace_ratatui_color(&pane.root)),
-        ),
+        Span::styled(pane.root.clone(), Style::default().fg(color)),
         Span::raw(format!(" / {channels}")),
     ])
 }

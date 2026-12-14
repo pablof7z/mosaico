@@ -66,6 +66,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 portable-pty = "0.9"
 toml = "0.9"
+supports-color = "3"
+unicode-normalization = "0.1"
 unicode-width = "0.2"
 url = "2"
 tempfile = "3"

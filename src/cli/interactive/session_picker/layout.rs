@@ -1,4 +1,5 @@
 use super::data::{SessionRow, WorkspaceGroup};
+use crate::console_style::NameColors;
 use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
@@ -12,7 +13,7 @@ const MUTED: Color = Color::Indexed(crate::console_style::MUTED_COLOR_INDEX);
 pub(super) fn lines(row: &SessionRow, now: u64, width: usize, focused: bool) -> [Line<'static>; 2] {
     let greyed = matches!(row.transport.as_str(), "acp" | "app-server" | "pi-rpc");
     let handle = format!("@{}", row.handle);
-    let scope = scope_spans(&row.workspaces);
+    let scope = scope_spans(&row.workspaces, NameColors::for_stdout());
     let scope_width = scope.iter().map(|span| span.content.width()).sum::<usize>();
     let status = state_status(row.state, row.state_since, now);
     let fixed_width = 2 + handle.width() + 3 + status.width();
@@ -54,7 +55,7 @@ fn state_color(state: crate::session_state::SessionState) -> Color {
     crate::console_style::session_state_ratatui_color(state)
 }
 
-fn scope_spans(workspaces: &[WorkspaceGroup]) -> Vec<Span<'static>> {
+fn scope_spans(workspaces: &[WorkspaceGroup], colors: NameColors) -> Vec<Span<'static>> {
     if workspaces.is_empty() {
         return vec![Span::styled("(no workspace)", Style::default().fg(MUTED))];
     }
@@ -66,7 +67,7 @@ fn scope_spans(workspaces: &[WorkspaceGroup]) -> Vec<Span<'static>> {
         spans.push(Span::styled(
             workspace.name.clone(),
             Style::default()
-                .fg(crate::console_style::workspace_ratatui_color(&workspace.id))
+                .fg(colors.ratatui(&workspace.name))
                 .add_modifier(Modifier::BOLD),
         ));
         let channels = workspace
@@ -175,6 +176,20 @@ mod tests {
         assert!(first.ends_with("working"));
         assert!(!first.contains("PTY"));
         assert_eq!(second, "Implement session picker — running tests");
+    }
+
+    #[test]
+    fn workspace_color_uses_its_name_instead_of_its_root_id() {
+        let spans = scope_spans(
+            &[WorkspaceGroup {
+                id: "opaque-root-id".into(),
+                name: "mosaico".into(),
+                ..WorkspaceGroup::default()
+            }],
+            NameColors::Truecolor,
+        );
+
+        assert_eq!(spans[0].style.fg, Some(Color::Rgb(135, 189, 40)));
     }
 
     #[test]
