@@ -38,7 +38,7 @@ cat >"${SEED}/tools/bazelw" <<'EOF'
 set -euo pipefail
 case "${1:-}" in
   build)
-    [[ "${2:-} ${3:-} ${4:-}" == '-c opt //:mosaico ' ]]
+    [[ "${2:-} ${3:-} ${4:-}" == '-c opt //:mosaico' ]]
     printf 'bazel build -c opt //:mosaico %s\n' "${PWD}" >>"${FLEET_TEST_LOG}"
     mkdir -p bazel-bin
     cp "${FLEET_FAKE_MOSAICO}" bazel-bin/mosaico
