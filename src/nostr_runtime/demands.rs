@@ -136,6 +136,55 @@ impl NostrRuntime {
             .retain(|id| opening.contains(id) || demands.values().any(|demand| &demand.id == id));
     }
 
+    /// Fetch a group's live `39000..=39002` records directly from the relay.
+    ///
+    /// Unlike reading `self.snapshot()` (which unions into the shared in-memory
+    /// `MemoryDatabase`), this returns only what the relay actually served
+    /// before EOSE. When the relay returns zero records (for example after a
+    /// `kind:9008` deletion, where Croissant emits no tombstone), any stale
+    /// cached `39000..=39002` events for `group` are evicted from the local
+    /// database so the view drops the deleted ghost too.
+    pub(crate) async fn fetch_group_events(
+        &self,
+        group: &str,
+        timeout: Duration,
+    ) -> Result<Vec<Event>> {
+        let filter = Filter::new()
+            .kinds([
+                Kind::Custom(39_000),
+                Kind::Custom(39_001),
+                Kind::Custom(39_002),
+            ])
+            .identifier(group)
+            .limit(GROUP_RECORD_LIMIT.min(3));
+        let fetched = self
+            .client
+            .fetch_events(nostr_sdk::client::ReqTarget::single(
+                self.relay.clone(),
+                vec![filter.clone()],
+            ))
+            .timeout(timeout)
+            .await
+            .with_context(|| format!("fetching live group records for {group}"))?;
+        let now = Timestamp::now();
+        let events = fetched
+            .into_iter()
+            .filter(|event| !event.is_expired_at(now))
+            .collect::<Vec<_>>();
+        if events.is_empty() {
+            if let Err(error) = self.client.database().delete(filter).await {
+                tracing::warn!(
+                    group,
+                    error = %format!("{error:#}"),
+                    "evicting stale group records from Nostr database failed"
+                );
+            } else {
+                self.wake();
+            }
+        }
+        Ok(events)
+    }
+
     pub(crate) async fn snapshot(&self) -> Result<RawSnapshot> {
         let filters = self
             .demands

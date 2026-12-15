@@ -28,6 +28,7 @@ pub(crate) struct TestRelay {
     stop: Arc<AtomicBool>,
     connections: Arc<AtomicUsize>,
     subscriptions: Arc<Mutex<Vec<SubscriptionFrame>>>,
+    events: Arc<Mutex<Vec<Event>>>,
     server: Option<JoinHandle<()>>,
     clients: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
@@ -41,12 +42,13 @@ impl TestRelay {
         let connections = Arc::new(AtomicUsize::new(0));
         let clients = Arc::new(Mutex::new(Vec::new()));
         let subscriptions = Arc::new(Mutex::new(Vec::new()));
-        let events = Arc::new(events.into_iter().collect::<Vec<_>>());
+        let events = Arc::new(Mutex::new(events.into_iter().collect::<Vec<_>>()));
         let server = {
             let stop = stop.clone();
             let connections = connections.clone();
             let clients = clients.clone();
             let subscriptions = subscriptions.clone();
+            let events = events.clone();
             std::thread::spawn(move || {
                 while !stop.load(Ordering::Acquire) {
                     match listener.accept() {
@@ -73,9 +75,14 @@ impl TestRelay {
             stop,
             connections,
             subscriptions,
+            events,
             server: Some(server),
             clients,
         }
+    }
+
+    pub(crate) fn replace_events(&self, events: impl IntoIterator<Item = Event>) {
+        *self.events.lock().unwrap() = events.into_iter().collect();
     }
 
     pub(crate) fn url(&self) -> String {
@@ -107,7 +114,7 @@ impl Drop for TestRelay {
 fn serve(
     stream: TcpStream,
     mode: AckMode,
-    events: Arc<Vec<Event>>,
+    events: Arc<Mutex<Vec<Event>>>,
     stop: Arc<AtomicBool>,
     connections: Arc<AtomicUsize>,
     subscriptions: Arc<Mutex<Vec<SubscriptionFrame>>>,
@@ -150,12 +157,20 @@ fn serve(
                     .into_iter()
                     .map(|f| f.into_owned())
                     .collect::<Vec<_>>();
-                for event in events.iter().filter(|event| {
-                    filters
+                let matching = {
+                    let guard = events.lock().unwrap();
+                    guard
                         .iter()
-                        .any(|filter| filter.match_event(event, Default::default()))
-                }) {
-                    send(&mut socket, RelayMessage::event(id.clone(), event.clone()));
+                        .filter(|event| {
+                            filters
+                                .iter()
+                                .any(|filter| filter.match_event(event, Default::default()))
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>()
+                };
+                for event in matching {
+                    send(&mut socket, RelayMessage::event(id.clone(), event));
                 }
                 send(&mut socket, RelayMessage::eose(id));
             }
