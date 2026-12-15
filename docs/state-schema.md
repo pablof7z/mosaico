@@ -4,20 +4,19 @@
 Nostr. The complete decoded NIP-29 view is the sole authority for current groups,
 profiles, statuses, events, messages, recipients, and reactions.
 
-Installing a newer binary must not create an operator-visible database step.
-After taking the daemon startup lock and before serving requests, the store runs
-every stamped migration from the installed schema to the binary's current
-schema. Each migration is a one-way SQLite transaction: it preserves current
-product-local state, removes the superseded schema in the same commit, and
-leaves no runtime dual-read, alias, or compatibility path.
+Schema upgrades do **not** run in-place SQLite migrations. After taking the
+daemon startup lock and before serving requests, `state::schema` inspects
+`PRAGMA user_version`. If the installed database version differs from
+`SCHEMA_VERSION`, startup refuses to open the incompatible store and prompts the
+operator to reset `state.db` (`confirm_reset_if_incompatible`). Because `state.db`
+holds only host-local state and never owns relay truth, resetting it preserves
+all shared relay channels, rosters, and history.
 
-The migration table is compile-time-sized from `SCHEMA_VERSION`. Bumping the
-version without adding the next contiguous migration does not compile. Tests
-start from production-shaped deployed schemas and verify preservation through
-the complete chain to current. A malformed source schema fails before its
-version or tables are changed.
+## Current schema: 29
 
-## Current schema: 28
+Schema 29 drops the legacy `receipts` table and adds operational indexes
+(`idx_inbox_delivered_at`, `idx_channel_resolution_intents_channel`, and
+`idx_channel_readiness_attempts_created_at`).
 
 Schema 28 adds `attempts` and `retry_at` to `event_claims`: a durable count of
 failed attempts and the time a failed (`pending`) claim may be claimed again.
@@ -47,7 +46,8 @@ Schema 22 removes all relay-derived persistence:
 - `relay_events` and `relay_reactions`;
 - `messages` and `message_recipients`.
 
-The current schema validator requires those tables to be absent. Mosaico does
+Schema tests (`src/state/schema/tests.rs`) and `src/architecture_tests.rs`
+enforce that those relay-derived tables remain absent from the DDL. Mosaico does
 not rebuild them after startup. Relay views repopulate only from active Nostr runtime
 SDK demands and disappear when the relay retracts them or their demand closes.
 
@@ -73,10 +73,11 @@ The remaining tables are product-local authority:
 | Delivery and execution | `inbox`, `event_claims`, `native_turn_attempts` |
 | Operational evidence | `channel_readiness_attempts`, `receipts` |
 
-`session_channels` stores durable channel affinity plus signed-time and
-arrival-sequence join fences. `session_standing` stores local desired standing
-and cleanup progress. Neither table is evidence of current relay membership;
-that comes only from the current decoded group view.
+`session_channels` stores durable local channel route affinity plus signed-time
+and arrival-sequence join fences. `session_standing` stores last relay-confirmed
+standing (`member` or `absent`) and cleanup epochs to drive crash-safe removal
+compensation. Neither table is evidence of current relay membership; that comes
+only from the current decoded group view.
 
 The `inbox` is exact-recipient delivery state, not ambient history. Only an
 observed message explicitly p-tagging a daemon-owned pubkey may create a pending
@@ -84,11 +85,11 @@ row. Publish acceptance alone creates no inbox work. The row remains claimable
 when it predates registration or its route is later removed because local
 delivery belongs to the exact identity, independently of ambient membership.
 
-Completed offline-mention claims are compact durable tombstones keyed by event
-and exact recipient. They do not expire: the relay may redeliver an event after
-reconnection, and recovery or process launch must remain idempotent. The
-tombstone does not keep the relay event current or make it readable after Nostr runtime
-view retracts it.
+Completed and failed `event_claims` rows are retained as durable idempotency
+tombstones for 7 days (`COMPLETED_LEDGER_RETENTION_SECS` in
+`src/state/retention.rs`), after which retention pruning removes them. The
+tombstone does not keep the relay event current or make it readable after Nostr
+runtime view retracts it.
 
 Runtime endpoint locators carry their owning generation. PTY supervisor
 attachment epochs and exit reports fence late callbacks, while persisted idle
