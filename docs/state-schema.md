@@ -12,11 +12,7 @@ operator to reset `state.db` (`confirm_reset_if_incompatible`). Because `state.d
 holds only host-local state and never owns relay truth, resetting it preserves
 all shared relay channels, rosters, and history.
 
-## Current schema: 29
-
-Schema 29 drops the legacy `receipts` table and adds operational indexes
-(`idx_inbox_delivered_at`, `idx_channel_resolution_intents_channel`, and
-`idx_channel_readiness_attempts_created_at`).
+## Current schema: 28
 
 Schema 28 adds `attempts` and `retry_at` to `event_claims`: a durable count of
 failed attempts and the time a failed (`pending`) claim may be claimed again.
