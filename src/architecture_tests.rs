@@ -269,11 +269,38 @@ fn production_portion(source: &str) -> String {
         if trimmed.starts_with("//") {
             continue;
         }
-        let code = line.split("//").next().unwrap_or(line);
-        out.push_str(code);
+        out.push_str(strip_line_comment(line));
         out.push('\n');
     }
     out
+}
+
+fn strip_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut idx = 0;
+    while idx < bytes.len() {
+        let byte = bytes[idx];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            idx += 1;
+        } else if byte == b'"' {
+            in_string = true;
+            idx += 1;
+        } else if byte == b'/' && bytes.get(idx + 1) == Some(&b'/') {
+            return &line[..idx];
+        } else {
+            idx += 1;
+        }
+    }
+    line
 }
 
 fn referenced_top_modules(source: &str) -> BTreeSet<String> {
@@ -284,14 +311,48 @@ fn referenced_top_modules(source: &str) -> BTreeSet<String> {
     while idx + needle.len() < bytes.len() {
         if &bytes[idx..idx + needle.len()] == needle {
             let start = idx + needle.len();
-            let mut end = start;
-            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
-                end += 1;
+            if bytes.get(start) == Some(&b'{') {
+                // Parse grouped `use crate::{mod_a::..., mod_b};` imports.
+                let mut depth = 0usize;
+                let mut cursor = start;
+                while cursor < bytes.len() {
+                    match bytes[cursor] {
+                        b'{' => depth += 1,
+                        b'}' => {
+                            depth = depth.saturating_sub(1);
+                            if depth == 0 {
+                                let inner = &source[start + 1..cursor];
+                                for item in inner.split(',') {
+                                    let ident: String = item
+                                        .trim()
+                                        .chars()
+                                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                                        .collect();
+                                    if !ident.is_empty() {
+                                        modules.insert(ident);
+                                    }
+                                }
+                                cursor += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    cursor += 1;
+                }
+                idx = cursor;
+            } else {
+                let mut end = start;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+                if end > start {
+                    modules.insert(source[start..end].to_string());
+                }
+                idx = end;
             }
-            if end > start {
-                modules.insert(source[start..end].to_string());
-            }
-            idx = end;
         } else {
             idx += 1;
         }

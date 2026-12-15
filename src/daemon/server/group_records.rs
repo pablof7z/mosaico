@@ -260,7 +260,7 @@ fn managed_roots_from_snapshots(
             snapshot
                 .admins
                 .iter()
-                .any(|admin| admin.pubkey.to_hex() == management_pubkey)
+                .any(|admin| admin.pubkey.to_hex() == management_pubkey && admin.is_admin())
         })
         .map(|snapshot| snapshot.id.clone())
         .collect::<BTreeSet<_>>()

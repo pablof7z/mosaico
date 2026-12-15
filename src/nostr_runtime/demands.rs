@@ -136,43 +136,98 @@ impl NostrRuntime {
             .retain(|id| opening.contains(id) || demands.values().any(|demand| &demand.id == id));
     }
 
-    /// Fetch a group's live `39000..=39002` records directly from the relay.
+    /// Fetch a group's live `39000..=39002` records directly from the relay,
+    /// failing closed on `CLOSED`, timeout, disconnect, or runtime shutdown.
     ///
-    /// Unlike reading `self.snapshot()` (which unions into the shared in-memory
-    /// `MemoryDatabase`), this returns only what the relay actually served
-    /// before EOSE. When the relay returns zero records (for example after a
-    /// `kind:9008` deletion, where Croissant emits no tombstone), any stale
-    /// cached `39000..=39002` events for `group` are evicted from the local
-    /// database so the view drops the deleted ghost too.
+    /// Unlike `Client::fetch_events` (which silently returns `Ok(empty)` on
+    /// `CLOSED` or timeout) or `self.snapshot()` (which unions into the shared
+    /// `MemoryDatabase`), this collects the exact `EVENT` frames delivered for
+    /// this `REQ` until `EOSE`. Only when the relay affirmatively sends `EOSE`
+    /// with zero events (e.g. after a `kind:9008` deletion) are stale
+    /// `39000..=39002` records for `group` evicted from `MemoryDatabase`.
     pub(crate) async fn fetch_group_events(
         &self,
         group: &str,
         timeout: Duration,
     ) -> Result<Vec<Event>> {
-        let filter = Filter::new()
+        let base_filter = Filter::new()
             .kinds([
                 Kind::Custom(39_000),
                 Kind::Custom(39_001),
                 Kind::Custom(39_002),
             ])
-            .identifier(group)
-            .limit(GROUP_RECORD_LIMIT.min(3));
-        let fetched = self
+            .identifier(group);
+        let req_filter = base_filter.clone().limit(GROUP_RECORD_LIMIT.min(3));
+        let sequence = self
+            .subscription_sequence
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = SubscriptionId::new(format!("mosaico-group-read:{sequence}"));
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.one_shot_fetches
+            .lock()
+            .expect("one-shot fetches poisoned")
+            .insert(
+                id.clone(),
+                OneShotFetch {
+                    events: Vec::new(),
+                    done: tx,
+                },
+            );
+        let opened = self
             .client
-            .fetch_events(nostr_sdk::client::ReqTarget::single(
+            .subscribe(nostr_sdk::client::ReqTarget::single(
                 self.relay.clone(),
-                vec![filter.clone()],
+                vec![req_filter],
             ))
-            .timeout(timeout)
-            .await
-            .with_context(|| format!("fetching live group records for {group}"))?;
+            .with_id(id.clone())
+            .await;
+        let accepted = matches!(
+            &opened,
+            Ok(output) if output.failed.is_empty() && output.success.contains_key(&self.relay)
+        );
+        if !accepted {
+            self.one_shot_fetches
+                .lock()
+                .expect("one-shot fetches poisoned")
+                .remove(&id);
+            let _ = self.client.unsubscribe(&id).await;
+            return match opened {
+                Err(error) => {
+                    Err(error).with_context(|| format!("opening live group read for {group}"))
+                }
+                Ok(_) => {
+                    anyhow::bail!("configured relay did not accept live group read for {group}")
+                }
+            };
+        }
+
+        let fetched = match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(Ok(events))) => Ok(events),
+            Ok(Ok(Err(error))) => Err(error),
+            Ok(Err(_)) => Err(anyhow::anyhow!(
+                "Nostr runtime stopped before EOSE on live group read for {group}"
+            )),
+            Err(_) => Err(anyhow::anyhow!(
+                "timed out waiting for EOSE on live group read for {group}"
+            )),
+        };
+        self.one_shot_fetches
+            .lock()
+            .expect("one-shot fetches poisoned")
+            .remove(&id);
+        let _ = self.client.unsubscribe(&id).await;
+        self.prune_completed();
+
+        let events = fetched?;
         let now = Timestamp::now();
-        let events = fetched
+        let events = events
             .into_iter()
             .filter(|event| !event.is_expired_at(now))
             .collect::<Vec<_>>();
         if events.is_empty() {
-            if let Err(error) = self.client.database().delete(filter).await {
+            // Affirmative EOSE with zero records: evict any stale cached records
+            // for this group (without `.limit(3)` so multi-signer ghosts clear).
+            if let Err(error) = self.client.database().delete(base_filter).await {
                 tracing::warn!(
                     group,
                     error = %format!("{error:#}"),

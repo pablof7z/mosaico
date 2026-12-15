@@ -205,4 +205,61 @@ mod tests {
         assert_eq!(resolved.admins.len(), 1);
         assert_eq!(resolved.admins[0].pubkey, admin.public_key());
     }
+
+    #[tokio::test]
+    async fn relay_group_snapshot_fails_closed_on_closed_and_timeout_without_evicting_cache() {
+        use crate::nostr_runtime::tests::relay::ReqMode;
+        use nostr::prelude::Filter;
+
+        let relay_keys = Keys::generate();
+        let admin = Keys::generate();
+        let records = group_records(&relay_keys, "closed-room", &admin);
+        let relay = TestRelay::new(AckMode::Accept, records);
+        let runtime =
+            crate::nostr_runtime::tests::runtime(&relay, Duration::from_millis(500)).await;
+        // Populate MemoryDatabase via a normal demand.
+        let filter = Filter::new()
+            .kinds([
+                Kind::Custom(39_000),
+                Kind::Custom(39_001),
+                Kind::Custom(39_002),
+            ])
+            .identifier("closed-room");
+        runtime.replace_demand("seed", vec![filter]).await.unwrap();
+        runtime
+            .wait_for_eose("seed", Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert_eq!(runtime.snapshot().await.unwrap().events.len(), 3);
+
+        // Relay sends CLOSED: must return Err and preserve MemoryDatabase.
+        relay.set_req_mode(ReqMode::Close("auth-required: test".into()));
+        let closed_err = runtime
+            .fetch_group_events("closed-room", Duration::from_millis(300))
+            .await;
+        assert!(
+            closed_err.is_err(),
+            "CLOSED must fail closed, not return Ok(empty)"
+        );
+        assert_eq!(
+            runtime.snapshot().await.unwrap().events.len(),
+            3,
+            "CLOSED must not evict cached records"
+        );
+
+        // Relay goes silent (timeout): must return Err and preserve MemoryDatabase.
+        relay.set_req_mode(ReqMode::Silent);
+        let timeout_err = runtime
+            .fetch_group_events("closed-room", Duration::from_millis(150))
+            .await;
+        assert!(
+            timeout_err.is_err(),
+            "timeout must fail closed, not return Ok(empty)"
+        );
+        assert_eq!(
+            runtime.snapshot().await.unwrap().events.len(),
+            3,
+            "timeout must not evict cached records"
+        );
+    }
 }

@@ -47,12 +47,19 @@ pub(crate) struct RawSnapshot {
     pub(crate) earliest_expiration: Option<Timestamp>,
 }
 
+struct OneShotFetch {
+    events: Vec<Event>,
+    done: tokio::sync::oneshot::Sender<Result<Vec<Event>>>,
+}
+
 /// Thin daemon-owned adapter around one `nostr-sdk` client.
 pub(crate) struct NostrRuntime {
     client: Client,
     relay: RelayUrl,
     demands: Mutex<BTreeMap<String, Demand>>,
     completed: Mutex<BTreeSet<SubscriptionId>>,
+    /// Active one-shot REQ fetches collecting raw relay events until EOSE or CLOSED.
+    one_shot_fetches: Mutex<BTreeMap<SubscriptionId, OneShotFetch>>,
     /// Source of per-REQ subscription ids. A replaced demand never reuses the
     /// id of the subscription it replaces; see `replace_demand`.
     subscription_sequence: std::sync::atomic::AtomicU64,
@@ -83,6 +90,7 @@ impl NostrRuntime {
             relay,
             demands: Mutex::new(BTreeMap::new()),
             completed: Mutex::new(BTreeSet::new()),
+            one_shot_fetches: Mutex::new(BTreeMap::new()),
             subscription_sequence: std::sync::atomic::AtomicU64::new(0),
             opening: Mutex::new(BTreeSet::new()),
             reference_read: tokio::sync::Mutex::new(()),
@@ -99,27 +107,68 @@ impl NostrRuntime {
                 let relevant = match notification {
                     ClientNotification::Event { .. } => true,
                     ClientNotification::Message { message, .. } => match *message {
+                        RelayMessage::Event {
+                            subscription_id,
+                            event,
+                        } => {
+                            let mut fetches = runtime
+                                .one_shot_fetches
+                                .lock()
+                                .expect("one-shot fetches poisoned");
+                            if let Some(fetch) = fetches.get_mut(subscription_id.as_ref()) {
+                                fetch.events.push((*event).clone());
+                            }
+                            false
+                        }
                         RelayMessage::EndOfStoredEvents(id) => {
+                            let owned = id.into_owned();
+                            if let Some(fetch) = runtime
+                                .one_shot_fetches
+                                .lock()
+                                .expect("one-shot fetches poisoned")
+                                .remove(&owned)
+                            {
+                                let _ = fetch.done.send(Ok(fetch.events));
+                            }
                             runtime
                                 .completed
                                 .lock()
                                 .expect("Nostr completion state poisoned")
-                                .insert(id.into_owned());
+                                .insert(owned);
                             true
                         }
                         RelayMessage::Closed {
-                            subscription_id, ..
+                            subscription_id,
+                            message,
                         } => {
+                            let owned = subscription_id.into_owned();
+                            if let Some(fetch) = runtime
+                                .one_shot_fetches
+                                .lock()
+                                .expect("one-shot fetches poisoned")
+                                .remove(&owned)
+                            {
+                                let _ = fetch.done.send(Err(anyhow::anyhow!(
+                                    "relay closed subscription {owned}: {message}"
+                                )));
+                            }
                             runtime
                                 .completed
                                 .lock()
                                 .expect("Nostr completion state poisoned")
-                                .remove(subscription_id.as_ref());
+                                .remove(&owned);
                             true
                         }
                         _ => false,
                     },
-                    ClientNotification::Shutdown => false,
+                    ClientNotification::Shutdown => {
+                        runtime
+                            .one_shot_fetches
+                            .lock()
+                            .expect("one-shot fetches poisoned")
+                            .clear();
+                        false
+                    }
                 };
                 if relevant {
                     runtime.wake();

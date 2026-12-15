@@ -114,6 +114,9 @@ mod tests {
         assert_eq!(row.state, crate::session_state::SessionState::Working);
         assert_eq!(row.activity, "stale live activity");
         assert!(row.host.is_empty());
-        assert!(row.remote, "peer without kind:0 profile must not claim local_host");
+        assert!(
+            row.remote,
+            "peer without kind:0 profile must not claim local_host"
+        );
     }
 }

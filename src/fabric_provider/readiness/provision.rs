@@ -30,8 +30,9 @@ pub(super) async fn missing_group(
             match provider.relay_group_snapshot(ctx.channel).await {
                 Ok(snapshot) => match snapshot.metadata {
                     Some(metadata) if metadata.is_closed() => Ok(false),
-                    Some(_) => Err(ChannelReadinessError::from(error)
-                        .context("group exists on relay after creation failure but is not locked closed")),
+                    Some(_) => Err(ChannelReadinessError::from(error).context(
+                        "group exists on relay after creation failure but is not locked closed",
+                    )),
                     None => Err(ChannelReadinessError::from(error)
                         .context("relay metadata remained absent after group creation")),
                 },
@@ -63,7 +64,10 @@ mod tests {
             ])
             .finalize(&relay_keys)
             .unwrap();
-        let relay = TestRelay::new(AckMode::Reject("blocked: transient".into()), [unlocked_meta]);
+        let relay = TestRelay::new(
+            AckMode::Reject("blocked: transient".into()),
+            [unlocked_meta],
+        );
         let runtime =
             crate::nostr_runtime::tests::runtime(&relay, Duration::from_millis(500)).await;
         let provider = Nip29Provider::new(

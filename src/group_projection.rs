@@ -389,7 +389,10 @@ mod tests {
             .into_iter()
             .map(|m| (m.pubkey, m.role))
             .collect();
-        assert_eq!(roles.get(&admin.to_hex()).map(String::as_str), Some("admin"));
+        assert_eq!(
+            roles.get(&admin.to_hex()).map(String::as_str),
+            Some("admin")
+        );
         assert_eq!(
             roles.get(&moderator.to_hex()).map(String::as_str),
             Some("moderator")

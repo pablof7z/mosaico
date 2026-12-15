@@ -23,12 +23,20 @@ pub(crate) enum SubscriptionFrame {
     Close(String),
 }
 
+#[derive(Clone)]
+pub(crate) enum ReqMode {
+    Serve,
+    Close(String),
+    Silent,
+}
+
 pub(crate) struct TestRelay {
     address: std::net::SocketAddr,
     stop: Arc<AtomicBool>,
     connections: Arc<AtomicUsize>,
     subscriptions: Arc<Mutex<Vec<SubscriptionFrame>>>,
     events: Arc<Mutex<Vec<Event>>>,
+    req_mode: Arc<Mutex<ReqMode>>,
     server: Option<JoinHandle<()>>,
     clients: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
@@ -43,23 +51,34 @@ impl TestRelay {
         let clients = Arc::new(Mutex::new(Vec::new()));
         let subscriptions = Arc::new(Mutex::new(Vec::new()));
         let events = Arc::new(Mutex::new(events.into_iter().collect::<Vec<_>>()));
+        let req_mode = Arc::new(Mutex::new(ReqMode::Serve));
         let server = {
             let stop = stop.clone();
             let connections = connections.clone();
             let clients = clients.clone();
             let subscriptions = subscriptions.clone();
             let events = events.clone();
+            let req_mode = req_mode.clone();
             std::thread::spawn(move || {
                 while !stop.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
                             let mode = mode.clone();
                             let events = events.clone();
+                            let req_mode = req_mode.clone();
                             let stop = stop.clone();
                             let connections = connections.clone();
                             let subscriptions = subscriptions.clone();
                             clients.lock().unwrap().push(std::thread::spawn(move || {
-                                serve(stream, mode, events, stop, connections, subscriptions)
+                                serve(
+                                    stream,
+                                    mode,
+                                    events,
+                                    req_mode,
+                                    stop,
+                                    connections,
+                                    subscriptions,
+                                )
                             }));
                         }
                         Err(error) if error.kind() == ErrorKind::WouldBlock => {
@@ -76,6 +95,7 @@ impl TestRelay {
             connections,
             subscriptions,
             events,
+            req_mode,
             server: Some(server),
             clients,
         }
@@ -83,6 +103,10 @@ impl TestRelay {
 
     pub(crate) fn replace_events(&self, events: impl IntoIterator<Item = Event>) {
         *self.events.lock().unwrap() = events.into_iter().collect();
+    }
+
+    pub(crate) fn set_req_mode(&self, mode: ReqMode) {
+        *self.req_mode.lock().unwrap() = mode;
     }
 
     pub(crate) fn url(&self) -> String {
@@ -115,6 +139,7 @@ fn serve(
     stream: TcpStream,
     mode: AckMode,
     events: Arc<Mutex<Vec<Event>>>,
+    req_mode: Arc<Mutex<ReqMode>>,
     stop: Arc<AtomicBool>,
     connections: Arc<AtomicUsize>,
     subscriptions: Arc<Mutex<Vec<SubscriptionFrame>>>,
@@ -157,22 +182,30 @@ fn serve(
                     .into_iter()
                     .map(|f| f.into_owned())
                     .collect::<Vec<_>>();
-                let matching = {
-                    let guard = events.lock().unwrap();
-                    guard
-                        .iter()
-                        .filter(|event| {
-                            filters
+                match req_mode.lock().unwrap().clone() {
+                    ReqMode::Serve => {
+                        let matching = {
+                            let guard = events.lock().unwrap();
+                            guard
                                 .iter()
-                                .any(|filter| filter.match_event(event, Default::default()))
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>()
-                };
-                for event in matching {
-                    send(&mut socket, RelayMessage::event(id.clone(), event));
+                                .filter(|event| {
+                                    filters
+                                        .iter()
+                                        .any(|filter| filter.match_event(event, Default::default()))
+                                })
+                                .cloned()
+                                .collect::<Vec<_>>()
+                        };
+                        for event in matching {
+                            send(&mut socket, RelayMessage::event(id.clone(), event));
+                        }
+                        send(&mut socket, RelayMessage::eose(id));
+                    }
+                    ReqMode::Close(message) => {
+                        send(&mut socket, RelayMessage::closed(id, message));
+                    }
+                    ReqMode::Silent => {}
                 }
-                send(&mut socket, RelayMessage::eose(id));
             }
             ClientMessage::Event(event) => match &mode {
                 AckMode::Accept => send(&mut socket, RelayMessage::ok(event.id, true, "accepted")),
