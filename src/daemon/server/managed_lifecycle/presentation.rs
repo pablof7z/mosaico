@@ -70,25 +70,29 @@ async fn reconcile_pty(state: &Arc<DaemonState>, session: &Session, pty_id: &str
                 tracing::warn!(pubkey = %session.pubkey, %error, "PTY presentation reconciliation failed");
             }
         }
-        Err(error) => {
-            // Verify owned supervisor state before trusting `pid_alive(child_pid)`
-            // so a dead supervisor whose PID was recycled does not trap the
-            // session in `Running` forever.
-            let provably_gone = matches!(
-                crate::pty::owned_supervisor_state(pty_id),
-                Ok(crate::pty::OwnedSupervisorState::Gone)
-            );
-            if !provably_gone
-                && session
-                    .child_pid
-                    .is_some_and(super::super::engine_lifecycle::pid_alive)
-            {
+        Err(error) => match crate::pty::owned_supervisor_state(pty_id) {
+            // A provably owned live supervisor is never killed on probe failure,
+            // even if `session.child_pid` was cleared.
+            Ok(crate::pty::OwnedSupervisorState::Running) => {
                 handle_live_probe_failure(state, session, pty_id, error).await;
-            } else {
+            }
+            Ok(crate::pty::OwnedSupervisorState::Gone) => {
                 tracing::warn!(pubkey = %session.pubkey, %error, "PTY supervisor is gone");
                 let _ = super::stop_generation(state, session, StopReason::Crash, now_secs()).await;
             }
-        }
+            Ok(crate::pty::OwnedSupervisorState::Missing) | Err(_) => {
+                if session
+                    .child_pid
+                    .is_some_and(super::super::engine_lifecycle::pid_alive)
+                {
+                    handle_live_probe_failure(state, session, pty_id, error).await;
+                } else {
+                    tracing::warn!(pubkey = %session.pubkey, %error, "PTY supervisor is gone");
+                    let _ =
+                        super::stop_generation(state, session, StopReason::Crash, now_secs()).await;
+                }
+            }
+        },
     }
 }
 
