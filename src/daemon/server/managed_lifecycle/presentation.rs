@@ -70,16 +70,24 @@ async fn reconcile_pty(state: &Arc<DaemonState>, session: &Session, pty_id: &str
                 tracing::warn!(pubkey = %session.pubkey, %error, "PTY presentation reconciliation failed");
             }
         }
-        Err(error)
-            if session
-                .child_pid
-                .is_some_and(super::super::engine_lifecycle::pid_alive) =>
-        {
-            handle_live_probe_failure(state, session, pty_id, error).await;
-        }
         Err(error) => {
-            tracing::warn!(pubkey = %session.pubkey, %error, "PTY supervisor is gone");
-            let _ = super::stop_generation(state, session, StopReason::Crash, now_secs()).await;
+            // Verify owned supervisor state before trusting `pid_alive(child_pid)`
+            // so a dead supervisor whose PID was recycled does not trap the
+            // session in `Running` forever.
+            let provably_gone = matches!(
+                crate::pty::owned_supervisor_state(pty_id),
+                Ok(crate::pty::OwnedSupervisorState::Gone)
+            );
+            if !provably_gone
+                && session
+                    .child_pid
+                    .is_some_and(super::super::engine_lifecycle::pid_alive)
+            {
+                handle_live_probe_failure(state, session, pty_id, error).await;
+            } else {
+                tracing::warn!(pubkey = %session.pubkey, %error, "PTY supervisor is gone");
+                let _ = super::stop_generation(state, session, StopReason::Crash, now_secs()).await;
+            }
         }
     }
 }
