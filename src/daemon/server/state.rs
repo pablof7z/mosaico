@@ -163,6 +163,10 @@ impl SessionRuntimeState {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .prune_expired(now);
+        self.start_locks
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .retain(|_, lock| Arc::strong_count(lock) > 1);
     }
 }
 

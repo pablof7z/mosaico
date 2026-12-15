@@ -28,6 +28,7 @@ fi
 exec java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC \
   -metadir "$TMP_META" \
   -cleanup \
+  -noGenerateSpecTE \
   -deadlock \
   -workers auto \
   -config "$CFG" \
