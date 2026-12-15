@@ -94,7 +94,7 @@ fn force_kill_daemons_for_home(home: &Path) {
 
 /// Reap mosaico daemon/supervisor processes whose executable was deleted from
 /// under `/tmp` — the classic leak after a TempDir drop without Drop-path
-/// teardown (SIGKILL'd cargo test, OOM, etc.). Never touches
+/// teardown (SIGKILL'd test runner, OOM, etc.). Never touches
 /// `~/.local/bin/mosaico` or other non-tmp installs.
 pub(crate) fn scavenge_deleted_tmp_mosaico_processes() {
     let Ok(entries) = std::fs::read_dir("/proc") else {

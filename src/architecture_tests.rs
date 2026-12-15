@@ -53,6 +53,103 @@ const FORBIDDEN_EDGES: &[(&str, &[&str])] = &[
     ),
     ("reconcile", &["daemon", "session_host", "cli"]),
     ("workspace", &["daemon", "session_host", "cli"]),
+    (
+        "group_snapshot",
+        &[
+            "state",
+            "fabric",
+            "fabric_provider",
+            "nostr_runtime",
+            "daemon",
+            "session_host",
+            "cli",
+            "pty",
+        ],
+    ),
+    (
+        "group_projection",
+        &[
+            "fabric",
+            "fabric_provider",
+            "nostr_runtime",
+            "daemon",
+            "session_host",
+            "cli",
+            "pty",
+        ],
+    ),
+    (
+        "nostr_runtime",
+        &[
+            "state",
+            "fabric_provider",
+            "daemon",
+            "session_host",
+            "cli",
+            "pty",
+        ],
+    ),
+    (
+        "presence_publisher",
+        &["daemon", "session_host", "cli", "pty"],
+    ),
+    (
+        "who_aggregation",
+        &["daemon", "session_host", "cli", "pty", "fabric_provider"],
+    ),
+    (
+        "who_snapshot",
+        &["daemon", "session_host", "cli", "pty", "fabric_provider"],
+    ),
+    (
+        "rpc_harness",
+        &[
+            "state",
+            "fabric",
+            "fabric_provider",
+            "nostr_runtime",
+            "daemon",
+            "session_host",
+            "cli",
+            "pty",
+        ],
+    ),
+    (
+        "harness",
+        &[
+            "state",
+            "fabric",
+            "fabric_provider",
+            "nostr_runtime",
+            "daemon",
+            "session_host",
+            "cli",
+            "pty",
+        ],
+    ),
+    (
+        "identity",
+        &[
+            "fabric_provider",
+            "nostr_runtime",
+            "daemon",
+            "session_host",
+            "cli",
+            "pty",
+        ],
+    ),
+    (
+        "config",
+        &[
+            "state",
+            "fabric_provider",
+            "nostr_runtime",
+            "daemon",
+            "session_host",
+            "cli",
+            "pty",
+        ],
+    ),
 ];
 
 #[test]
@@ -106,6 +203,56 @@ fn pi_extension_protocol_constant_matches_daemon_protocol_version() {
     );
 }
 
+/// Mechanical state-authority guards preventing local SQLite state from
+/// bypassing relay reads, authorizing relay metadata overwrites, or
+/// reintroducing retired relay-cache tables.
+#[test]
+fn state_authority_guards_prevent_local_db_from_overriding_relay_truth() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    let readiness = std::fs::read_to_string(manifest_dir.join("src/fabric_provider/readiness.rs"))
+        .expect("read readiness.rs");
+    let readiness_prod = production_portion(&readiness);
+    assert!(
+        !readiness_prod.contains("is_managed_channel"),
+        "src/fabric_provider/readiness.rs must not consult local `is_managed_channel` to bypass relay reads"
+    );
+
+    let root_names =
+        std::fs::read_to_string(manifest_dir.join("src/daemon/server/group_records/root_names.rs"))
+            .expect("read root_names.rs");
+    let root_names_prod = production_portion(&root_names);
+    assert!(
+        !root_names_prod.contains("WorkspacePathResolver")
+            && !root_names_prod.contains("workspace_roots"),
+        "src/daemon/server/group_records/root_names.rs must authorize 9002 renames solely from relay-reported admins, never local workspace bindings"
+    );
+    // Retired relay-cache SQL table absence is enforced by
+    // `src/state/schema/tests/relay_state_authority.rs`.
+}
+
+#[test]
+fn state_schema_doc_matches_code_schema_version() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let version_src = std::fs::read_to_string(manifest_dir.join("src/state/schema/version.rs"))
+        .expect("read version.rs");
+    let version = version_src
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            let rest = trimmed.strip_prefix("pub(super) const SCHEMA_VERSION: u32 = ")?;
+            rest.strip_suffix(';')?.trim().parse::<u32>().ok()
+        })
+        .expect("parse SCHEMA_VERSION from src/state/schema/version.rs");
+    let doc = std::fs::read_to_string(manifest_dir.join("docs/state-schema.md"))
+        .expect("read docs/state-schema.md");
+    let expected = format!("## Current schema: {version}");
+    assert!(
+        doc.lines().any(|line| line.trim() == expected),
+        "docs/state-schema.md must declare `{expected}` to match src/state/schema/version.rs"
+    );
+}
+
 fn top_level_module(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     let first = rel.components().next()?.as_os_str().to_str()?;
@@ -122,11 +269,38 @@ fn production_portion(source: &str) -> String {
         if trimmed.starts_with("//") {
             continue;
         }
-        let code = line.split("//").next().unwrap_or(line);
-        out.push_str(code);
+        out.push_str(strip_line_comment(line));
         out.push('\n');
     }
     out
+}
+
+fn strip_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut idx = 0;
+    while idx < bytes.len() {
+        let byte = bytes[idx];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            idx += 1;
+        } else if byte == b'"' {
+            in_string = true;
+            idx += 1;
+        } else if byte == b'/' && bytes.get(idx + 1) == Some(&b'/') {
+            return &line[..idx];
+        } else {
+            idx += 1;
+        }
+    }
+    line
 }
 
 fn referenced_top_modules(source: &str) -> BTreeSet<String> {
@@ -137,14 +311,48 @@ fn referenced_top_modules(source: &str) -> BTreeSet<String> {
     while idx + needle.len() < bytes.len() {
         if &bytes[idx..idx + needle.len()] == needle {
             let start = idx + needle.len();
-            let mut end = start;
-            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
-                end += 1;
+            if bytes.get(start) == Some(&b'{') {
+                // Parse grouped `use crate::{mod_a::..., mod_b};` imports.
+                let mut depth = 0usize;
+                let mut cursor = start;
+                while cursor < bytes.len() {
+                    match bytes[cursor] {
+                        b'{' => depth += 1,
+                        b'}' => {
+                            depth = depth.saturating_sub(1);
+                            if depth == 0 {
+                                let inner = &source[start + 1..cursor];
+                                for item in inner.split(',') {
+                                    let ident: String = item
+                                        .trim()
+                                        .chars()
+                                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                                        .collect();
+                                    if !ident.is_empty() {
+                                        modules.insert(ident);
+                                    }
+                                }
+                                cursor += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    cursor += 1;
+                }
+                idx = cursor;
+            } else {
+                let mut end = start;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+                if end > start {
+                    modules.insert(source[start..end].to_string());
+                }
+                idx = end;
             }
-            if end > start {
-                modules.insert(source[start..end].to_string());
-            }
-            idx = end;
         } else {
             idx += 1;
         }

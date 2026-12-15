@@ -11,24 +11,21 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
 jobs:
   quality-gate:
     name: fmt · lint · structure · test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust toolchain (stable + clippy + rustfmt)
-        uses: dtolnay/rust-toolchain@stable
+      - uses: bazel-contrib/setup-bazel@0.19.2
         with:
-          components: clippy, rustfmt
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}
+          repository-cache: true
 
       - name: Install just
         uses: extractions/setup-just@v2
@@ -76,11 +73,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust toolchain (stable)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
+      - uses: bazel-contrib/setup-bazel@0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}
+          repository-cache: true
 
       - name: Install just
         uses: extractions/setup-just@v2
@@ -120,11 +117,11 @@ jobs:
           ref: d7cea0dc5cda1fd7da751c18f023e7fd5604b585
           path: croissant-fixture
 
-      - name: Install Rust toolchain (stable)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
+      - uses: bazel-contrib/setup-bazel@0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}
+          repository-cache: true
 
       - name: Install just
         uses: extractions/setup-just@v2
@@ -173,11 +170,11 @@ jobs:
           ref: d7cea0dc5cda1fd7da751c18f023e7fd5604b585
           path: croissant-fixture
 
-      - name: Install Rust toolchain (stable)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
+      - uses: bazel-contrib/setup-bazel@0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}
+          repository-cache: true
 
       - name: Install just
         uses: extractions/setup-just@v2

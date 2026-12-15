@@ -33,6 +33,8 @@ fn group_snapshot(
             .into_iter()
             .collect(),
         members: Vec::new(),
+        admins_observed: true,
+        members_observed: true,
         availability: GroupAvailability::Ready,
     }
 }

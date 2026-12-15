@@ -5,6 +5,8 @@
 mod process;
 #[path = "nostr_runtime_stress/relay.rs"]
 mod relay;
+#[path = "common/binary.rs"]
+mod test_binary;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -118,7 +120,7 @@ fn standalone_daemon_keeps_the_207_author_profile_feed_responsive_and_bounded() 
 }
 
 fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mosaico"))
+    test_binary::path()
 }
 
 fn seed_product_shape(config: &std::path::Path, relay: &str) {

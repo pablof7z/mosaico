@@ -1,6 +1,7 @@
 .DS_Store
 .stfolder/
 target/
+bazel-*
 site/dist/
 __pycache__/
 *.pyc

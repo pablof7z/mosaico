@@ -29,11 +29,21 @@ pub(in crate::daemon::server) async fn delete_channel(
         .with_store(|store| super::super::channel_resolve::channel_reference_for(store, channel))?;
     // Workspace roots are deletable once empty of children. Hierarchy still
     // requires leaves first so subtrees are not promoted into accidental roots.
-    let children = state.with_store(|s| s.list_child_channels(channel))?;
-    if !children.is_empty() {
+    // Check both the local view and a fresh relay snapshot so a cold view
+    // cannot miss live children and orphan them via kind:9008.
+    let mut child_ids: BTreeSet<String> = state
+        .with_store(|s| s.list_child_channels(channel))?
+        .into_iter()
+        .map(|child| child.channel_h)
+        .collect();
+    let live_snapshot = state.provider().relay_group_snapshot(channel).await?;
+    if let Some(metadata) = live_snapshot.metadata.as_ref() {
+        child_ids.extend(metadata.child_ids());
+    }
+    if !child_ids.is_empty() {
         anyhow::bail!(
             "cannot delete {channel_ref}: it has {} child channel(s); delete children first",
-            children.len()
+            child_ids.len()
         );
     }
 

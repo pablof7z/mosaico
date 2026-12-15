@@ -33,8 +33,9 @@ feature.
 
 ## Current runner
 
-`Cargo.toml` declares `bdd/main.rs` as a custom integration target. It parses
-the narrowly admitted `features/` tree and uses `CARGO_BIN_EXE_mosaico`.
+`BUILD.bazel` declares `bdd/main.rs` as a `rust_test` without the libtest
+harness. It parses the narrowly admitted `features/` tree and receives the
+exact Bazel-built Mosaico binary.
 
 Each `MosaicoWorld` owns:
 

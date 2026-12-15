@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[path = "common/binary.rs"]
+mod test_binary;
+
 fn installed_codex_home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let bin_dir = home.path().join("bin");
@@ -45,7 +48,7 @@ fn installed_codex_home() -> tempfile::TempDir {
 }
 
 fn isolated_command(home: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_mosaico"))
+    Command::new(test_binary::path())
         .args(args)
         .env("HOME", home)
         .env("MOSAICO_HOME", home.join(".mosaico"))
@@ -61,7 +64,7 @@ fn isolated_command(home: &std::path::Path, args: &[&str]) -> std::process::Outp
 }
 
 fn named_command(home: &std::path::Path, instance: &str, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_mosaico"))
+    Command::new(test_binary::path())
         .args(args)
         .env("HOME", home)
         .env("MOSAICO", instance)
@@ -74,7 +77,7 @@ fn named_command(home: &std::path::Path, instance: &str, args: &[&str]) -> std::
 }
 
 fn contextual_help(args: &[&str], agent: bool) -> String {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mosaico"));
+    let mut command = Command::new(test_binary::path());
     command.args(args);
     if agent {
         command.env("MOSAICO_AGENT", "test-agent");
@@ -159,7 +162,7 @@ fn invalid_instance_name_fails_without_touching_any_instance_home() {
 #[test]
 fn named_selector_rejects_path_override_instead_of_choosing_precedence() {
     let home = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_mosaico"))
+    let output = Command::new(test_binary::path())
         .args(["setup", "--status"])
         .env("HOME", home.path())
         .env("MOSAICO", "relay1")

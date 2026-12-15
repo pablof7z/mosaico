@@ -208,7 +208,7 @@ chmod +x "${TMP}/relay-bin/curl" "${TMP}/relay-bin/lsof" "${TMP}/relay-bin/nak" 
 set +e
 RELAY_OUTPUT="$(
   PATH="${TMP}/relay-bin:${PATH}" \
-    MOSAICO_DEV_MOSAICO_BIN=/bin/true \
+    MOSAICO_DEV_MOSAICO_BIN=/usr/bin/true \
     MOSAICO_DEV_CROISSANT_BIN="${TMP}/relay-bin/croissant" \
     NAK_RELAY_COUNTER="${TMP}/relay-nak-counter" \
     MOSAICO_DEV_RELAY_HOST=127.0.0.1 \
@@ -235,7 +235,7 @@ exit 0
 EOF
 FOREGROUND_WORK="${TMP}/foreground-relay"
 PATH="${TMP}/relay-bin:${PATH}" \
-  MOSAICO_DEV_MOSAICO_BIN=/bin/true \
+  MOSAICO_DEV_MOSAICO_BIN=/usr/bin/true \
   MOSAICO_DEV_CROISSANT_BIN="${TMP}/relay-bin/croissant" \
   NAK_RELAY_COUNTER="${TMP}/relay-nak-counter" \
   MOSAICO_DEV_HUMAN_NAMES_JSON='["Pablo","Alice","Bob"]' \
@@ -294,7 +294,7 @@ echo 'ok: human sender rejects out-of-range numeric selectors'
 bash -n "${SKILL}"/scripts/* "${ROOT}/containers/mosaico/doctor" \
   "${ROOT}/containers/mosaico/host-auth.bash"
 echo 'ok: skill and container helper scripts parse as bash'
-cargo test --quiet --lib harness::presets::tests
-cargo test --quiet --lib identity::tests::creates_and_reloads_canonical_agent_config
-cargo test --quiet --lib config::tests::key_accessors_split_when_both_present
+tools/bazelw test //:unit_test --test_arg=harness::presets::tests
+tools/bazelw test //:unit_test --test_arg=identity::tests::creates_and_reloads_canonical_agent_config
+tools/bazelw test //:unit_test --test_arg=config::tests::key_accessors_split_when_both_present
 echo 'ok: generated config assumptions match current Rust schemas'

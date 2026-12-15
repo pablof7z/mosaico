@@ -25,6 +25,8 @@ fn ready_snapshot(
         }),
         admins: subjects(admins),
         members: subjects(members),
+        admins_observed: true,
+        members_observed: true,
         availability: GroupAvailability::Ready,
     }
 }

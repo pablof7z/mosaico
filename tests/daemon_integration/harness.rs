@@ -94,7 +94,7 @@ pub(crate) fn shared_nip29_relay_url() -> String {
 }
 
 pub(crate) fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mosaico"))
+    crate::common::binary::path()
 }
 
 pub(crate) struct Home {

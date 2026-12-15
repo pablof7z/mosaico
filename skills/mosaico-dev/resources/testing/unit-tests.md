@@ -104,8 +104,9 @@ The repository's hermetic library suite is:
 just test-unit
 ```
 
-It runs `cargo test --lib`. Focus a test during development with Cargo's name
-filter, then run the owning suite before handoff.
+It runs the Bazel `//:unit_test` target. Focus a test during development with
+`tools/bazelw test //:unit_test --test_arg=<filter>`, then run the owning suite
+before handoff.
 
 ## Anti-patterns
 

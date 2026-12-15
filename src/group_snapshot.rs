@@ -31,6 +31,16 @@ impl ListedSubject {
     pub fn new(pubkey: PublicKey, roles: Vec<String>) -> Self {
         Self { pubkey, roles }
     }
+
+    /// Whether this `kind:39001` entry holds primary `admin` authority.
+    ///
+    /// Croissant includes any member with `len(roles) > 0` (such as
+    /// `"moderator"`) in `kind:39001`, but reserves subgroup creation and group
+    /// deletion for `"admin"`. An empty role list from legacy/synthetic records
+    /// keeps the historical `admin` default.
+    pub fn is_admin(&self) -> bool {
+        self.roles.is_empty() || self.roles.iter().any(|role| role == "admin")
+    }
 }
 
 // ------------------------------------------------------------------ metadata
@@ -64,6 +74,25 @@ impl GroupMetadata {
             as_of,
         }
     }
+
+    /// Whether the relay-signed `kind:39000` metadata marks the group `closed`.
+    pub fn is_closed(&self) -> bool {
+        self.tags
+            .iter()
+            .any(|row| row.first().map(String::as_str) == Some("closed"))
+    }
+
+    /// Direct child group ids declared by relay-signed `["child", <id>]` tags.
+    pub fn child_ids(&self) -> Vec<String> {
+        self.tags
+            .iter()
+            .filter_map(|row| {
+                (row.first().map(String::as_str) == Some("child"))
+                    .then(|| row.get(1).filter(|id| !id.is_empty()).cloned())
+                    .flatten()
+            })
+            .collect()
+    }
 }
 
 fn tag_value<'a>(event: &'a Event, name: &str) -> Option<&'a str> {
@@ -88,7 +117,23 @@ pub struct GroupSnapshot {
     pub metadata: Option<GroupMetadata>,
     pub admins: Vec<ListedSubject>,
     pub members: Vec<ListedSubject>,
+    /// True only when a relay-authored `kind:39001` record was actually observed.
+    pub admins_observed: bool,
+    /// True only when a relay-authored `kind:39002` record was actually observed.
+    pub members_observed: bool,
     pub availability: GroupAvailability,
+}
+
+impl GroupSnapshot {
+    /// Whether both relay-authored roster records (`39001` and `39002`) arrived.
+    pub fn has_complete_roster(&self) -> bool {
+        self.admins_observed && self.members_observed
+    }
+
+    /// Whether metadata (`39000`) and both roster records (`39001`, `39002`) arrived.
+    pub fn is_complete(&self) -> bool {
+        self.metadata.is_some() && self.has_complete_roster()
+    }
 }
 
 // ------------------------------------------------------------ decode helpers
@@ -141,13 +186,17 @@ pub(crate) fn decode_snapshots(
             let metadata = metadata_map
                 .get(&id)
                 .map(GroupMetadata::from_metadata_event);
-            let admins = decode_admins(admins_map.get(&id));
-            let members = decode_members(members_map.get(&id));
+            let admins_event = admins_map.get(&id);
+            let members_event = members_map.get(&id);
+            let admins = decode_admins(admins_event);
+            let members = decode_members(members_event);
             GroupSnapshot {
                 id,
                 metadata,
                 admins,
                 members,
+                admins_observed: admins_event.is_some(),
+                members_observed: members_event.is_some(),
                 availability: av,
             }
         })
@@ -256,5 +305,34 @@ mod tests {
         assert_eq!(forward, reverse);
         let name = forward[0].metadata.as_ref().unwrap().name.as_deref();
         assert_eq!(name, Some(expected));
+    }
+
+    #[test]
+    fn metadata_only_snapshot_is_not_roster_complete() {
+        let keys = Keys::generate();
+        let meta = EventBuilder::new(Kind::Custom(39_000), "")
+            .tags([
+                Tag::custom("d", ["room"]),
+                Tag::custom("name", ["room"]),
+                Tag::custom("closed", Vec::<String>::new()),
+                Tag::custom("child", ["sub-1"]),
+            ])
+            .custom_created_at(Timestamp::from_secs(100))
+            .finalize(&keys)
+            .unwrap();
+
+        let snapshots = decode_snapshots(&[meta], &BTreeSet::new(), GroupAvailability::Ready);
+        assert_eq!(snapshots.len(), 1);
+        let snap = &snapshots[0];
+        assert!(snap.metadata.is_some());
+        assert!(!snap.admins_observed);
+        assert!(!snap.members_observed);
+        assert!(!snap.has_complete_roster());
+        assert!(!snap.is_complete());
+        assert!(snap.metadata.as_ref().unwrap().is_closed());
+        assert_eq!(
+            snap.metadata.as_ref().unwrap().child_ids(),
+            vec!["sub-1".to_string()]
+        );
     }
 }

@@ -271,7 +271,8 @@ fn statuses_by_pubkey<'a>(
     channel: &str,
 ) -> BTreeMap<&'a str, &'a StatusCap> {
     let roster = inputs.members.roster.get(channel);
-    inputs
+    let mut map = BTreeMap::new();
+    for status in inputs
         .presence
         .statuses
         .get(channel)
@@ -279,6 +280,9 @@ fn statuses_by_pubkey<'a>(
         .flatten()
         .filter(|status| roster.is_some_and(|members| members.contains_key(status.pubkey.as_str())))
         .filter(|status| super::assemble::reportable(inputs, channel, status))
-        .map(|status| (status.pubkey.as_str(), status))
-        .collect()
+    {
+        // `status_caps` sorts newest-first; keep the newest record per pubkey.
+        map.entry(status.pubkey.as_str()).or_insert(status);
+    }
+    map
 }

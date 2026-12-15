@@ -47,9 +47,9 @@ builds it with Go 1.25.12, pins
 
 ## Runner
 
-`Cargo.toml` declares `bdd/main.rs` as a custom integration target with
-`harness = false`. The target receives `CARGO_BIN_EXE_mosaico`; scenarios never
-search `PATH`, invoke nested Cargo, or fall back to an installed Mosaico.
+`BUILD.bazel` declares `bdd/main.rs` as a `rust_test` without the libtest
+harness. The target receives the exact Bazel-built binary; scenarios never
+search `PATH`, invoke a nested build, or fall back to an installed Mosaico.
 
 Each scenario receives a fresh `MosaicoWorld` containing:
 

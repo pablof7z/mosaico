@@ -28,7 +28,7 @@ Expand: `skills/mosaico-dev/resources/launch-and-config.md`.
 
 Default development loop for almost every code change. Run the repo `just`
 recipes (fmt, lint, structure, unit, hermetic, local relay/contracts) instead of
-inventing cargo one-offs. Croissant is an external binary Mosaico does not own.
+inventing direct build-tool one-offs. Croissant is an external binary Mosaico does not own.
 Write the claim/oracle before implementing; do not quietly weaken tests to
 match code.
 

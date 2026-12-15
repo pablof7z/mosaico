@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+workspace=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# Keep macOS Unix-domain socket paths below SUN_LEN inside test sandboxes.
+task_tmp=$(mktemp -d /tmp/mosaico-bazel.XXXXXX)
+cleanup() {
+  rm -rf -- "$task_tmp"
+}
+trap cleanup EXIT HUP INT TERM
+export TMPDIR="$task_tmp"
+
+if [ "$(uname -s)" = Darwin ]; then
+  # Prefer the installed CLT pair unless the caller selected native tools.
+  if [ -z "${DEVELOPER_DIR:-}${CC:-}${SDKROOT:-}" ] && [ -d /Library/Developer/CommandLineTools ]; then
+    export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+  fi
+  export CC="${CC:-$(/usr/bin/xcrun --find clang)}"
+  mosaico_macos_sdk="${SDKROOT:-$(/usr/bin/xcrun --sdk macosx --show-sdk-path)}"
+  export BAZEL_CONLYOPTS="-isysroot:$mosaico_macos_sdk${BAZEL_CONLYOPTS:+:$BAZEL_CONLYOPTS}"
+  mosaico_macos_cxxopts="${BAZEL_CXXOPTS--std=c++17}"
+  export BAZEL_CXXOPTS="-isysroot:$mosaico_macos_sdk${mosaico_macos_cxxopts:+:$mosaico_macos_cxxopts}"
+  export BAZEL_LINKOPTS="-isysroot:$mosaico_macos_sdk${BAZEL_LINKOPTS:+:$BAZEL_LINKOPTS}"
+fi
+
+cd "$workspace"
+bazel "$@"

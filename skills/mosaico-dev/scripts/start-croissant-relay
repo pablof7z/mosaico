@@ -86,12 +86,15 @@ RELAY_DATA="${WORK_DIR}/relay-data"
 RELAY_PID_FILE="${WORK_DIR}/relay.pid"
 RELAY_LOG="${WORK_DIR}/relay.log"
 ENV_FILE="${WORK_DIR}/lab.env"
-MOSAICO_BIN="${MOSAICO_DEV_MOSAICO_BIN:-${REPO_ROOT}/target/debug/mosaico}"
+MOSAICO_BIN="${MOSAICO_DEV_MOSAICO_BIN:-}"
 CROISSANT_BIN="${MOSAICO_DEV_CROISSANT_BIN:-${NIP29_RELAY_BIN:-$(command -v croissant 2>/dev/null || true)}}"
 
-if [[ ! -x "${MOSAICO_BIN}" ]]; then
-  need cargo
-  (cd "${REPO_ROOT}" && cargo build --bin mosaico)
+if [[ -z "${MOSAICO_BIN}" ]]; then
+  (cd "${REPO_ROOT}" && tools/bazelw build //:mosaico)
+  MOSAICO_BIN="$(cd "${REPO_ROOT}" && tools/bazelw info bazel-bin)/mosaico"
+elif [[ ! -x "${MOSAICO_BIN}" ]]; then
+  echo "MOSAICO_DEV_MOSAICO_BIN is not executable: ${MOSAICO_BIN}" >&2
+  exit 1
 fi
 if [[ -z "${CROISSANT_BIN}" || ! -x "${CROISSANT_BIN}" ]]; then
   echo "Croissant is external infrastructure; set MOSAICO_DEV_CROISSANT_BIN or NIP29_RELAY_BIN" >&2

@@ -120,18 +120,14 @@ fn ensure_channel_ready_inner<'a>(
         } else {
             vec![]
         };
-        // A locally reserved root/child id is exact product intent. If its
-        // current NIP-29 view has no records yet, send the one create
-        // operation and let Nostr runtime's terminal result decide it; do not open a
-        // second observation merely to prove absence. For an unrelated id,
-        // absence is not ours to invent, so the bounded Nostr runtime read still fails
-        // closed.
-        let managed = provider
-            .with_store(|store| store.is_managed_channel(ctx.channel))
-            .unwrap_or(false);
-        let existing_snapshot = match provider.current_group_snapshot(ctx.channel) {
+        // Relay state is the sole authority for whether a group exists and who
+        // administers it. Never let local SQLite intent (`is_managed_channel`)
+        // bypass a relay read when the in-memory view is missing or incomplete.
+        let existing_snapshot = match provider
+            .current_group_snapshot(ctx.channel)
+            .filter(crate::group_snapshot::GroupSnapshot::is_complete)
+        {
             Some(snapshot) => Some(snapshot),
-            None if managed => None,
             None => match provider.group_snapshot(ctx.channel).await {
                 Ok(snapshot) => Some(snapshot),
                 Err(e) => {
@@ -151,7 +147,7 @@ fn ensure_channel_ready_inner<'a>(
             snapshot
                 .admins
                 .iter()
-                .any(|admin| admin.pubkey.to_hex() == mgmt_pubkey)
+                .any(|admin| admin.pubkey.to_hex() == mgmt_pubkey && admin.is_admin())
         });
         let mut repaired = false;
         let mut admins_published_this_attempt = Vec::new();

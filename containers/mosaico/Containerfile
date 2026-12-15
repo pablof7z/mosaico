@@ -28,6 +28,11 @@ COPY --from=nak-builder /usr/local/go /usr/local/go
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-runtime /usr/local/lib/node_modules /usr/local/lib/node_modules
 
+ARG BAZELISK_VERSION=v1.31.0
+RUN GOBIN=/usr/local/bin /usr/local/go/bin/go install \
+      "github.com/bazelbuild/bazelisk@${BAZELISK_VERSION}" \
+    && ln -s /usr/local/bin/bazelisk /usr/local/bin/bazel
+
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
@@ -96,9 +101,9 @@ RUN case "${TARGETARCH}" in \
     && chmod +x /usr/local/bin/agy \
     && rm -f /tmp/agy.tar.gz
 
-# Grok's terminal tool starts a login shell that may replace PATH. Keep the
-# profile-local build reachable at a stable system path for injected commands.
-RUN printf '#!/usr/bin/env bash\nexec /state/target/debug/mosaico "$@"\n' \
+# Grok's terminal tool starts a login shell that may replace PATH. Build through
+# Bazel and stage the profile-local binary at a stable path for injected commands.
+RUN printf '#!/usr/bin/env bash\nset -euo pipefail\ncd /workspace\ntools/bazelw build //:mosaico >/dev/null\nmkdir -p /state/bin\ncp "$(tools/bazelw info bazel-bin)/mosaico" /state/bin/mosaico\nexec /state/bin/mosaico "$@"\n' \
       > /usr/local/bin/mosaico \
     && chmod +x /usr/local/bin/mosaico
 
@@ -109,8 +114,7 @@ ENV HOME=/state/home \
     XDG_CACHE_HOME=/state/home/.cache \
     XDG_DATA_HOME=/state/home/.local/share \
     XDG_STATE_HOME=/state/home/.local/state \
-    CARGO_HOME=/state/cargo \
-    CARGO_TARGET_DIR=/state/target \
+    BAZELISK_HOME=/state/bazelisk \
     CODEX_HOME=/state/home/.codex \
     GROK_HOME=/state/home/.grok \
     GOOSE_DISABLE_KEYRING=1 \
@@ -119,7 +123,7 @@ ENV HOME=/state/home \
     PI_CODING_AGENT_DIR=/state/home/.pi/agent \
     MOSAICO_CONFIG=/state/mosaico/config.json \
     MOSAICO_HOME=/state/mosaico \
-    MOSAICO_BIN=/state/target/debug/mosaico \
-    PATH=/state/target/debug:/usr/local/cargo/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+    MOSAICO_BIN=/state/bin/mosaico \
+    PATH=/state/bin:/usr/local/cargo/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
 
 CMD ["bash"]

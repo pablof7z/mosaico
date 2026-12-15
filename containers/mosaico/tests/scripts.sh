@@ -225,25 +225,18 @@ assert_kimi_login_runner
 
 printf '%s\n' \
   '#!/bin/sh' \
-  'printf "%s\n" "$@" >"${FAKE_CARGO_ARGS_FILE}"' \
-  >"${TMP}/fake-bin/cargo"
-printf '%s\n' \
-  '#!/bin/sh' \
   'printf "%s\n" "$@" >"${FAKE_MOSAICO_ARGS_FILE}"' \
   >"${TMP}/fake-mosaico"
-chmod +x "${TMP}/fake-bin/cargo" "${TMP}/fake-mosaico"
-FAKE_CARGO_ARGS_FILE="${TMP}/cargo-args" \
+chmod +x "${TMP}/fake-mosaico"
   FAKE_MOSAICO_ARGS_FILE="${TMP}/mosaico-args" \
-  MOSAICO_BIN="${TMP}/fake-mosaico" \
+  MOSAICO_CONTAINER_WRAPPER="${TMP}/fake-mosaico" \
   PATH="${TMP}/fake-bin:${PATH}" \
   bash "${ROOT}/containers/mosaico/shell-bin/mosaico" setup --test-argument
-grep -Fq -- '--manifest-path' "${TMP}/cargo-args" \
-  || fail 'shell mosaico command did not build the mounted checkout'
 grep -Fxq 'setup' "${TMP}/mosaico-args" \
   || fail 'shell mosaico command did not preserve the requested subcommand'
 grep -Fxq -- '--test-argument' "${TMP}/mosaico-args" \
   || fail 'shell mosaico command did not preserve requested arguments'
-echo 'ok: no-command runner opens immediately and builds mosaico on first use'
+echo 'ok: no-command runner opens immediately and delegates mosaico on first use'
 
 LOCK_STATE="${TMP}/lock-state"
 PATH="${TMP}/fake-bin:${PATH}" \

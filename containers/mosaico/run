@@ -159,8 +159,8 @@ prepare_state() {
     "${STATE_DIR}/home/.local/share/opencode" \
     "${STATE_DIR}/home/.local/state" \
     "${STATE_DIR}/home/.cache" \
-    "${STATE_DIR}/cargo" \
-    "${STATE_DIR}/target" \
+    "${STATE_DIR}/bazelisk" \
+    "${STATE_DIR}/bin" \
     "${STATE_DIR}/mosaico"
 
   if [[ "${MOSAICO_CONTAINER_REQUIRE_FRESH_CONFIG:-0}" == "1" \
@@ -251,8 +251,7 @@ container_run() {
     --env XDG_CACHE_HOME=/state/home/.cache \
     --env XDG_DATA_HOME=/state/home/.local/share \
     --env XDG_STATE_HOME=/state/home/.local/state \
-    --env CARGO_HOME=/state/cargo \
-    --env CARGO_TARGET_DIR=/state/target \
+    --env BAZELISK_HOME=/state/bazelisk \
     --env CODEX_HOME=/state/home/.codex \
     --env CLAUDE_CONFIG_DIR=/state/home/.claude \
     --env GROK_HOME=/state/home/.grok \
@@ -263,10 +262,10 @@ container_run() {
     --env OLLAMA_HOST="${OLLAMA_HOST}" \
     --env MOSAICO_CONFIG=/state/mosaico/config.json \
     --env MOSAICO_HOME=/state/mosaico \
-    --env MOSAICO_BIN=/state/target/debug/mosaico \
+    --env MOSAICO_BIN=/state/bin/mosaico \
     --env MOSAICO_AGENT="${AGENT}" \
     --env MOSAICO_REAP_SESSIONS_ON_STOP=1 \
-    --env PATH=/state/target/debug:/usr/local/cargo/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin \
+    --env PATH=/state/bin:/usr/local/cargo/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin \
     "${HOST_AUTH_MOUNTS[@]+"${HOST_AUTH_MOUNTS[@]}"}" \
     "${passthrough_env_args[@]+"${passthrough_env_args[@]}"}" \
     "${IMAGE}" "$@"
@@ -286,7 +285,6 @@ with_mosaico() {
   shift
   container_run readonly bash -c '
     set -euo pipefail
-    cargo build >/dev/null
     if [[ "$1" == "claude-code" || "$1" == "codex" || "$1" == "grok" || "$1" == "goose" || "$1" == "hermes" || "$1" == "kimi" || "$1" == "pi" || "$1" == "agy" || "$1" == "opencode" ]]; then
       mosaico setup --harness "$1" >/dev/null
     fi
@@ -303,7 +301,6 @@ with_mosaico_direct() {
   shift
   container_run readonly bash -c '
     set -euo pipefail
-    cargo build >/dev/null
     if [[ "$1" == "claude-code" || "$1" == "codex" || "$1" == "grok" || "$1" == "goose" || "$1" == "hermes" || "$1" == "kimi" || "$1" == "pi" || "$1" == "agy" || "$1" == "opencode" ]]; then
       mosaico setup --harness "$1" >/dev/null
     fi
@@ -320,7 +317,6 @@ with_mosaico_hosted() {
   shift
   container_run readonly bash -c '
     set -euo pipefail
-    cargo build >/dev/null
     if [[ "$1" == "claude-code" || "$1" == "codex" || "$1" == "grok" || "$1" == "goose" || "$1" == "hermes" || "$1" == "kimi" || "$1" == "pi" || "$1" == "agy" || "$1" == "opencode" ]]; then
       mosaico setup --harness "$1" >/dev/null
     fi
@@ -362,7 +358,6 @@ main() {
       MOSAICO_CONTAINER_SEED_CONFIG=0
       container_run readonly bash -c '
         set -euo pipefail
-        cargo build >/dev/null
         exec mosaico setup "$@"
       ' bash "$@"
       ;;
@@ -371,7 +366,7 @@ main() {
         "${PROFILE}" "${HOST_AUTH}"
       ;;
     test-unit)
-      container_run readonly bash -c 'cargo build && cargo test --lib'
+      container_run readonly tools/bazelw test //:unit_test
       ;;
     claude)
       select_command_profile claude claude
