@@ -46,7 +46,7 @@ stale JSON credential.
 If a hook tries to execute a host path, verify staged provider settings point to:
 
 ```text
-/state/target/debug/mosaico
+/state/bin/mosaico
 ```
 
 Repair host-auth staging and regenerate the profile; do not change host hook

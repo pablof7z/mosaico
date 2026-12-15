@@ -6,6 +6,8 @@ mod fabric;
 mod harness;
 mod relay;
 mod sessions;
+#[path = "../../tests/common/binary.rs"]
+mod test_binary;
 mod topology;
 
 use std::collections::BTreeMap;

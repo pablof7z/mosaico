@@ -24,7 +24,7 @@ git init --initial-branch=master "${SEED}" >/dev/null
 git -C "${SEED}" config user.email test@example.com
 git -C "${SEED}" config user.name 'Mosaico Test'
 git -C "${SEED}" remote add origin "${ORIGIN}"
-mkdir -p "${SEED}/scripts" "${SEED}/skills/mosaico" \
+mkdir -p "${SEED}/scripts" "${SEED}/tools" "${SEED}/skills/mosaico" \
   "${SEED}/skills/mosaico-dev/references"
 cp "${SCRIPT}" "${SEED}/scripts/install-fleet"
 chmod +x "${SEED}/scripts/install-fleet"
@@ -33,7 +33,26 @@ printf '%s\n' '---' 'name: mosaico-dev' '---' \
   >"${SEED}/skills/mosaico-dev/SKILL.md"
 printf 'current grok lab\n' \
   >"${SEED}/skills/mosaico-dev/references/grok-pty-lab.md"
-printf '/target\n' >"${SEED}/.gitignore"
+cat >"${SEED}/tools/bazelw" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  build)
+    [[ "${2:-} ${3:-} ${4:-}" == '-c opt //:mosaico' ]]
+    printf 'bazel build -c opt //:mosaico %s\n' "${PWD}" >>"${FLEET_TEST_LOG}"
+    mkdir -p bazel-bin
+    cp "${FLEET_FAKE_MOSAICO}" bazel-bin/mosaico
+    chmod +x bazel-bin/mosaico
+    ;;
+  info)
+    [[ "${2:-}" == 'bazel-bin' ]]
+    printf '%s/bazel-bin\n' "${PWD}"
+    ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "${SEED}/tools/bazelw"
+printf '/bazel-*\n' >"${SEED}/.gitignore"
 git -C "${SEED}" add .
 git -C "${SEED}" commit -m initial >/dev/null
 git -C "${SEED}" push -u origin master >/dev/null
@@ -49,22 +68,12 @@ git -C "${SEED}" push origin master >/dev/null
 EXPECTED="$(git -C "${SEED}" rev-parse HEAD)"
 
 TEST_HOME="${TMP}/home"
-FAKE_BIN="${TEST_HOME}/.cargo/bin"
+FAKE_BIN="${TEST_HOME}/bin"
 LOG="${TMP}/commands.log"
 mkdir -p "${FAKE_BIN}" "${TEST_HOME}/.claude" "${TEST_HOME}/.local/bin" \
   "${TEST_HOME}/.agents/skills/mosaico-dev"
 printf 'stale copied skill\n' \
   >"${TEST_HOME}/.agents/skills/mosaico-dev/STALE"
-
-cat >"${FAKE_BIN}/cargo" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-[[ "${1:-} ${2:-}" == 'build --release' ]]
-printf 'cargo build --release %s\n' "${PWD}" >>"${FLEET_TEST_LOG}"
-mkdir -p target/release
-cp "${FLEET_FAKE_MOSAICO}" target/release/mosaico
-chmod +x target/release/mosaico
-EOF
 
 cat >"${FAKE_BIN}/mosaico-fake" <<'EOF'
 #!/usr/bin/env bash
@@ -135,7 +144,7 @@ diff -qr "${REMOTE_REPO}/skills/mosaico" \
 assert_contains 'fleet verified: local + 1 remote host(s)' "${OUTPUT}" \
   'fleet success summary'
 assert_contains 'binary:' "${OUTPUT}" 'installed binary hash is reported'
-[[ "$(grep -Fc 'cargo build --release' "${LOG}")" -eq 2 ]] \
+[[ "$(grep -Fc 'bazel build -c opt //:mosaico' "${LOG}")" -eq 2 ]] \
   || fail 'release binary was not built exactly once per host'
 echo 'ok: portable release build ran once per host'
 assert_contains 'ssh fake-host' "${LOG}" 'remote worker was streamed over SSH'

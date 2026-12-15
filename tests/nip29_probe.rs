@@ -1,6 +1,6 @@
 //! PROBE (ignored by default; run explicitly against the live NIP-29 relay):
 //!
-//!   MOSAICO_NIP29_RELAY=<relay> cargo test --test nip29_probe -- --ignored --nocapture
+//!   MOSAICO_NIP29_RELAY=<relay> just test-live-nip29-probe
 //!
 //! Gates the "daemon owns NIP-29 groups" feature. The relay's exact rules are the
 //! only real unknown and the codebase can't answer them — this asks the relay

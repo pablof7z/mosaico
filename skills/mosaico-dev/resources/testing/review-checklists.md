@@ -37,7 +37,7 @@ declaring the change complete.
 - [ ] The scenario survives an implementation rewrite.
 - [ ] No SQLite table, Rust helper, or existing test name appears as outcome.
 - [ ] No fixed sleep is treated as proof.
-- [ ] The exact Cargo-built Mosaico binary is used.
+- [ ] The exact Bazel-built Mosaico binary is used.
 - [ ] The scenario is isolated and cleans every owned process.
 - [ ] The committed scenario runs in the required deterministic suite.
 - [ ] No planning, issue, live, WIP, or historical tags exist.
@@ -88,7 +88,7 @@ declaring the change complete.
 
 ## Process, relay, and harness
 
-- [ ] `CARGO_BIN_EXE_mosaico` selects the binary.
+- [ ] The Bazel runfile resolver selects the exact binary.
 - [ ] Home, config, workspace, socket, identity, and port are isolated.
 - [ ] `nak` versus Croissant matches required protocol semantics.
 - [ ] External fixture versions are pinned for deterministic evidence.

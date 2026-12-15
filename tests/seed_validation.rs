@@ -1,7 +1,7 @@
 //! SEED (ignored by default; run explicitly against the live NIP-29 relay):
 //!
 //!   MOSAICO_NIP29_RELAY=wss://nip29.f7z.io \
-//!     cargo test --test seed_validation -- --ignored --nocapture
+//!     just test-live-seed-validation
 //!
 //! Publishes ONE complete, self-contained agent session to the live relay so a
 //! reader app (tenex-off) can be validated end-to-end: a kind:30315 status that

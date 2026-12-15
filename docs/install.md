@@ -101,8 +101,8 @@ $ just install
 $ mosaico setup --relay wss://relay.example.com
 ```
 
-Without `just`, run `cargo build --release` and copy
-`target/release/mosaico` to a directory on `PATH`.
+Without `just`, run `tools/bazelw build -c opt //:mosaico` and copy
+`$(tools/bazelw info bazel-bin)/mosaico` to a directory on `PATH`.
 
 ## Uninstall
 

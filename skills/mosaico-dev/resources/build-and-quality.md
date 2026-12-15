@@ -5,7 +5,7 @@
 **When:** any code change that needs compile, lint, structure, unit, hermetic, or
 local relay/contract evidence.
 
-Prefer the repo's `just` recipes over ad-hoc cargo invocations when a recipe
+Prefer the repo's `just` recipes over ad-hoc Bazel invocations when a recipe
 exists. Full suite ownership and CI shape:
 `skills/mosaico-dev/resources/testing/INDEX.md` and
 `skills/mosaico-dev/resources/testing/ci-and-local-commands.md`.

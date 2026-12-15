@@ -74,7 +74,7 @@ fn durable_agent_reuses_key_and_rejects_concurrency() {
         let isolated_home = home.dir.path().to_string_lossy().into_owned();
         let refused = run_cli_with_env_in_dir(
             &home,
-            &[slug, "--", "--fresh"],
+            &[slug, "start a fresh test session"],
             &[("HOME", &isolated_home)],
             &launch_cwd,
         );
@@ -108,7 +108,7 @@ fn durable_agent_reuses_key_and_rejects_concurrency() {
         );
         let manual_flip = run_cli_with_env_in_dir(
             &home,
-            &[slug, "--", "--fresh"],
+            &[slug, "start a fresh test session"],
             &[("HOME", &isolated_home)],
             &launch_cwd,
         );

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Remove a worktree and its Bazel output base. Output bases live under the shared
+# Bazel user root, so deleting the directory alone would orphan them.
+set -eu
+
+[ $# -eq 1 ] || { echo "usage: tools/worktree-rm <worktree-path>" >&2; exit 2; }
+wt=$(CDPATH= cd -- "$1" && pwd)
+(cd "$wt" && tools/bazelw clean --expunge) || echo "warning: bazel clean failed for $wt" >&2
+git worktree remove --force "$wt"

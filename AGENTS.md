@@ -31,7 +31,16 @@ instead. Compatibility is drift, and drift is a bug.
 - Keep inline test suites in a nested test module (e.g., a `tests` submodule or `tests.rs`) when doing so keeps the implementation easier to read.
 - Extracted module surfaces use **narrow visibility** (`pub(super)` or `pub(crate)`) rather than broad `pub` exposure. Only widen visibility when a consumer outside the module genuinely needs it.
 - Integration-test helper files under `tests/` must live in a subdirectory and be loaded with explicit `#[path]` annotations, so they do not become standalone test crates.
-- When a refactor runs `cargo fmt`, revert formatting churn on files unrelated to the change so the diff stays scoped.
+- When a refactor formats Rust, revert formatting churn on files unrelated to the change so the diff stays scoped.
+
+## Build and test
+
+- Build with `tools/bazelw build //:mosaico` and test with `tools/bazelw test //...`.
+- `rules_rust` is pinned to 0.75.0 and Rust to 1.99.1. Keep `Cargo.toml` and
+  `Cargo.lock`; crate-universe reads the lockfile.
+- Remove worktrees with `tools/worktree-rm <path>` so their Bazel output bases
+  are expunged instead of orphaned.
+- Do not add Cargo build, test, lint, formatting, install, or release commands.
 
 ## Planning discipline — GitHub queue, temporal files, no duplicate plans
 

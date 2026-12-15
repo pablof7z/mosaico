@@ -124,14 +124,9 @@ Croissant-backed daemon integration:
 NIP29_RELAY_BIN=/absolute/path/to/croissant just test-local-nip29
 ```
 
-Known command gap: no named `just` recipe currently executes
-`tests/help.rs` or `tests/install_standalone.rs`. Run them explicitly when
-touching those surfaces:
+The named hermetic recipe executes `tests/help.rs`,
+`tests/install_standalone.rs`, and `tests/state_reset.rs`:
 
 ```sh
-cargo test --test help
-cargo test --test install_standalone
+just test-hermetic-integration
 ```
-
-Document this as a current gap; do not claim Clippy execution is test
-execution.

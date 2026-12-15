@@ -20,7 +20,7 @@ pub(super) fn pty_socket_directory(home: &Path) -> PathBuf {
 }
 
 pub(super) fn command(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mosaico"))
+    Command::new(crate::test_binary::path())
         .args(args)
         .env("HOME", root)
         .env("MOSAICO", "relay1")
@@ -31,7 +31,7 @@ pub(super) fn command(root: &Path, args: &[&str]) -> Output {
 }
 
 pub(super) fn command_with_paths(root: &Path, home: &Path, config: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mosaico"))
+    Command::new(crate::test_binary::path())
         .args(args)
         .env("HOME", root)
         .env_remove("MOSAICO")
@@ -48,7 +48,7 @@ pub(super) fn command_with_paths_and_temp(
     temp_root: &Path,
     args: &[&str],
 ) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mosaico"))
+    Command::new(crate::test_binary::path())
         .args(args)
         .env("HOME", root)
         .env("TMPDIR", temp_root)

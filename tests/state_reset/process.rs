@@ -86,7 +86,7 @@ impl Drop for ExactChild {
 }
 
 fn child_command(root: &Path, instance: &str) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mosaico"));
+    let mut command = Command::new(crate::test_binary::path());
     command
         .env("HOME", root)
         .env("MOSAICO", instance)

@@ -1,21 +1,23 @@
 build:
-    cargo build --release
+    tools/bazelw build -c opt //:mosaico
 
 install:
-    cargo install --path . --bin mosaico --root ~/.local --locked --force
+    tools/bazelw build -c opt //:mosaico
+    mkdir -p ~/.local/bin
+    cp "$(tools/bazelw info bazel-bin)/mosaico" ~/.local/bin/mosaico
     xattr -cr ~/.local/bin/mosaico
     codesign --force --sign - ~/.local/bin/mosaico
 
 lint:
-    cargo clippy --all-targets -- -D warnings
+    tools/bazelw build --config=clippy //...
 
 # Real product boundary: standalone daemon, disposable home, counted local
 # relay, 207 retained profile observations, and a measured idle CPU window.
 stress-nostr-check:
-    env -u MOSAICO cargo clippy --features stress-harness --test nostr_runtime_stress -- -D warnings
-    env -u MOSAICO cargo test --features stress-harness --test nostr_runtime_stress -- --nocapture --test-threads=1
+    env -u MOSAICO tools/bazelw build --config=clippy //:nostr_runtime_stress
+    env -u MOSAICO tools/bazelw test //:nostr_runtime_stress --test_output=streamed
 
-# Install the repo's git hooks (currently: a pre-commit `cargo fmt --check`,
+# Install the repo's git hooks (currently: the Bazel rustfmt check,
 # matching CI's fmt-check). Symlinked so `git pull` picks up hook updates.
 install-hooks:
     ln -sf ../../scripts/git-hooks/pre-commit .git/hooks/pre-commit
@@ -42,45 +44,38 @@ test-site:
 
 # Hermetic unit tests only. This is what CI runs.
 test-unit:
-    env -u MOSAICO cargo test --lib
+    env -u MOSAICO tools/bazelw test //:unit_test
 
 # Hermetic real-binary contracts that need no relay or external executable.
 test-hermetic-integration:
-    env -u MOSAICO cargo test --test help
-    env -u MOSAICO cargo test --test install_standalone
-    env -u MOSAICO cargo test --test state_reset
+    env -u MOSAICO tools/bazelw test //:help //:install_standalone //:state_reset
 
 # Local plain-Nostr relay tests. Requires `nak` on PATH or at `$HOME/go/bin/nak`.
 test-local-relay:
-    env -u MOSAICO cargo test --test daemon_mechanics
-    env -u MOSAICO cargo test --test e2e_transport
+    env -u MOSAICO tools/bazelw test //:daemon_mechanics //:e2e_transport
 
 # Local NIP-29 relay tests. Requires an external Croissant executable at
 # `$NIP29_RELAY_BIN` or on PATH.
 test-local-nip29:
-    env -u MOSAICO cargo test --test daemon_integration -- --test-threads=1
+    env -u MOSAICO tools/bazelw test //:daemon_integration
 
 # Narrow deterministic product contracts expressed through Cucumber. Croissant
-# is an external fixture supplied by exact path; the runner always uses Cargo's
+# is an external fixture supplied by exact path; the runner always uses Bazel's
 # exact Mosaico binary.
 test-behavior-contracts:
     : "${NIP29_RELAY_BIN:?set NIP29_RELAY_BIN to a Croissant executable}"
-    env -u MOSAICO cargo test --test bdd
-
-test-live-relay-probe:
-    : "${MOSAICO_RELAY:?set MOSAICO_RELAY=wss://relay.tenex.chat}"
-    env -u MOSAICO cargo test --test relay_probe -- --ignored --nocapture
+    env -u MOSAICO tools/bazelw test //:bdd --test_output=streamed
 
 test-live-nip29-probe:
     : "${MOSAICO_NIP29_RELAY:?set MOSAICO_NIP29_RELAY=wss://nip29.f7z.io}"
-    env -u MOSAICO cargo test --test nip29_probe -- --ignored --nocapture
+    env -u MOSAICO tools/bazelw test //:nip29_probe --nocache_test_results --test_arg=--ignored --test_arg=--nocapture --test_output=streamed
 
 test-live-seed-validation:
     : "${MOSAICO_NIP29_RELAY:?set MOSAICO_NIP29_RELAY=wss://nip29.f7z.io}"
-    env -u MOSAICO cargo test --test seed_validation -- --ignored --nocapture
+    env -u MOSAICO tools/bazelw test //:seed_validation --nocache_test_results --test_arg=--ignored --test_arg=--nocapture --test_output=streamed
 
 fmt-check:
-    cargo fmt --check
+    tools/bazelw build --config=fmt-check //...
 
 helper-import-check:
     bash scripts/check_integration_helpers.sh

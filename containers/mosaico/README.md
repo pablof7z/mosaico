@@ -15,7 +15,7 @@ bash containers/mosaico/run
 
 The prompt opens immediately. Its `mosaico` command builds the current checkout
 on first use, then executes the profile-local binary. Later invocations reuse
-Cargo's build cache.
+Bazel's profile-local output base and action cache.
 
 The checkout is read-only by default. Use `shell-rw` when the commands need to
 modify source files:
@@ -111,7 +111,7 @@ and hook/plugin installation only for the selected profile's provider.
 Claude auth is staged into `/state/home/.claude` because Claude Code may keep
 the fresh OAuth credential in the macOS `Claude Code-credentials` Keychain item
 while the host JSON file is stale. The runner also sanitizes Claude settings so
-container hooks use `/state/target/debug/mosaico`, not a host binary path.
+container hooks use `/state/bin/mosaico`, not a host binary path.
 
 Goose config is copied into `/state/home/.config/goose`; on macOS its
 `goose`/`secrets` Keychain item is staged as a private profile-local
@@ -157,9 +157,10 @@ The runner defaults `OLLAMA_HOST` to `http://192.168.64.1:11434`, the Apple
 container VM's gateway to the host on this machine. Override it with
 `MOSAICO_OLLAMA_HOST` if your setup changes.
 
-The default mount is read-only, so Cargo uses `/state/target` and cannot write
-to the checkout. Use `shell-rw` only when you intentionally want a writable repo
-from inside the container.
+The default mount is read-only, so Bazel keeps its output base under
+`/state/home/.cache/bazel` and stages the executable at `/state/bin/mosaico`.
+Use `shell-rw` only when you intentionally want a writable repo from inside the
+container.
 
 ## Isolation Boundary
 
@@ -172,8 +173,9 @@ from inside the container.
 | OpenCode data/cache | `/state/home/.local/share`, `/state/home/.cache` |
 | Goose config/auth | copied into `/state/home/.config/goose`; sessions remain profile-local under XDG data |
 | Kimi config/agents | seeded into `/state/home/.kimi-code` and `/state/home/.agents`; OAuth login and sessions remain profile-local |
-| Cargo registry/cache | `/state/cargo` |
-| Cargo target | `/state/target` |
+| Bazel output and action cache | `/state/home/.cache/bazel` |
+| Bazelisk downloads | `/state/bazelisk` |
+| Built Mosaico binary | `/state/bin/mosaico` |
 | Mosaico config | `/state/mosaico/config.json` |
 | Mosaico daemon/socket/db | `/state/mosaico` |
 | launch presets | `/state/mosaico/presets.json` |

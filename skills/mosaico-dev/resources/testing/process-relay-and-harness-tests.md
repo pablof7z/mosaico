@@ -12,7 +12,7 @@ Rust integration and BDD targets use:
 env!("CARGO_BIN_EXE_mosaico")
 ```
 
-Never search `PATH`, invoke nested Cargo, or fall back to an installed Mosaico
+Never search `PATH`, invoke a nested build, or fall back to an installed Mosaico
 binary. Set `MOSAICO_BIN` only where the daemon-spawn contract requires the
 exact test binary.
 
@@ -105,7 +105,7 @@ Detached daemons and PTY supervisors intentionally survive ordinary production
    `mosaico::pty::reap_home_supervisors()` and force-kill any daemon whose
    `/proc/PID/environ` lists the exact home path.
 3. Scavenge processes whose executable is a **deleted** binary under `/tmp/`
-   (classic TempDir leak after a SIGKILL'd cargo run). Never kill by bare
+   (classic TempDir leak after a SIGKILL'd test run). Never kill by bare
    binary name — that reaps the operator's live fleet.
 
 If a scenario ends with a `mosaico daemon` or `__pty-supervisor` still running

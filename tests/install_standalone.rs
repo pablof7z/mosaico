@@ -1,6 +1,9 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+#[path = "common/binary.rs"]
+mod test_binary;
+
 /// Setup requires an externally operated relay; the tests never contact it.
 const RELAY: &str = "wss://relay.example.invalid";
 
@@ -58,7 +61,7 @@ fn binary_outside_checkout_installs_statuses_and_uninstalls_skill_and_hooks() {
     std::fs::create_dir_all(&bin_dir).unwrap();
 
     let binary = bin_dir.join("mosaico");
-    std::fs::copy(env!("CARGO_BIN_EXE_mosaico"), &binary).unwrap();
+    std::fs::copy(test_binary::path(), &binary).unwrap();
     let _daemon = DaemonCleanup {
         binary: &binary,
         home: &home,
@@ -176,7 +179,7 @@ fn explicit_confirmed_purge_removes_only_mosaico_state() {
     let mosaico_home = home.join(".mosaico");
     let binary = temp.path().join("mosaico");
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_mosaico"), &binary).unwrap();
+    std::fs::copy(test_binary::path(), &binary).unwrap();
     std::fs::write(home.join("keep.txt"), "keep").unwrap();
     let _daemon = DaemonCleanup {
         binary: &binary,
@@ -216,7 +219,7 @@ fn scoped_uninstall_removes_one_harness_and_its_wrapper_only() {
     let mosaico_home = home.join(".mosaico");
     let binary = temp.path().join("mosaico");
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_mosaico"), &binary).unwrap();
+    std::fs::copy(test_binary::path(), &binary).unwrap();
     let _daemon = DaemonCleanup {
         binary: &binary,
         home: &home,

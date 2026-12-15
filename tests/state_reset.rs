@@ -2,6 +2,8 @@
 
 #[path = "state_reset/support.rs"]
 mod support;
+#[path = "common/binary.rs"]
+mod test_binary;
 use support::*;
 #[path = "state_reset/control.rs"]
 mod control;
