@@ -155,12 +155,14 @@ fn addressable(members: &MembersInput, pk: &str, status: Option<&&StatusCap>) ->
     members.has_handle(pk) || status.is_some_and(|s| !s.slug.trim().is_empty())
 }
 
-/// Nostr runtime-current statuses keyed by pubkey, preserving delivery order.
+/// Nostr runtime-current statuses keyed by pubkey, keeping the first (newest)
+/// status when multiple `30315` records exist for the same `(pubkey, channel)`.
 fn status_map(statuses: &[StatusCap]) -> BTreeMap<String, &StatusCap> {
-    statuses
-        .iter()
-        .map(|status| (status.pubkey.clone(), status))
-        .collect()
+    let mut map = BTreeMap::new();
+    for status in statuses {
+        map.entry(status.pubkey.clone()).or_insert(status);
+    }
+    map
 }
 
 fn reference(inputs: &ViewInputs, pk: &str, status: Option<&&StatusCap>) -> String {
@@ -183,4 +185,39 @@ fn member_reference(
         return slug.to_string();
     }
     members.refs.get(pk).cloned().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_state::SessionState;
+
+    fn status_cap(pubkey: &str, title: &str, changed_at: u64) -> StatusCap {
+        StatusCap {
+            pubkey: pubkey.into(),
+            host: "m3".into(),
+            slug: "agent".into(),
+            workspace: "mosaico".into(),
+            branch: "master".into(),
+            state: SessionState::Working,
+            activity: String::new(),
+            title: title.into(),
+            changed_at,
+            state_since: changed_at,
+            observed_at: changed_at,
+            expiration: Some(changed_at + 60),
+            native_failure: None,
+        }
+    }
+
+    #[test]
+    fn status_map_keeps_newest_when_multiple_statuses_exist_for_same_pubkey() {
+        // `status_caps` sorts newest-first (`Reverse(changed_at)`).
+        let statuses = vec![
+            status_cap("pk-1", "newest title", 200),
+            status_cap("pk-1", "older title", 100),
+        ];
+        let map = status_map(&statuses);
+        assert_eq!(map.get("pk-1").unwrap().title, "newest title");
+    }
 }
