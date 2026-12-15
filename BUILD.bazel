@@ -75,7 +75,7 @@ rust_test(
     name = "unit_test",
     args = ["--test-threads=1"],
     crate = ":lib",
-    data = RUNTIME_TEST_DATA,
+    data = RUNTIME_TEST_DATA + ["docs/state-schema.md"],
     env_inherit = ["HOME", "PATH"],
     tags = ["exclusive"],
     deps = all_crate_deps(normal_dev = True),
