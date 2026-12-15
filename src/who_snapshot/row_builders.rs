@@ -39,7 +39,10 @@ pub(super) fn local_instance(
         .expect("live session is missing its identity projection")
 }
 
-/// Build a peer row from relay-confirmed status; unknown host is treated local.
+/// Build a peer row from relay-confirmed status.
+///
+/// A peer whose `kind:0` profile has not arrived yet has an unknown host and
+/// must not be mislabeled as running on `local_host`.
 pub(super) fn peer_row(
     aggregation: &crate::who_aggregation::WhoAggregation,
     st: &Status,
@@ -50,7 +53,7 @@ pub(super) fn peer_row(
         .profile(&st.pubkey)
         .map(|p| p.host.clone())
         .filter(|h| !h.is_empty())
-        .unwrap_or_else(|| local_host.to_string());
+        .unwrap_or_default();
     let work_root = work_root_for(aggregation, &st.channel_h)?;
     let presence = crate::session_presence::remote(st);
     Ok(WhoRow {
@@ -60,7 +63,7 @@ pub(super) fn peer_row(
         channel: st.channel_h.clone(),
         status: presence.title,
         activity: presence.activity,
-        remote: host.trim() != local_host,
+        remote: host.trim().is_empty() || host.trim() != local_host,
         host,
         age_secs: Some(now.saturating_sub(presence.observed_at)),
         rel_cwd: String::new(),
@@ -110,5 +113,7 @@ mod tests {
         let row = peer_row(&aggregation, &status, "laptop", 101).unwrap();
         assert_eq!(row.state, crate::session_state::SessionState::Working);
         assert_eq!(row.activity, "stale live activity");
+        assert!(row.host.is_empty());
+        assert!(row.remote, "peer without kind:0 profile must not claim local_host");
     }
 }
