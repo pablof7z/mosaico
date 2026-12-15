@@ -76,19 +76,19 @@ impl Nip29Provider {
         require_member: bool,
     ) -> Result<()> {
         anyhow::ensure!(!channel.is_empty(), "publish: channel must not be empty");
-        self.with_store(|store| {
-            if store.get_channel(channel)?.is_none() {
-                return Err(anyhow::Error::new(PublishScopeUnverified(format!(
-                    "publish: channel {channel} does not exist; create it explicitly before publishing"
-                ))));
-            }
-            if require_member && !store.is_channel_member(channel, signer)? {
-                return Err(anyhow::Error::new(PublishScopeUnverified(format!(
-                    "publish: signer is not a member of channel {channel}; join it explicitly before publishing"
-                ))));
-            }
-            Ok(())
-        })
+        let view = self.view.current();
+        let groups = view.groups();
+        if groups.get_channel(channel).is_none() {
+            return Err(anyhow::Error::new(PublishScopeUnverified(format!(
+                "publish: channel {channel} does not exist; create it explicitly before publishing"
+            ))));
+        }
+        if require_member && !groups.is_channel_member(channel, signer) {
+            return Err(anyhow::Error::new(PublishScopeUnverified(format!(
+                "publish: signer is not a member of channel {channel}; join it explicitly before publishing"
+            ))));
+        }
+        Ok(())
     }
 }
 
