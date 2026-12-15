@@ -34,21 +34,22 @@ jobs:
           version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)"
           test "v${version}" = "${GITHUB_REF_NAME}"
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: bazel-contrib/setup-bazel@0.19.2
         with:
-          targets: ${{ matrix.target }}
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}
+          repository-cache: true
 
       - name: Build release binary
         shell: bash
-        run: cargo build --release --locked --target "${{ matrix.target }}"
+        run: tools/bazelw build -c opt //:mosaico
 
       - name: Package release archive
         shell: bash
         run: |
           archive="mosaico-${{ matrix.target }}"
           mkdir -p "dist/${archive}"
-          cp "target/${{ matrix.target }}/release/mosaico" "dist/${archive}/mosaico"
+          cp "$(tools/bazelw info bazel-bin)/mosaico" "dist/${archive}/mosaico"
           cp LICENSE "dist/${archive}/LICENSE"
           if [[ "${{ runner.os }}" == "macOS" ]]; then
             codesign --force --sign - "dist/${archive}/mosaico"

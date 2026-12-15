@@ -22,7 +22,7 @@ Closes #
 
 <!--
 How you know it works — not just that it compiles. Prefer observed behavior.
-- [ ] `cargo test` green
-- [ ] `cargo clippy --all-targets` clean
+- [ ] `tools/bazelw test //...` green
+- [ ] `tools/bazelw build --config=clippy //...` clean
 - [ ] exercised the affected path (how: … )
 -->

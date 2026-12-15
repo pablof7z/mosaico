@@ -204,7 +204,7 @@ async fn request_timeout_removes_its_correlation_entry() {
 
 /// LIVE smoke against real `opencode acp` on this machine. Gated so CI without
 /// auth skips it. Run with:
-///   MOSAICO_RPC_LIVE=1 cargo test --lib -- --ignored rpc_harness::tests::live_opencode
+///   MOSAICO_RPC_LIVE=1 tools/bazelw test //:unit_test --test_arg=--ignored --test_arg=rpc_harness::tests::live_opencode
 #[tokio::test]
 #[ignore]
 async fn live_opencode_roundtrip_and_resume() {

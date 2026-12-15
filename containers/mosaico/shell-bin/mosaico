@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cargo build --manifest-path /workspace/Cargo.toml >/dev/null
-exec "${MOSAICO_BIN:-/state/target/debug/mosaico}" "$@"
+exec "${MOSAICO_CONTAINER_WRAPPER:-/usr/local/bin/mosaico}" "$@"

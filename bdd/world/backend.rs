@@ -201,7 +201,8 @@ impl Backend {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mosaico"));
+        let binary = super::test_binary::path();
+        let mut command = Command::new(&binary);
         command
             .env_clear()
             .args(args)
@@ -209,7 +210,7 @@ impl Backend {
             .env("HOME", &self.home)
             .env("MOSAICO_HOME", &self.mosaico_home)
             .env("MOSAICO_CONFIG", &self.config)
-            .env("MOSAICO_BIN", env!("CARGO_BIN_EXE_mosaico"))
+            .env("MOSAICO_BIN", &binary)
             .env("MOSAICO_DAEMON_GRACE_S", "10")
             .env("MOSAICO_ISOLATED_HOME_OK", "1")
             // Isolated lab homes must reap PTY supervisors on daemon stop.

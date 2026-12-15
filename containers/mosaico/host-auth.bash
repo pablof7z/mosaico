@@ -141,7 +141,7 @@ stage_claude_settings() {
       | .env = ((.env // {}) + {
           MOSAICO_CONFIG: "/state/mosaico/config.json",
           MOSAICO_HOME: "/state/mosaico",
-          MOSAICO_BIN: "/state/target/debug/mosaico"
+          MOSAICO_BIN: "/state/bin/mosaico"
         })
     ' "${source}" >"${tmp}" 2>/dev/null; then
     mv "${tmp}" "${target}"

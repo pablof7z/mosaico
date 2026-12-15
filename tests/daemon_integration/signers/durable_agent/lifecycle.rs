@@ -13,6 +13,17 @@ fn launch(home: &Home, slug: &str, mode: &str) -> TerminalRun {
     )
 }
 
+fn launch_fresh(home: &Home, slug: &str, mode: &str) -> TerminalRun {
+    configure_pty_agent(home, slug, mode);
+    let isolated_home = home.dir.path().to_string_lossy().into_owned();
+    run_cli_in_terminal(
+        home,
+        &[slug, "start a fresh test session", "--", "--fresh"],
+        &[("HOME", &isolated_home)],
+        &home.dir.path().join("work"),
+    )
+}
+
 pub(super) async fn assert_supervisor_releases_reservations(home: &Home, slug: &str) {
     let running = launch(home, slug, "wait-file");
     assert!(running.handed_off, "{}", running.output);
@@ -24,7 +35,7 @@ pub(super) async fn assert_supervisor_releases_reservations(home: &Home, slug: &
     );
 
     release_and_wait_for_exit(home, slug);
-    let after_exit = launch(home, slug, "exit-0");
+    let after_exit = launch_fresh(home, slug, "exit-0");
     assert!(
         after_exit.failed(),
         "an already-exited child must not be reported as launched: {}",
@@ -35,7 +46,7 @@ pub(super) async fn assert_supervisor_releases_reservations(home: &Home, slug: &
         "{}",
         after_exit.output
     );
-    let after_clean_failure = launch(home, slug, "wait-file");
+    let after_clean_failure = launch_fresh(home, slug, "wait-file");
     assert!(
         after_clean_failure.handed_off,
         "clean startup failure retained the reservation: {}",
@@ -43,13 +54,13 @@ pub(super) async fn assert_supervisor_releases_reservations(home: &Home, slug: &
     );
 
     release_and_wait_for_exit(home, slug);
-    let failed = launch(home, slug, "exit-1");
+    let failed = launch_fresh(home, slug, "exit-1");
     assert!(
         failed.failed(),
         "a failing harness must not be reported as launched: {}",
         failed.output
     );
-    let after_failure = launch(home, slug, "wait-file");
+    let after_failure = launch_fresh(home, slug, "wait-file");
     assert!(
         after_failure.handed_off,
         "failed harness did not release reservation: {}",

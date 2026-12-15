@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::time::{Duration, Instant};
 
+pub(crate) mod binary;
 #[path = "graceful_stop.rs"]
 mod graceful_stop;
 #[path = "nak_relay.rs"]

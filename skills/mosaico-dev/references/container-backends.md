@@ -40,8 +40,8 @@ Each profile owns:
 
 ```text
 .container-state/<profile>/home/
-.container-state/<profile>/cargo/
-.container-state/<profile>/target/
+.container-state/<profile>/bazelisk/
+.container-state/<profile>/bin/mosaico
 .container-state/<profile>/mosaico/config.json
 .container-state/<profile>/mosaico/presets.json
 .container-state/<profile>/mosaico/agents/<slug>.json
@@ -225,7 +225,7 @@ bash containers/mosaico/run --profile claude-acp doctor
 skills/mosaico-dev/scripts/launch-agent "${LAB_ENV}" smoke claude-acp
 ```
 
-Doctor performs the Cargo build, installs the relevant Mosaico integration, and
+Doctor performs the Bazel build, installs the relevant Mosaico integration, and
 checks provider auth plus transport tools. Structured smoke additionally proves
 the configured harness/preset and RPC driver. Do not use unsupported top-level version flags as a
 prewarm shortcut.

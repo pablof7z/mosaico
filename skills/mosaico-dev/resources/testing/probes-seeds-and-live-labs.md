@@ -33,7 +33,7 @@ not a routine regression guarantee.
 reader application to inspect. It uses the Rust test harness, but its purpose
 is fixture creation and readback validation. It leaves public state.
 
-Do not call a seed a test merely because `cargo test` launches it. Name the
+Do not call a seed a test merely because a test runner launches it. Name the
 side effect, use disposable identities and channels, and require an explicit
 relay environment variable.
 
@@ -85,7 +85,6 @@ pass/fail feature scenario.
 Run current relay probes with:
 
 ```sh
-MOSAICO_RELAY=wss://relay.example just test-live-relay-probe
 MOSAICO_NIP29_RELAY=wss://relay.example just test-live-nip29-probe
 ```
 

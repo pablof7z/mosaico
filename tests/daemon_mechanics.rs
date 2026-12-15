@@ -85,9 +85,9 @@ impl Home {
     }
 }
 
-/// Exact standalone binary; the Cargo test harness cannot act as a daemon.
+/// Exact standalone binary; the test harness cannot act as a daemon.
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mosaico"))
+    common::binary::path()
 }
 
 fn wait_for_sock(home: &Home, dur: Duration) -> bool {
@@ -149,7 +149,19 @@ fn spawn_if_absent_then_ping_roundtrip() {
 fn cargo_test_harness_cannot_spawn_itself_as_daemon() {
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let home = Home::new();
-    std::env::set_var("MOSAICO_BIN", std::env::current_exe().unwrap());
+    let current_exe = std::env::current_exe().unwrap();
+    let harness = if current_exe.parent().and_then(|path| path.file_name())
+        == Some(std::ffi::OsStr::new("deps"))
+    {
+        current_exe
+    } else {
+        let cargo_deps = home.dir.path().join("target/debug/deps");
+        std::fs::create_dir_all(&cargo_deps).unwrap();
+        let harness = cargo_deps.join("daemon_mechanics-a4aa00b9a4e9c2cc");
+        std::os::unix::fs::symlink(current_exe, &harness).unwrap();
+        harness
+    };
+    std::env::set_var("MOSAICO_BIN", harness);
 
     let result = tokio::runtime::Runtime::new()
         .unwrap()

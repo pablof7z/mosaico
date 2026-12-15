@@ -1,0 +1,191 @@
+load("@crates//:defs.bzl", "aliases", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+RUST_EDITION = "2021"
+
+EMBEDDED_DATA = glob([
+    "integrations/goose/**",
+    "integrations/hermes/**",
+    "integrations/opencode/**",
+    "integrations/pi/**",
+    "skills/mosaico/**",
+])
+
+RUNTIME_TEST_DATA = glob([
+    "features/**",
+    "integrations/**",
+    "skills/mosaico/**",
+    "src/**",
+])
+
+rust_library(
+    name = "lib",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
+    aliases = aliases(),
+    compile_data = EMBEDDED_DATA,
+    crate_name = "mosaico",
+    edition = RUST_EDITION,
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    rustc_env = {"CARGO_MANIFEST_DIR": "."},
+    version = "0.1.2",
+    deps = all_crate_deps(normal = True),
+    visibility = ["//visibility:public"],
+)
+
+rust_binary(
+    name = "mosaico",
+    srcs = ["src/main.rs"],
+    aliases = aliases(),
+    crate_name = "mosaico_bin",
+    edition = RUST_EDITION,
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    version = "0.1.2",
+    deps = [":lib"] + all_crate_deps(normal = True),
+    visibility = ["//visibility:public"],
+)
+
+# The stress binary mirrors Cargo's `--features stress-harness` build without
+# exposing the measurement RPC in the production `:mosaico` binary.
+rust_library(
+    name = "lib_stress",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
+    aliases = aliases(),
+    compile_data = EMBEDDED_DATA,
+    crate_features = ["stress-harness"],
+    crate_name = "mosaico",
+    edition = RUST_EDITION,
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    rustc_env = {"CARGO_MANIFEST_DIR": "."},
+    version = "0.1.2",
+    deps = all_crate_deps(normal = True),
+)
+
+rust_binary(
+    name = "mosaico_stress",
+    srcs = ["src/main.rs"],
+    aliases = aliases(),
+    crate_name = "mosaico_bin",
+    edition = RUST_EDITION,
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    version = "0.1.2",
+    deps = [":lib_stress"] + all_crate_deps(normal = True),
+)
+
+rust_test(
+    name = "unit_test",
+    args = ["--test-threads=1"],
+    crate = ":lib",
+    data = RUNTIME_TEST_DATA,
+    env_inherit = ["HOME", "PATH"],
+    tags = ["exclusive"],
+    deps = all_crate_deps(normal_dev = True),
+    proc_macro_deps = all_crate_deps(proc_macro_dev = True),
+)
+
+[
+    rust_test(
+        name = name,
+        srcs = ["tests/" + name + ".rs"] + glob([
+            "tests/" + name + "/**/*.rs",
+            "tests/common/**/*.rs",
+        ], allow_empty = True),
+        aliases = aliases(normal_dev = True, proc_macro_dev = True),
+        compile_data = EMBEDDED_DATA,
+        crate_name = "mosaico_" + name,
+        crate_root = "tests/" + name + ".rs",
+        data = [":mosaico"] + RUNTIME_TEST_DATA,
+        edition = RUST_EDITION,
+        env_inherit = [
+            "HOME",
+            "MOSAICO_NIP29_RELAY",
+            "MOSAICO_RELAY",
+            "NIP29_RELAY_BIN",
+            "PATH",
+        ],
+        proc_macro_deps = all_crate_deps(proc_macro = True, proc_macro_dev = True),
+        rustc_env = {
+            "CARGO_BIN_EXE_mosaico": "$(rootpath :mosaico)",
+            "CARGO_MANIFEST_DIR": ".",
+        },
+        timeout = "long",
+        deps = [":lib"] + all_crate_deps(normal = True, normal_dev = True),
+    )
+    for name in [
+        "daemon_mechanics",
+        "e2e_transport",
+        "help",
+        "install_standalone",
+        "nip29_probe",
+        "seed_validation",
+        "state_reset",
+    ]
+]
+
+rust_test(
+    name = "daemon_integration",
+    args = ["--test-threads=1"],
+    srcs = ["tests/daemon_integration.rs"] + glob([
+        "tests/daemon_integration/**/*.rs",
+        "tests/common/**/*.rs",
+    ]),
+    aliases = aliases(normal_dev = True, proc_macro_dev = True),
+    compile_data = EMBEDDED_DATA,
+    crate_name = "mosaico_daemon_integration",
+    crate_root = "tests/daemon_integration.rs",
+    data = [":mosaico"] + RUNTIME_TEST_DATA,
+    edition = RUST_EDITION,
+    env_inherit = ["HOME", "NIP29_RELAY_BIN", "PATH"],
+    proc_macro_deps = all_crate_deps(proc_macro = True, proc_macro_dev = True),
+    rustc_env = {
+        "CARGO_BIN_EXE_mosaico": "$(rootpath :mosaico)",
+        "CARGO_MANIFEST_DIR": ".",
+    },
+    timeout = "long",
+    deps = [":lib"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "nostr_runtime_stress",
+    args = ["--nocapture", "--test-threads=1"],
+    srcs = [
+        "tests/common/binary.rs",
+        "tests/nostr_runtime_stress.rs",
+    ] + glob(["tests/nostr_runtime_stress/**/*.rs"]),
+    aliases = aliases(normal_dev = True, proc_macro_dev = True),
+    compile_data = EMBEDDED_DATA,
+    crate_name = "mosaico_nostr_runtime_stress",
+    crate_root = "tests/nostr_runtime_stress.rs",
+    data = [":mosaico_stress"] + RUNTIME_TEST_DATA,
+    edition = RUST_EDITION,
+    env_inherit = ["HOME", "PATH"],
+    proc_macro_deps = all_crate_deps(proc_macro = True, proc_macro_dev = True),
+    rustc_env = {
+        "CARGO_BIN_EXE_mosaico": "$(rootpath :mosaico_stress)",
+        "CARGO_MANIFEST_DIR": ".",
+    },
+    timeout = "long",
+    deps = [":lib_stress"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "bdd",
+    srcs = glob([
+        "bdd/**/*.rs",
+        "tests/common/**/*.rs",
+    ]),
+    aliases = aliases(normal_dev = True, proc_macro_dev = True),
+    compile_data = EMBEDDED_DATA,
+    crate_name = "mosaico_bdd",
+    crate_root = "bdd/main.rs",
+    data = [":mosaico"] + RUNTIME_TEST_DATA,
+    edition = RUST_EDITION,
+    env_inherit = ["HOME", "NIP29_RELAY_BIN", "PATH"],
+    proc_macro_deps = all_crate_deps(proc_macro = True, proc_macro_dev = True),
+    rustc_env = {
+        "CARGO_BIN_EXE_mosaico": "$(rootpath :mosaico)",
+        "CARGO_MANIFEST_DIR": ".",
+    },
+    timeout = "long",
+    use_libtest_harness = False,
+    deps = [":lib"] + all_crate_deps(normal = True, normal_dev = True),
+)

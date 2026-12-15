@@ -1,0 +1,17 @@
+# Shared caches and their size limits live in ~/.bazelrc.
+build --enable_platform_specific_config
+build:macos --repo_env=CC
+build:macos --repo_env=BAZEL_COPTS
+build:macos --repo_env=BAZEL_CONLYOPTS
+build:macos --repo_env=BAZEL_CXXOPTS
+build:macos --repo_env=BAZEL_LINKOPTS
+
+build:clippy --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:clippy --output_groups=+clippy_checks
+build:clippy --@rules_rust//rust/settings:clippy_flags=-Dwarnings
+
+build:fmt-check --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:fmt-check --output_groups=+rustfmt_checks
+
+# Mosaico has no Android targets; do not let an ambient SDK alter repository setup.
+common --repo_env=ANDROID_HOME=

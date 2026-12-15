@@ -62,7 +62,7 @@ fi
 echo "profile: ${PROFILE}"
 echo "agent: ${AGENT}"
 echo "rust: $(rustc --version)"
-echo "cargo: $(cargo --version)"
+echo "bazel: $(bazel --version)"
 echo "go: $(go version)"
 echo "claude: $(claude --version)"
 echo "codex: $(codex --version)"
@@ -165,7 +165,6 @@ case "${AGENT}" in
     ;;
 esac
 
-cargo build >/dev/null
 mosaico setup --harness "${HARNESS}" >/dev/null
 case "${AGENT}" in
   claude) test -f "${HOME}/.claude/settings.json" ;;

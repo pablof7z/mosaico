@@ -30,7 +30,7 @@ Library tests:
 just test-unit
 ```
 
-This is `cargo test --lib`.
+This is the Bazel `//:unit_test` target.
 
 Hermetic real-binary integration:
 
@@ -105,7 +105,6 @@ prove product behavior.
 Relay probes:
 
 ```sh
-MOSAICO_RELAY=wss://intentional-relay just test-live-relay-probe
 MOSAICO_NIP29_RELAY=wss://intentional-relay just test-live-nip29-probe
 ```
 
@@ -124,9 +123,9 @@ separate evidence families; they do not run through Cucumber.
 
 ## Focused development
 
-Use Cargo's target and name filters to shorten the red/green loop. Before
-handoff, run the full owning recipe plus adjacent suites that share the changed
-authority boundary.
+Use Bazel targets and `--test_arg=<filter>` to shorten the red/green loop.
+Before handoff, run the full owning recipe plus adjacent suites that share the
+changed authority boundary.
 
-Do not replace execution with `cargo check`, Clippy, compilation, or test
-listing. Record skipped suites and missing external dependencies explicitly.
+Do not replace test execution with compilation, Clippy, query, or test listing.
+Record skipped suites and missing external dependencies explicitly.
