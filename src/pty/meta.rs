@@ -127,7 +127,8 @@ pub(crate) enum OwnedSupervisorState {
 
 /// Observe exact supervisor ownership without changing process or metadata
 /// state. A live PID is reported as running only after its command line proves
-/// it owns this endpoint and instance token.
+/// it owns this endpoint and instance token; a live PID owned by a different
+/// command proves the original supervisor exited and the OS recycled its PID.
 pub(crate) fn owned_supervisor_state(endpoint_id: &str) -> Result<OwnedSupervisorState> {
     let Some(metadata) = read_all_metadata()
         .into_iter()
@@ -136,11 +137,16 @@ pub(crate) fn owned_supervisor_state(endpoint_id: &str) -> Result<OwnedSuperviso
         return Ok(OwnedSupervisorState::Missing);
     };
     let pid = i32::try_from(metadata.supervisor_pid).context("supervisor pid overflow")?;
-    if pid <= 1 || !process_running(pid) {
+    if pid <= 1 {
         return Ok(OwnedSupervisorState::Gone);
     }
-    verify_owned_process(pid, endpoint_id, &metadata)?;
-    Ok(OwnedSupervisorState::Running)
+    match process_command(pid)? {
+        None => Ok(OwnedSupervisorState::Gone),
+        Some(command) if command_owns_endpoint(&command, endpoint_id, &metadata.instance_token) => {
+            Ok(OwnedSupervisorState::Running)
+        }
+        Some(_) => Ok(OwnedSupervisorState::Gone),
+    }
 }
 
 /// Terminate only the supervisor whose persisted metadata and live command line

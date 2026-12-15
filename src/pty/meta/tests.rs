@@ -82,3 +82,25 @@ fn owned_child_fallback_escalates_past_ignored_hup() {
 
     assert!(child.try_wait().unwrap().is_some());
 }
+
+#[cfg(unix)]
+#[test]
+fn recycled_pid_owned_by_unrelated_process_is_reported_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let _guard = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());
+    let meta = LaunchMetadata {
+        id: "recycled-pty".into(),
+        socket: "/tmp/recycled-pty.sock".into(),
+        supervisor_pid: std::process::id(),
+        instance_token: "token-recycled".into(),
+        child_pid: None,
+        agent: "agent".into(),
+        root: "/tmp".into(),
+        cwd: "/tmp".into(),
+        ephemeral: false,
+        command: vec!["codex".into()],
+    };
+    write_metadata(&meta).unwrap();
+    let state = owned_supervisor_state("recycled-pty").unwrap();
+    assert_eq!(state, OwnedSupervisorState::Gone);
+}
