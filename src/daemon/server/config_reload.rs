@@ -117,12 +117,18 @@ async fn reload_nostr_runtime(
     provider.spawn_view_rebuilder();
 
     super::group_records::shutdown(state).await;
-    *state.subscriptions.reconciler.lock().unwrap() =
-        crate::reconcile::SubscriptionReconciler::new();
-    state.subscriptions.profile_authors.lock().unwrap().clear();
-    state.dedup.profiles.lock().unwrap().clear();
-    let previous = state.nostr();
-    install_runtime(state, runtime, view, provider, backend_keys, config.clone());
+    let previous = {
+        // Hold `subscriptions.sync` across reconciler reset + runtime swap so
+        // concurrent `sync_subscriptions` cannot race against the new runtime.
+        let _sync_guard = state.subscriptions.sync.lock().await;
+        *state.subscriptions.reconciler.lock().unwrap() =
+            crate::reconcile::SubscriptionReconciler::new();
+        state.subscriptions.profile_authors.lock().unwrap().clear();
+        state.dedup.profiles.lock().unwrap().clear();
+        let previous = state.nostr();
+        install_runtime(state, runtime, view, provider, backend_keys, config.clone());
+        previous
+    };
     previous.shutdown().await;
     super::spawn_demux(state.clone());
     super::subscriptions::sync_subscriptions(state).await?;

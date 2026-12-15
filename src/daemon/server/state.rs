@@ -91,6 +91,8 @@ pub(super) struct SessionRuntimeState {
     pub(super) extension_delivery:
         Arc<Mutex<super::session_delivery::ActiveExtensionDeliveryRegistry>>,
     pub(super) pty_probe_failures: Mutex<HashMap<(String, u64), u8>>,
+    /// Per-pubkey lock serializing `session_start` reservation and engine spawn.
+    start_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl SessionRuntimeState {
@@ -107,7 +109,20 @@ impl SessionRuntimeState {
                 super::session_delivery::ActiveExtensionDeliveryRegistry::default(),
             )),
             pty_probe_failures: Mutex::new(HashMap::new()),
+            start_locks: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(super) fn start_lock_for(&self, pubkey: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .start_locks
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Arc::clone(
+            locks
+                .entry(pubkey.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        )
     }
 
     pub(super) fn evict_session(&self, pubkey: &str, generation: u64) {
@@ -127,6 +142,16 @@ impl SessionRuntimeState {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .remove(&(pubkey.to_string(), generation));
+        let mut start_locks = self
+            .start_locks
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if start_locks
+            .get(pubkey)
+            .is_some_and(|lock| Arc::strong_count(lock) == 1)
+        {
+            start_locks.remove(pubkey);
+        }
     }
 
     pub(super) fn prune_expired(&self, now: u64) {

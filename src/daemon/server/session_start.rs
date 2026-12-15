@@ -118,6 +118,12 @@ pub(in crate::daemon::server) async fn rpc_session_start(
         )
         .await?;
     }
+    // Serialize per-pubkey start transitions so a spawned harness's own
+    // startup hook cannot race `bootstrap_hosted_session_start` across
+    // `get_session` -> `reserve_generation` -> `spawn_session`.
+    let start_lock = state.runtime.start_lock_for(&pubkey);
+    let _start_guard = start_lock.lock().await;
+
     let existing = state.with_store(|store| store.get_session(&pubkey))?;
     let already_running = existing
         .as_ref()
@@ -179,6 +185,33 @@ pub(in crate::daemon::server) async fn rpc_session_start(
         if let Some(guard) = reservation.as_mut() {
             guard.disarm();
         }
+        let lifecycle_epoch = state
+            .with_store(|store| store.get_session(&pubkey))?
+            .map(|session| session.lifecycle_epoch)
+            .unwrap_or(0);
+        if !channel.is_empty() {
+            effects::schedule_channel_ready(
+                state.clone(),
+                pubkey.clone(),
+                runtime_generation,
+                lifecycle_epoch,
+                ChannelReadyIntent {
+                    channel_h: channel.clone(),
+                    room_parent,
+                    readiness_parent: (!readiness_parent.is_empty()).then_some(readiness_parent),
+                    name: channel_provision_name,
+                    pubkey: pubkey.clone(),
+                },
+            );
+        }
+        joined_channels::schedule_admission(
+            state.clone(),
+            pubkey.clone(),
+            runtime_generation,
+            lifecycle_epoch,
+            &joined,
+            &channel,
+        );
         return Ok(serde_json::json!({ "pubkey": pubkey }));
     }
 
