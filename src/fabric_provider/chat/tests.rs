@@ -114,17 +114,36 @@ async fn a_chat_draft_never_writes_its_own_group_context_row() {
 /// only after Nostr runtime delivers the observed row through the group subscription.
 #[tokio::test]
 async fn publishing_a_chat_seeds_no_local_row() {
-    use crate::state::{TestGroup, TestGroupDelivery};
+    use nostr::prelude::{EventBuilder, FinalizeEvent, Kind, Tag};
+    use std::collections::BTreeSet;
 
     let provider = offline_provider().await;
+    let relay_keys = Keys::generate();
     let keys = Keys::generate();
     let author = keys.public_key().to_hex();
-    provider.with_store(|store| {
-        store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("chan")
-            .metadata("chan", "", "", 1)
-            .admins(vec![author.clone()])
-            .members(vec![author.clone()])]));
-    });
+    provider
+        .view
+        .replace_group_scope(BTreeSet::from(["chan".into()]), BTreeSet::new());
+    provider.view.replace(vec![
+        EventBuilder::new(Kind::Custom(39_000), "")
+            .tags([Tag::custom("d", ["chan"]), Tag::custom("name", ["chan"])])
+            .finalize(&relay_keys)
+            .unwrap(),
+        EventBuilder::new(Kind::Custom(39_001), "")
+            .tags([
+                Tag::custom("d", ["chan"]),
+                Tag::custom("p", [author.as_str(), "admin"]),
+            ])
+            .finalize(&relay_keys)
+            .unwrap(),
+        EventBuilder::new(Kind::Custom(39_002), "")
+            .tags([
+                Tag::custom("d", ["chan"]),
+                Tag::custom("p", [author.as_str()]),
+            ])
+            .finalize(&relay_keys)
+            .unwrap(),
+    ]);
     let error = provider
         .publish_chat_checked(&chat(), &keys)
         .await
@@ -142,16 +161,29 @@ async fn publishing_a_chat_seeds_no_local_row() {
 /// because another acquisition branch is still settling.
 #[tokio::test]
 async fn a_current_member_can_publish_from_the_retained_group_level() {
-    use crate::state::{TestGroup, TestGroupDelivery};
+    use nostr::prelude::{EventBuilder, FinalizeEvent, Kind, Tag};
+    use std::collections::BTreeSet;
 
     let provider = offline_provider().await;
+    let relay_keys = Keys::generate();
     let keys = Keys::generate();
     let author = keys.public_key().to_hex();
-    provider.with_store(|store| {
-        store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("chan")
-            .metadata("chan", "", "", 1)
-            .members(vec![author])]));
-    });
+    provider
+        .view
+        .replace_group_scope(BTreeSet::from(["chan".into()]), BTreeSet::new());
+    provider.view.replace(vec![
+        EventBuilder::new(Kind::Custom(39_000), "")
+            .tags([Tag::custom("d", ["chan"]), Tag::custom("name", ["chan"])])
+            .finalize(&relay_keys)
+            .unwrap(),
+        EventBuilder::new(Kind::Custom(39_002), "")
+            .tags([
+                Tag::custom("d", ["chan"]),
+                Tag::custom("p", [author.as_str()]),
+            ])
+            .finalize(&relay_keys)
+            .unwrap(),
+    ]);
 
     let error = provider
         .publish_chat_checked(&chat(), &keys)
