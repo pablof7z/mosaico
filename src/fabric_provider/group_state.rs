@@ -24,9 +24,15 @@ impl Nip29Provider {
     }
 
     pub(crate) async fn try_fetch_group_parent(&self, group: &str) -> Result<Option<String>> {
-        let snapshot = self.group_snapshot(group).await?;
-        let Some(metadata) = snapshot.metadata else {
-            return Ok(None);
+        let metadata = match self
+            .current_group_snapshot(group)
+            .and_then(|snapshot| snapshot.metadata)
+        {
+            Some(metadata) => metadata,
+            None => match self.relay_group_snapshot(group).await?.metadata {
+                Some(metadata) => metadata,
+                None => return Ok(None),
+            },
         };
         Ok(metadata.tags.iter().find_map(|row| {
             if row.first().map(String::as_str) == Some("parent") {
@@ -67,9 +73,15 @@ impl Nip29Provider {
     }
 
     pub async fn fetch_channel(&self, group: &str) -> Result<Option<crate::state::Channel>> {
-        let snapshot = self.group_snapshot(group).await?;
-        let Some(metadata) = snapshot.metadata else {
-            return Ok(None);
+        let metadata = match self
+            .current_group_snapshot(group)
+            .and_then(|snapshot| snapshot.metadata)
+        {
+            Some(metadata) => metadata,
+            None => match self.relay_group_snapshot(group).await?.metadata {
+                Some(metadata) => metadata,
+                None => return Ok(None),
+            },
         };
         let parent = metadata
             .tags
@@ -80,7 +92,7 @@ impl Nip29Provider {
             .unwrap_or_default();
         let as_of = metadata.as_of.as_secs();
         Ok(Some(crate::state::Channel {
-            channel_h: snapshot.id,
+            channel_h: group.to_string(),
             name: metadata.name.unwrap_or_default(),
             about: metadata.about.unwrap_or_default(),
             parent,

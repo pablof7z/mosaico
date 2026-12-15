@@ -30,19 +30,7 @@ pub(super) fn repair_delivered(
     attempted: &mut BTreeSet<String>,
 ) {
     let backend_pubkey = state.backend_pubkey();
-    let bindings = match state
-        .with_store(|store| crate::workspace::WorkspacePathResolver::new(store).bindings())
-    {
-        Ok(bindings) => bindings
-            .into_iter()
-            .map(|binding| binding.channel_h)
-            .collect::<BTreeSet<_>>(),
-        Err(error) => {
-            tracing::error!(%error, "workspace root repair binding lookup failed");
-            return;
-        }
-    };
-    let roots = roots_needing_workspace_name(snapshots, &backend_pubkey, &bindings, attempted);
+    let roots = roots_needing_workspace_name(snapshots, &backend_pubkey, attempted);
     if roots.is_empty() {
         return;
     }
@@ -65,15 +53,13 @@ pub(super) fn repair_delivered(
     });
 }
 
-/// The delivered roots this backend both manages and must rename.
+/// The delivered roots where the relay explicitly names this backend as an
+/// admin and the root's relay-signed name drifted off its group id.
 ///
-/// "Manages" is either the relay-signed admin grant or a local workspace
-/// binding: a root bound to a directory on this machine is this backend's to
-/// keep named even while the admin record is in flight.
+/// Local `workspace_roots` bindings never authorize relay metadata mutations.
 fn roots_needing_workspace_name(
     snapshots: &[crate::group_snapshot::GroupSnapshot],
     backend_pubkey: &str,
-    bound_roots: &BTreeSet<String>,
     attempted: &BTreeSet<String>,
 ) -> Vec<String> {
     snapshots
@@ -88,11 +74,10 @@ fn roots_needing_workspace_name(
                 .is_none_or(|name| name.trim() != snapshot.id)
         })
         .filter(|snapshot| {
-            bound_roots.contains(&snapshot.id)
-                || snapshot
-                    .admins
-                    .iter()
-                    .any(|admin| admin.pubkey.to_hex() == backend_pubkey)
+            snapshot
+                .admins
+                .iter()
+                .any(|admin| admin.pubkey.to_hex() == backend_pubkey && admin.is_admin())
         })
         .map(|snapshot| snapshot.id.clone())
         .collect::<BTreeSet<_>>()
@@ -137,24 +122,19 @@ mod tests {
     }
 
     #[test]
-    fn only_managed_misnamed_roots_need_repair() {
+    fn only_relay_admin_misnamed_roots_need_repair() {
         let backend = Keys::generate().public_key();
         let remote = Keys::generate().public_key();
         let snapshots = vec![
             snapshot("one", "wrong", None, Some(backend)),
             snapshot("two", "two", None, Some(backend)),
             snapshot("remote", "wrong", None, Some(remote)),
-            snapshot("bound", "also-wrong", None, None),
+            snapshot("unbound-no-admin", "also-wrong", None, None),
             snapshot("child", "wrong", Some("one"), Some(backend)),
         ];
         assert_eq!(
-            roots_needing_workspace_name(
-                &snapshots,
-                &backend.to_hex(),
-                &BTreeSet::from(["bound".to_string()]),
-                &BTreeSet::new(),
-            ),
-            vec!["bound", "one"]
+            roots_needing_workspace_name(&snapshots, &backend.to_hex(), &BTreeSet::new()),
+            vec!["one"]
         );
     }
 
@@ -164,7 +144,6 @@ mod tests {
         assert!(roots_needing_workspace_name(
             &[snapshot("one", "wrong", None, Some(backend))],
             &backend.to_hex(),
-            &BTreeSet::new(),
             &BTreeSet::from(["one".to_string()]),
         )
         .is_empty());
