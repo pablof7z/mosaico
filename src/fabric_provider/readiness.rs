@@ -198,6 +198,33 @@ fn ensure_channel_ready_inner<'a>(
             admins_published_this_attempt = required_admins;
             repaired = true;
         }
+        if group_exists
+            && existing_snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.metadata.as_ref())
+                .is_some_and(|metadata| !metadata.is_closed())
+        {
+            // Recover a half-created group whose `9007 create-group` succeeded
+            // on a prior attempt while `9002 lock-closed` failed. Send only
+            // `closed: true` (omitting `name`/`picture`) so Croissant applies a
+            // patch (`Replace = false`) and preserves existing `about`, custom
+            // `picture`, and other flags.
+            let edit = crate::fabric::nip29::management::MetadataEdit {
+                closed: true,
+                ..Default::default()
+            };
+            if let Err(error) = provider
+                .publish_metadata_edit(ctx.channel, &edit, keys)
+                .await
+            {
+                return attempt::degraded(
+                    provider,
+                    &ctx,
+                    format!("locking open group closed failed: {error:#}"),
+                );
+            }
+            repaired = true;
+        }
 
         // A subgroup is not ready merely because its own metadata and roster are
         // healthy: the parent must reciprocally list it (NIP-29 parent consent).

@@ -14,7 +14,12 @@ pub(super) fn snapshot_ready(
     required_admins: &[String],
 ) -> bool {
     let groups = crate::group_projection::GroupProjection::new(std::slice::from_ref(snapshot));
-    if groups.get_channel(ctx.channel).is_none() {
+    if groups.get_channel(ctx.channel).is_none()
+        || snapshot
+            .metadata
+            .as_ref()
+            .is_none_or(|metadata| !metadata.is_closed())
+    {
         return false;
     }
     let observed_parent = groups

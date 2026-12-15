@@ -127,7 +127,8 @@ pub(crate) enum OwnedSupervisorState {
 
 /// Observe exact supervisor ownership without changing process or metadata
 /// state. A live PID is reported as running only after its command line proves
-/// it owns this endpoint and instance token.
+/// it owns this endpoint and instance token; a live PID owned by a different
+/// command proves the original supervisor exited and the OS recycled its PID.
 pub(crate) fn owned_supervisor_state(endpoint_id: &str) -> Result<OwnedSupervisorState> {
     let Some(metadata) = read_all_metadata()
         .into_iter()
@@ -136,11 +137,16 @@ pub(crate) fn owned_supervisor_state(endpoint_id: &str) -> Result<OwnedSuperviso
         return Ok(OwnedSupervisorState::Missing);
     };
     let pid = i32::try_from(metadata.supervisor_pid).context("supervisor pid overflow")?;
-    if pid <= 1 || !process_running(pid) {
+    if pid <= 1 {
         return Ok(OwnedSupervisorState::Gone);
     }
-    verify_owned_process(pid, endpoint_id, &metadata)?;
-    Ok(OwnedSupervisorState::Running)
+    match process_command(pid)? {
+        None => Ok(OwnedSupervisorState::Gone),
+        Some(command) if command_owns_endpoint(&command, endpoint_id, &metadata.instance_token) => {
+            Ok(OwnedSupervisorState::Running)
+        }
+        Some(_) => Ok(OwnedSupervisorState::Gone),
+    }
 }
 
 /// Terminate only the supervisor whose persisted metadata and live command line
@@ -275,26 +281,26 @@ fn command_owns_endpoint(command: &str, endpoint_id: &str, instance_token: &str)
     if endpoint_id.is_empty() || instance_token.is_empty() {
         return false;
     }
-    let Some(argv) = shlex::split(command.trim()) else {
-        return false;
-    };
-    if argv.get(1).map(String::as_str) != Some("__pty-supervisor") {
+    // `/bin/ps -o command=` prints unescaped argv separated by spaces, so
+    // `shlex::split` fails on legitimate paths with apostrophes (e.g. `Bob's Repo`).
+    let argv: Vec<&str> = command.split_whitespace().collect();
+    if argv.get(1).copied() != Some("__pty-supervisor") {
         return false;
     }
     let supervisor_args = &argv[2..];
     let option_end = supervisor_args
         .iter()
-        .position(|arg| arg == "--")
+        .position(|arg| *arg == "--")
         .unwrap_or(supervisor_args.len());
     let supervisor_options = &supervisor_args[..option_end];
     exact_option(supervisor_options, "--id") == Some(endpoint_id)
         && exact_option(supervisor_options, "--instance-token") == Some(instance_token)
 }
 
-fn exact_option<'a>(argv: &'a [String], option: &str) -> Option<&'a str> {
+fn exact_option<'a>(argv: &[&'a str], option: &str) -> Option<&'a str> {
     argv.windows(2)
         .find(|pair| pair[0] == option)
-        .map(|pair| pair[1].as_str())
+        .map(|pair| pair[1])
 }
 
 fn process_command(pid: i32) -> Result<Option<String>> {

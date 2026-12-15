@@ -11,7 +11,7 @@ fn ready_snapshot(
             .map(|pubkey| ListedSubject::new(*pubkey, Vec::new()))
             .collect::<Vec<_>>()
     };
-    let mut tags = Vec::new();
+    let mut tags = vec![vec!["closed".into()]];
     if !parent.is_empty() {
         tags.push(vec!["parent".into(), parent.into()]);
     }
@@ -89,6 +89,20 @@ fn nip29_snapshot_is_ready_with_additional_relay_admins() {
     let snapshot = ready_snapshot("", &[admin, peer], &[member]);
 
     assert!(local::snapshot_ready(
+        &snapshot,
+        &context(&member.to_hex(), None),
+        &[admin.to_hex()],
+    ));
+}
+
+#[test]
+fn unlocked_nip29_snapshot_is_not_ready() {
+    let admin = nostr::key::Keys::generate().public_key();
+    let member = nostr::key::Keys::generate().public_key();
+    let mut snapshot = ready_snapshot("", &[admin], &[member]);
+    snapshot.metadata.as_mut().unwrap().tags.clear();
+
+    assert!(!local::snapshot_ready(
         &snapshot,
         &context(&member.to_hex(), None),
         &[admin.to_hex()],
