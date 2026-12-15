@@ -15,8 +15,7 @@ description: "Formally model-check Mosaico's multi-daemon shared-relay group aut
 
 ## Coverage & sync commit
 
-- **Sync commit:** `cb30f246` (branch `audit/tier2-lifecycle-and-boundaries`, stacked on PR #866)
-- **Prerequisite note:** `NoForeignAdminEviction` (`AllowExactRevocation = FALSE`) models the target additive-reconciliation contract delivered when PR #863 (removing `admins::Policy::Exact` in `src/fabric_provider/readiness/verify.rs` and `admins.rs`) is combined with PR #866. Prior to PR #863 merging, `readiness/verify.rs` corresponds to `--broken` (`AllowExactRevocation = TRUE`), which violates `NoForeignAdminEviction`.
+- **Sync commit:** `904e64e9` (`master`, with #863, #866, and #868 merged)
 - **Covered code:**
   - `src/fabric_provider/readiness.rs` (`ensure_channel_ready_inner`)
   - `src/fabric_provider/group_state.rs` (`group_snapshot`, `relay_group_snapshot`)

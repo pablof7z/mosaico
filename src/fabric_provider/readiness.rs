@@ -197,6 +197,31 @@ fn ensure_channel_ready_inner<'a>(
             // mutation, and the complete group view owns roster state.
             admins_published_this_attempt = required_admins;
             repaired = true;
+        } else if let Some(metadata) = existing_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.metadata.as_ref())
+            .filter(|metadata| !metadata.is_closed())
+        {
+            // Recover a half-created group whose `9007 create-group` succeeded
+            // on a prior attempt while `9002 lock-closed` failed.
+            let name = metadata
+                .name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .or(ctx.name.filter(|name| !name.trim().is_empty()))
+                .unwrap_or(ctx.channel);
+            let edit = crate::fabric::nip29::lifecycle::group_lock_closed(ctx.channel, name);
+            if let Err(error) = provider
+                .publish_metadata_edit(ctx.channel, &edit, keys)
+                .await
+            {
+                return attempt::degraded(
+                    provider,
+                    &ctx,
+                    format!("locking open group closed failed: {error:#}"),
+                );
+            }
+            repaired = true;
         }
 
         // A subgroup is not ready merely because its own metadata and roster are

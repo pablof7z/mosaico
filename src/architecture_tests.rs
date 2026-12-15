@@ -236,6 +236,25 @@ fn state_authority_guards_prevent_local_db_from_overriding_relay_truth() {
         !publish_gate_prod.contains("with_store"),
         "src/fabric_provider/publish_gate.rs must read Nip29ViewStore directly on the publish hot path instead of locking SQLite Store"
     );
+
+    let readiness_verify =
+        std::fs::read_to_string(manifest_dir.join("src/fabric_provider/readiness/verify.rs"))
+            .expect("read readiness/verify.rs");
+    let readiness_verify_prod = production_portion(&readiness_verify);
+    assert!(
+        !readiness_verify_prod.contains("with_store"),
+        "src/fabric_provider/readiness/verify.rs must read Nip29ViewStore directly instead of locking SQLite Store"
+    );
+
+    let readiness_admins =
+        std::fs::read_to_string(manifest_dir.join("src/fabric_provider/readiness/admins.rs"))
+            .expect("read readiness/admins.rs");
+    let readiness_admins_prod = production_portion(&readiness_admins);
+    assert!(
+        !readiness_admins_prod.contains("remove_members_published")
+            && !readiness_admins_prod.contains("Policy::Exact"),
+        "src/fabric_provider/readiness/admins.rs must remain strictly additive and never revoke relay-reported admins"
+    );
     // Retired relay-cache SQL table absence is enforced by
     // `src/state/schema/tests/relay_state_authority.rs`.
 }

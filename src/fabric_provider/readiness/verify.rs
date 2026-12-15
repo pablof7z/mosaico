@@ -80,11 +80,12 @@ pub(super) async fn ensure_invariants(
         return Ok(granted_admins);
     }
 
-    if provider.with_store(|store| {
-        store
-            .is_channel_member(ctx.channel, ctx.expect_member)
-            .unwrap_or(false)
-    }) {
+    if provider
+        .view
+        .current()
+        .groups()
+        .is_channel_member(ctx.channel, ctx.expect_member)
+    {
         return Ok(granted_admins);
     }
     // A put-user replaces the target's roles. Check the relay before writing
