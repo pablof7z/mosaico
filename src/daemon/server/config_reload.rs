@@ -116,13 +116,20 @@ async fn reload_nostr_runtime(
         .context("starting replacement Nostr runtime")?;
     provider.spawn_view_rebuilder();
 
-    super::group_records::shutdown(state).await;
-    *state.subscriptions.reconciler.lock().unwrap() =
-        crate::reconcile::SubscriptionReconciler::new();
-    state.subscriptions.profile_authors.lock().unwrap().clear();
-    state.dedup.profiles.lock().unwrap().clear();
-    let previous = state.nostr();
-    install_runtime(state, runtime, view, provider, backend_keys, config.clone());
+    let previous = {
+        // Hold `subscriptions.sync` across group-records shutdown, reconciler
+        // reset, and runtime swap so a concurrent `sync_subscriptions` cannot
+        // install `mosaico-group-records` onto the outgoing runtime/view.
+        let _sync_guard = state.subscriptions.sync.lock().await;
+        super::group_records::shutdown(state).await;
+        *state.subscriptions.reconciler.lock().unwrap() =
+            crate::reconcile::SubscriptionReconciler::new();
+        state.subscriptions.profile_authors.lock().unwrap().clear();
+        state.dedup.profiles.lock().unwrap().clear();
+        let previous = state.nostr();
+        install_runtime(state, runtime, view, provider, backend_keys, config.clone());
+        previous
+    };
     previous.shutdown().await;
     super::spawn_demux(state.clone());
     super::subscriptions::sync_subscriptions(state).await?;
