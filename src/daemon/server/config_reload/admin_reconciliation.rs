@@ -37,7 +37,7 @@ pub(in crate::daemon::server) fn reconcile_managed_admins(state: &Arc<DaemonStat
                 continue;
             }
             match provider
-                .reconcile_managed_admins(&target.channel, Some(&target.inherited_admins), &keys)
+                .reconcile_managed_admins(&target.channel, &target.inherited_admins, &keys)
                 .await
             {
                 Ok(true) => tracing::info!(

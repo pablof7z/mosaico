@@ -31,6 +31,8 @@ mod session_kill;
 mod session_lifecycle;
 #[path = "channels/session_rooms.rs"]
 mod session_rooms;
+#[path = "channels/shared_roster.rs"]
+mod shared_roster;
 
 // ── NIP-29 daemon-owned channels ─────────────────────────────────────────────
 

@@ -50,7 +50,6 @@ fn nip29_snapshot_proves_existing_member_ready() {
         &snapshot,
         &context(&member.to_hex(), None),
         &[admin.to_hex()],
-        false,
     ));
 }
 
@@ -65,7 +64,6 @@ fn nip29_snapshot_does_not_prove_missing_member_ready() {
         &snapshot,
         &context(&other.to_hex(), None),
         &[admin.to_hex()],
-        false,
     ));
 }
 
@@ -80,22 +78,20 @@ fn nip29_snapshot_does_not_prove_missing_admin_ready() {
         &snapshot,
         &context(&member.to_hex(), None),
         &[admin.to_hex()],
-        false,
     ));
 }
 
 #[test]
-fn managed_nip29_snapshot_is_not_ready_while_an_obsolete_admin_remains() {
+fn nip29_snapshot_is_ready_with_additional_relay_admins() {
     let admin = nostr::key::Keys::generate().public_key();
-    let obsolete = nostr::key::Keys::generate().public_key();
+    let peer = nostr::key::Keys::generate().public_key();
     let member = nostr::key::Keys::generate().public_key();
-    let snapshot = ready_snapshot("", &[admin, obsolete], &[member]);
+    let snapshot = ready_snapshot("", &[admin, peer], &[member]);
 
-    assert!(!local::snapshot_ready(
+    assert!(local::snapshot_ready(
         &snapshot,
         &context(&member.to_hex(), None),
         &[admin.to_hex()],
-        true,
     ));
 }
 
@@ -109,7 +105,6 @@ fn nip29_subgroup_needs_relay_parent_consent_check() {
         &snapshot,
         &context(&member.to_hex(), Some("parent")),
         &[admin.to_hex()],
-        false,
     ));
 }
 
@@ -186,6 +181,50 @@ fn execution_time_relay_metadata_overrides_captured_parent_hint() {
         .unwrap(),
         Some("relay-parent".into())
     );
+}
+
+#[tokio::test]
+async fn relay_admin_satisfies_membership_when_the_local_view_has_no_roster() {
+    use crate::nostr_runtime::tests::relay::{AckMode, TestRelay};
+    use nostr::prelude::{EventBuilder, FinalizeEvent, Kind, Tag};
+
+    let relay_keys = Keys::generate();
+    let management = Keys::generate();
+    let management_pubkey = management.public_key().to_hex();
+    let peer = Keys::generate().public_key().to_hex();
+    let admins_record = EventBuilder::new(Kind::Custom(39_001), "")
+        .tags([
+            Tag::custom("d", ["room"]),
+            Tag::custom("p", [management_pubkey.as_str(), "admin"]),
+            Tag::custom("p", [peer.as_str(), "admin"]),
+        ])
+        .finalize(&relay_keys)
+        .unwrap();
+    let relay = TestRelay::new(AckMode::Accept, [admins_record]);
+    let runtime =
+        crate::nostr_runtime::tests::runtime(&relay, std::time::Duration::from_millis(500)).await;
+    let provider = Nip29Provider::new(
+        runtime,
+        std::sync::Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default()),
+        std::sync::Arc::new(std::sync::Mutex::new(
+            crate::state::Store::open_memory().unwrap(),
+        )),
+        management.public_key(),
+        None,
+        Vec::new(),
+    );
+
+    let granted = verify::ensure_invariants(
+        &provider,
+        &context(&peer, None),
+        &management_pubkey,
+        &[],
+        &[],
+        &management,
+    )
+    .await
+    .unwrap();
+    assert!(!granted, "a relay-listed admin already has membership");
 }
 
 /// A grant computed from a stale view can be refused by the relay as

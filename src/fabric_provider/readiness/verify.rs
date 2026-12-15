@@ -2,11 +2,6 @@ use super::{admins, ChannelCtx, Nip29Provider};
 use crate::fabric::nip29::readiness::ChannelReadinessError;
 use nostr::key::Keys;
 
-pub(super) struct Outcome {
-    pub(super) repaired: bool,
-    pub(super) degraded: Option<ChannelReadinessError>,
-}
-
 /// Complete the known initial roster after Nostr runtime reports terminal success for a
 /// create+lock operation. The relay makes the creator an administrator, so the
 /// remaining desired administrators and optional member can be expressed as
@@ -71,73 +66,53 @@ pub(super) async fn ensure_invariants(
     parent_admins: &[String],
     admins_published_this_attempt: &[String],
     keys: &Keys,
-) -> Outcome {
-    let mut repaired = false;
+) -> Result<bool, ChannelReadinessError> {
     let required_admins = required_admins(provider, mgmt_pubkey, parent_admins);
-    let policy =
-        if provider.with_store(|store| store.is_managed_channel(ctx.channel).unwrap_or(false)) {
-            admins::Policy::Exact
-        } else {
-            admins::Policy::Additive
-        };
-    let applied = match admins::apply(
+    let granted_admins = admins::grant_missing(
         provider,
         ctx.channel,
         &required_admins,
-        policy,
         admins_published_this_attempt,
         keys,
     )
-    .await
-    {
-        Ok(applied) => applied,
-        Err(error) => {
-            return Outcome {
-                repaired,
-                degraded: Some(error),
-            };
-        }
-    };
-    repaired |= applied.changed;
-    if ctx.expect_member.is_empty() {
-        return Outcome {
-            repaired,
-            degraded: None,
-        };
+    .await?;
+    if ctx.expect_member.is_empty() || required_admins.iter().any(|key| key == ctx.expect_member) {
+        return Ok(granted_admins);
     }
 
-    let expect_already_admin = mgmt_pubkey == ctx.expect_member
-        || provider
-            .whitelisted_pubkeys
-            .iter()
-            .any(|pk| pk == ctx.expect_member)
-        || parent_admins.iter().any(|pk| pk == ctx.expect_member);
-    let expect_removed_as_admin = applied.removed.iter().any(|pk| pk == ctx.expect_member);
-    let expect_listed = !expect_removed_as_admin
-        && provider.with_store(|s| {
-            s.is_channel_member(ctx.channel, ctx.expect_member)
-                .unwrap_or(false)
-        });
-    if !expect_already_admin && !expect_listed {
-        match admins::published(
-            provider
-                .grant_member_published(ctx.channel, ctx.expect_member, keys)
-                .await,
-            format!("member grant for {} in {}", ctx.expect_member, ctx.channel),
-        ) {
-            Ok(()) => repaired = true,
-            Err(error) => {
-                return Outcome {
-                    repaired,
-                    degraded: Some(error),
-                };
-            }
-        }
+    if provider.with_store(|store| {
+        store
+            .is_channel_member(ctx.channel, ctx.expect_member)
+            .unwrap_or(false)
+    }) {
+        return Ok(granted_admins);
     }
-    Outcome {
-        repaired,
-        degraded: None,
+    // A put-user replaces the target's roles. Check the relay before writing
+    // a plain membership grant when the runtime view has no entry.
+    let snapshot = provider
+        .relay_group_snapshot(ctx.channel)
+        .await
+        .map_err(|error| {
+            ChannelReadinessError::reason(format!("reading membership failed: {error:#}"))
+        })?;
+    let groups = crate::group_projection::GroupProjection::new(std::slice::from_ref(&snapshot));
+    if groups.is_channel_member(ctx.channel, ctx.expect_member) {
+        return Ok(granted_admins);
     }
+
+    let outcome = provider
+        .grant_member_published(ctx.channel, ctx.expect_member, keys)
+        .await;
+    admins::confirmed_or_published(
+        provider,
+        ctx.channel,
+        &[ctx.expect_member.to_string()],
+        "member",
+        outcome,
+        format!("member grant for {} in {}", ctx.expect_member, ctx.channel),
+    )
+    .await?;
+    Ok(true)
 }
 
 pub(super) fn required_admins(
