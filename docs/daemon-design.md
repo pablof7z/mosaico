@@ -58,9 +58,13 @@ Durable session rows contain execution continuity—not relay state—including:
 
 Starting or re-adopting a session reopens the product demands implied by local
 coverage. Channel readiness verifies the current relay-derived group view and,
-when authorized, publishes the minimum required NIP-29 management operations
-with the backend key. The local route is committed only after the corresponding
-management operation receives a positive relay acknowledgement.
+when authorized, grants required roles missing from the shared roster. Startup
+and configuration reload also grant missing administrator roles for locally
+tracked channels. A workspace binding or child intent selects channels for
+local management, while the relay's group records define the shared roster.
+Additional relay-reported administrators satisfy the readiness check and keep
+their roles through reconciliation. The local route is committed only after
+the corresponding management operation receives a positive relay acknowledgement.
 
 Stopping a session ends local execution but does not silently rewrite relay
 membership. Explicit leave/revocation paths own member removal. Their local

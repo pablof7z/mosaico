@@ -96,7 +96,7 @@ fn ensure_channel_ready_inner<'a>(
         if is_ready {
             return ChannelGate::Ready;
         }
-        if local::is_ready(provider, &ctx).await {
+        if local::is_ready(provider, &ctx) {
             provider
                 .readiness
                 .mark_ready(ctx.channel, ctx.expect_member);
@@ -271,7 +271,7 @@ fn ensure_channel_ready_inner<'a>(
             }
         }
 
-        let invariant = verify::ensure_invariants(
+        match verify::ensure_invariants(
             provider,
             &ctx,
             &mgmt_pubkey,
@@ -279,11 +279,11 @@ fn ensure_channel_ready_inner<'a>(
             &admins_published_this_attempt,
             keys,
         )
-        .await;
-        if let Some(error) = invariant.degraded {
-            return attempt::degraded_error(provider, &ctx, error);
+        .await
+        {
+            Ok(granted) => repaired |= granted,
+            Err(error) => return attempt::degraded_error(provider, &ctx, error),
         }
-        repaired |= invariant.repaired;
 
         provider
             .readiness
