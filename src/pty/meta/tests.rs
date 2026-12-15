@@ -52,6 +52,11 @@ fn ownership_requires_exact_endpoint_and_instance_token_arguments() {
         "grok-123-456",
         "token-2"
     ));
+    assert!(command_owns_endpoint(
+        "/opt/mosaico __pty-supervisor --id grok-123-456 --instance-token token-2 --cwd /Users/bob/Bob's Repo -- echo",
+        "grok-123-456",
+        "token-2"
+    ));
 }
 
 #[test]

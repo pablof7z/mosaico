@@ -71,16 +71,17 @@ async fn reconcile_pty(state: &Arc<DaemonState>, session: &Session, pty_id: &str
             }
         }
         Err(error) => match crate::pty::owned_supervisor_state(pty_id) {
-            // A provably owned live supervisor is never killed on probe failure,
-            // even if `session.child_pid` was cleared.
-            Ok(crate::pty::OwnedSupervisorState::Running) => {
+            // A provably owned live supervisor or an uncertain ownership check
+            // (e.g. transient `/bin/ps` error) is retained unavailable rather
+            // than stopped as crashed, matching `unreachable_pty::reconcile`.
+            Ok(crate::pty::OwnedSupervisorState::Running) | Err(_) => {
                 handle_live_probe_failure(state, session, pty_id, error).await;
             }
             Ok(crate::pty::OwnedSupervisorState::Gone) => {
                 tracing::warn!(pubkey = %session.pubkey, %error, "PTY supervisor is gone");
                 let _ = super::stop_generation(state, session, StopReason::Crash, now_secs()).await;
             }
-            Ok(crate::pty::OwnedSupervisorState::Missing) | Err(_) => {
+            Ok(crate::pty::OwnedSupervisorState::Missing) => {
                 if session
                     .child_pid
                     .is_some_and(super::super::engine_lifecycle::pid_alive)

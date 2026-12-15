@@ -281,26 +281,26 @@ fn command_owns_endpoint(command: &str, endpoint_id: &str, instance_token: &str)
     if endpoint_id.is_empty() || instance_token.is_empty() {
         return false;
     }
-    let Some(argv) = shlex::split(command.trim()) else {
-        return false;
-    };
-    if argv.get(1).map(String::as_str) != Some("__pty-supervisor") {
+    // `/bin/ps -o command=` prints unescaped argv separated by spaces, so
+    // `shlex::split` fails on legitimate paths with apostrophes (e.g. `Bob's Repo`).
+    let argv: Vec<&str> = command.split_whitespace().collect();
+    if argv.get(1).copied() != Some("__pty-supervisor") {
         return false;
     }
     let supervisor_args = &argv[2..];
     let option_end = supervisor_args
         .iter()
-        .position(|arg| arg == "--")
+        .position(|arg| *arg == "--")
         .unwrap_or(supervisor_args.len());
     let supervisor_options = &supervisor_args[..option_end];
     exact_option(supervisor_options, "--id") == Some(endpoint_id)
         && exact_option(supervisor_options, "--instance-token") == Some(instance_token)
 }
 
-fn exact_option<'a>(argv: &'a [String], option: &str) -> Option<&'a str> {
+fn exact_option<'a>(argv: &[&'a str], option: &str) -> Option<&'a str> {
     argv.windows(2)
         .find(|pair| pair[0] == option)
-        .map(|pair| pair[1].as_str())
+        .map(|pair| pair[1])
 }
 
 fn process_command(pid: i32) -> Result<Option<String>> {
