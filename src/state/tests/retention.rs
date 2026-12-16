@@ -8,40 +8,6 @@ fn count_rows(s: &Store, table: &str) -> i64 {
 }
 
 #[test]
-fn newer_schema_version_fails_loudly() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.db");
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 999u32).unwrap();
-    drop(conn);
-
-    let err = match Store::open(&path) {
-        Ok(_) => panic!("newer schema must fail"),
-        Err(e) => e,
-    };
-
-    assert!(err.to_string().contains("schema version 999"));
-    assert!(err.to_string().contains("newer than this binary"));
-}
-
-#[test]
-fn unstamped_existing_schema_fails_loudly() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.db");
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute("CREATE TABLE legacy_state (id INTEGER)", [])
-        .unwrap();
-    drop(conn);
-
-    let err = match Store::open(&path) {
-        Ok(_) => panic!("unstamped existing schema must fail"),
-        Err(e) => e,
-    };
-
-    assert!(err.to_string().contains("no schema version stamp"));
-}
-
-#[test]
 fn retention_prune_preserves_pending_inbox() {
     let s = Store::open_memory().unwrap();
     s.reserve_hook_session_for_test(&reg("claude-code", "x", "h1"))

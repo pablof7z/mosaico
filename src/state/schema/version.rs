@@ -2,26 +2,21 @@ use anyhow::{Context, Result};
 use rusqlite::Connection;
 use std::fmt;
 
-pub(super) const SCHEMA_VERSION: u32 = 29;
+pub(super) const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SchemaMismatch {
+pub(in crate::state) enum SchemaMismatch {
     Unstamped,
-    Older { found: u32, expected: u32 },
-    Newer { found: u32, expected: u32 },
+    VersionMismatch { found: u32, expected: u32 },
 }
 
 impl fmt::Display for SchemaMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unstamped => write!(f, "existing state.db has no schema version stamp"),
-            Self::Older { found, expected } => write!(
+            Self::VersionMismatch { found, expected } => write!(
                 f,
-                "schema version {found} does not match this binary's version {expected} (no in-place migrations)"
-            ),
-            Self::Newer { found, expected } => write!(
-                f,
-                "schema version {found} is newer than this binary's version {expected}"
+                "schema version {found} does not match expected version {expected}"
             ),
         }
     }
@@ -56,14 +51,8 @@ pub(super) fn inspect(conn: &Connection) -> Result<Option<SchemaMismatch>> {
     if version == 0 {
         return Ok(Some(SchemaMismatch::Unstamped));
     }
-    if version < SCHEMA_VERSION {
-        return Ok(Some(SchemaMismatch::Older {
-            found: version,
-            expected: SCHEMA_VERSION,
-        }));
-    }
-    if version > SCHEMA_VERSION {
-        return Ok(Some(SchemaMismatch::Newer {
+    if version != SCHEMA_VERSION {
+        return Ok(Some(SchemaMismatch::VersionMismatch {
             found: version,
             expected: SCHEMA_VERSION,
         }));

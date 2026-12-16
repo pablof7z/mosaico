@@ -6,7 +6,7 @@ use super::protocol::{
     DAEMON_HANDSHAKE_IO_TIMEOUT, DAEMON_STARTUP_TIMEOUT,
 };
 use super::spawn::spawn_detached_daemon;
-use super::{lock_path, log_path, poll_spawned_child, socket_path, store_path, SpawnedChildStatus};
+use super::{lock_path, log_path, poll_spawned_child, socket_path, SpawnedChildStatus};
 use crate::config;
 use anyhow::{bail, Context, Result};
 use std::io::{BufRead, BufReader, Write};
@@ -22,17 +22,17 @@ enum ProbeStatus {
 /// Ensure a daemon is listening and answering handshakes within a single
 /// [`DAEMON_STARTUP_TIMEOUT`] budget.
 ///
-/// Under `daemon.lock`: re-checks the socket, confirms any incompatible schema
-/// reset, reclaims a stale socket, spawns a detached daemon, and polls until
-/// the handshake succeeds. Distinguishes a daemon still starting up from a live
-/// daemon that has bound its socket but is not answering handshakes.
+/// Under `daemon.lock`: re-checks the socket, reclaims a stale socket, spawns
+/// a detached daemon, and polls until the handshake succeeds. Distinguishes a
+/// daemon still starting up from a live daemon that has bound its socket but is
+/// not answering handshakes.
 pub(crate) fn ensure_daemon_running() -> Result<()> {
     config::ensure_dir(&config::mosaico_home())?;
 
     let mut noted_wait = false;
     let mut noted_ready = false;
     let mut spawned_child: Option<std::process::Child> = None;
-    let mut deadline = Instant::now() + DAEMON_STARTUP_TIMEOUT;
+    let deadline = Instant::now() + DAEMON_STARTUP_TIMEOUT;
 
     while Instant::now() < deadline {
         match probe_handshake() {
@@ -52,7 +52,6 @@ pub(crate) fn ensure_daemon_running() -> Result<()> {
                 noted_ready = true;
             }
         } else if let Some(lock) = StartupLock::try_acquire()? {
-            crate::state::confirm_reset_if_incompatible(&store_path())?;
             eprintln!("[mosaico] starting daemon...");
             let sock = socket_path();
             if sock.exists() {
@@ -61,9 +60,6 @@ pub(crate) fn ensure_daemon_running() -> Result<()> {
             spawned_child = Some(spawn_detached_daemon()?);
             // Lock is released on drop; the daemon re-acquires it at startup.
             drop(lock);
-            // Interactive schema-reset confirmation can take longer than the
-            // startup timeout; give the newly spawned daemon a fresh budget.
-            deadline = Instant::now() + DAEMON_STARTUP_TIMEOUT;
         } else if !noted_wait {
             if socket_path().exists() {
                 eprintln!("[mosaico] daemon is running but not answering handshakes; waiting...");

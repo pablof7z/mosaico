@@ -41,7 +41,6 @@ async fn run_with_lock(
     tracing::info!(socket = %socket_path().display(), "daemon listening");
     let (cfg, backend_keys) = backend_identity::load_backend()?;
     let db_path = store_path();
-    crate::state::confirm_reset_if_incompatible(&db_path)?;
     let mut store = Store::open(&db_path)?;
     reconcile::leftover_startup_state(&store)?;
     let nostr = Arc::new(nostr_open::open(&cfg)?);
