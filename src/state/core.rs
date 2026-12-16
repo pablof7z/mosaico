@@ -1,6 +1,10 @@
 use super::{schema, *};
 use rusqlite::types::ValueRef;
+use rusqlite::ErrorCode;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -8,18 +12,22 @@ impl Store {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating parent dir for {}", path.display()))?;
         }
-        let mut conn = open_configured_connection(path)?;
-        if let Some(mismatch) = schema::inspect_mismatch(&conn)? {
-            drop(conn);
-            schema::wipe_db_files(path)?;
-            tracing::warn!(
-                path = %path.display(),
-                reason = %mismatch,
-                "deleted incompatible state.db; recreating fresh schema"
-            );
-            conn = open_configured_connection(path)?;
-        }
-        schema::initialize(&conn)?;
+        let path_lock = open_lock_for_path(path);
+        let _guard = path_lock.lock().unwrap_or_else(|e| e.into_inner());
+
+        let mut conn = match try_open_and_validate(path)? {
+            Ok(conn) => conn,
+            Err(reason) => {
+                schema::wipe_db_files(path)?;
+                tracing::warn!(
+                    path = %path.display(),
+                    reason = %reason,
+                    "deleted incompatible state.db; recreating fresh schema"
+                );
+                open_configured_connection(path)?
+            }
+        };
+        schema::initialize(&mut conn)?;
         Ok(Self {
             conn,
             nip29_view: None,
@@ -29,8 +37,8 @@ impl Store {
     }
 
     pub fn open_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
-        schema::initialize(&conn)?;
+        let mut conn = Connection::open_in_memory()?;
+        schema::initialize(&mut conn)?;
         Ok(Self {
             conn,
             nip29_view: None,
@@ -190,6 +198,73 @@ impl Store {
             .with_context(|| format!("reading lookup rows for application table `{table}`"))?;
         Ok(Some(rows))
     }
+}
+
+fn open_lock_for_path(path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => std::fs::canonicalize(parent)
+            .map(|dir| dir.join(name))
+            .unwrap_or_else(|_| path.to_path_buf()),
+        _ => path.to_path_buf(),
+    };
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
+fn try_open_and_validate(path: &Path) -> Result<std::result::Result<Connection, String>> {
+    let conn = match open_configured_connection(path) {
+        Ok(conn) => conn,
+        Err(err) if is_resettable_sqlite_error(&err) => return Ok(Err(format!("{err:#}"))),
+        Err(err) => return Err(err),
+    };
+    match quick_check(&conn) {
+        Ok(ok) if ok.eq_ignore_ascii_case("ok") => {}
+        Ok(problem) => return Ok(Err(format!("integrity check failed: {problem}"))),
+        Err(err) if is_resettable_sqlite_error(&err) => return Ok(Err(format!("{err:#}"))),
+        Err(err) => return Err(err),
+    }
+    match schema::inspect_mismatch(&conn) {
+        Ok(None) => Ok(Ok(conn)),
+        Ok(Some(mismatch)) => Ok(Err(mismatch.to_string())),
+        Err(err) if is_resettable_sqlite_error(&err) => Ok(Err(format!("{err:#}"))),
+        Err(err) => Err(err),
+    }
+}
+
+fn quick_check(conn: &Connection) -> Result<String> {
+    conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0))
+        .context("running PRAGMA quick_check")
+}
+
+fn is_resettable_sqlite_error(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(|e| e.sqlite_error_code())
+            .is_some_and(|code| {
+                matches!(
+                    code,
+                    ErrorCode::NotADatabase
+                        | ErrorCode::DatabaseCorrupt
+                        | ErrorCode::ReadOnly
+                        | ErrorCode::CannotOpen
+                        | ErrorCode::SystemIoFailure
+                        | ErrorCode::Unknown
+                )
+            })
+            || cause
+                .downcast_ref::<rusqlite::Error>()
+                .and_then(|e| match e {
+                    rusqlite::Error::SqliteFailure(ffi, _) => Some(ffi.extended_code & 0xff),
+                    _ => None,
+                })
+                .is_some_and(|raw| raw == rusqlite::ffi::SQLITE_PROTOCOL)
+    })
 }
 
 fn open_configured_connection(path: &Path) -> Result<Connection> {

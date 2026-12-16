@@ -10,10 +10,12 @@ Mosaico maintains a single canonical SQLite schema (`PRAGMA user_version = 1`)
 with no incremental migrations and no backwards compatibility.
 
 When `Store::open` encounters an existing `state.db` whose `user_version` does
-not match `1` (older, newer, or unstamped with existing user tables), it logs a
+not match `1`, whose `sqlite_master` objects drift from the canonical v1 DDL
+(including historical v1 databases, missing columns, or forbidden relay tables),
+or whose database or sidecar files are unreadable or corrupted, it logs a
 warning, deletes `state.db` along with its SQLite sidecars (`-wal`, `-shm`,
-`-journal`), and recreates a fresh version-1 database. A matching version-1
-database opens in place and preserves its data.
+`-journal`), and recreates a fresh version-1 database. A matching, healthy
+version-1 database opens in place and preserves its data.
 
 ## Local tables
 
