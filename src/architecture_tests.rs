@@ -268,8 +268,8 @@ fn state_schema_doc_matches_code_schema_version() {
         .lines()
         .find_map(|line| {
             let trimmed = line.trim();
-            let rest = trimmed.strip_prefix("pub(super) const SCHEMA_VERSION: u32 = ")?;
-            rest.strip_suffix(';')?.trim().parse::<u32>().ok()
+            let rest = trimmed.strip_prefix("pub(super) const SCHEMA_VERSION: i32 = ")?;
+            rest.strip_suffix(';')?.trim().parse::<i32>().ok()
         })
         .expect("parse SCHEMA_VERSION from src/state/schema/version.rs");
     let doc = std::fs::read_to_string(manifest_dir.join("docs/state-schema.md"))

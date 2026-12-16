@@ -4,7 +4,7 @@
 Nostr. The complete decoded NIP-29 view is the sole authority for current groups,
 profiles, statuses, events, messages, recipients, and reactions.
 
-## Single schema version (`1`) and auto-reset
+## Current schema: 1
 
 Mosaico maintains a single canonical SQLite schema (`PRAGMA user_version = 1`)
 with no incremental migrations and no backwards compatibility.
