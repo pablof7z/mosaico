@@ -1,6 +1,8 @@
 use crate::daemon_harness::*;
 use mosaico::{daemon::client::Client, state::Store};
 use std::time::Duration;
+#[path = "messaging/dispatch.rs"]
+mod dispatch;
 #[path = "messaging/explicit_destination.rs"]
 mod explicit_destination;
 #[path = "messaging/inbox_rows.rs"]

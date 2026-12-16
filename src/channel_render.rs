@@ -102,8 +102,18 @@ pub(crate) fn format_dispatch_result(result: &Value) -> String {
     let message_id =
         crate::idref::event_short_id(result["message_event_id"].as_str().unwrap_or("?"));
     let workspace = result["workspace"].as_str().unwrap_or("?");
-    let route = result["route_channel"].as_str().unwrap_or("?");
-    format!("dispatched {dispatch_id} in {workspace} via {route}; message {message_id}")
+    let route = result["channel"]
+        .as_str()
+        .or_else(|| result["route_channel"].as_str())
+        .unwrap_or("?");
+    match result["handle"].as_str().filter(|h| !h.is_empty()) {
+        Some(handle) => format!(
+            "dispatched @{handle} ({dispatch_id}) in {workspace} via {route}; message {message_id}"
+        ),
+        None => {
+            format!("dispatched {dispatch_id} in {workspace} via {route}; message {message_id}")
+        }
+    }
 }
 
 pub(crate) fn format_react_result(result: &Value) -> String {

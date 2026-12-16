@@ -69,7 +69,7 @@ impl Nip29Provider {
     /// Overall acquisition may still be incomplete while the current snapshot
     /// positively names this signer. Incomplete state cannot prove absence or
     /// a complete roster, but it does not invalidate a present member row.
-    pub(super) async fn verify_publish_scope(
+    pub(crate) async fn verify_publish_scope(
         &self,
         channel: &str,
         signer: &str,

@@ -8,7 +8,6 @@
 use crate::fabric::nip29::wire::{kind, KIND_CHAT, KIND_STATUS};
 use anyhow::Result;
 use nostr::event::{Event, EventBuilder, Tag};
-#[cfg(test)]
 use nostr::key::Keys;
 
 pub const MOSAICO_OP_SESSION_DISPATCH: &str = "session.dispatch.v1";
@@ -37,11 +36,15 @@ pub fn build_session_dispatch_event(
     prose: &str,
 ) -> Result<EventBuilder> {
     let _ = route_channel;
+    let nonce = Keys::generate().public_key().to_hex();
     let mut tags = vec![
         tag(&["mosaico-op", MOSAICO_OP_SESSION_DISPATCH])?,
         tag(&["p", &target.backend_pubkey])?,
         tag(&["dispatch", &target.backend_pubkey, &target.slug])?,
         tag(&["workspace", &target.workspace])?,
+        // Give every dispatch call a unique event ID even when the same caller
+        // dispatches the same target twice within one wall-clock second.
+        tag(&["dispatch-nonce", &nonce[..16]])?,
     ];
     for channel in &target.channels {
         tags.push(tag(&["channel", channel])?);
@@ -177,5 +180,31 @@ mod tests {
     fn dispatch_ack_ref_reads_status_e_tag() {
         let ev = sign(EventBuilder::new(kind(KIND_STATUS), "").tags([tag(&["e", "abc"]).unwrap()]));
         assert_eq!(dispatch_ack_ref(&ev), Some("abc"));
+    }
+
+    #[test]
+    fn repeated_same_second_dispatches_produce_distinct_event_ids() {
+        use nostr::event::FinalizeEvent;
+
+        let caller = Keys::generate();
+        let target = DispatchTarget {
+            backend_pubkey: "backendpk".into(),
+            slug: "agy".into(),
+            workspace: "household".into(),
+            channels: vec!["household".into()],
+        };
+        let ts = nostr::types::Timestamp::from(1_800_000_000);
+        let first = build_session_dispatch_event("household", &target, "same prose")
+            .unwrap()
+            .custom_created_at(ts)
+            .finalize(&caller)
+            .unwrap();
+        let second = build_session_dispatch_event("household", &target, "same prose")
+            .unwrap()
+            .custom_created_at(ts)
+            .finalize(&caller)
+            .unwrap();
+
+        assert_ne!(first.id, second.id);
     }
 }
