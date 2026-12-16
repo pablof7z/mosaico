@@ -29,13 +29,8 @@ pub(in crate::cli) async fn attach_or_resume(
     let handle = response["handle"]
         .as_str()
         .context("pty_launch_existing did not return the agent handle")?;
-    if action == "not-resumable" {
-        bail!("{handle} has no live terminal and its harness cannot be resumed");
-    }
-    if action == "already-running" {
-        bail!(
-            "{handle} is already running without an attachable PTY; open `mosaico` for explicit takeover"
-        );
+    if let Some(message) = existing_launch_error(action, handle) {
+        bail!("{message}");
     }
     let pty_id = response["pty_id"]
         .as_str()
@@ -52,13 +47,28 @@ pub(in crate::cli) async fn attach_or_resume(
     Ok(true)
 }
 
+fn existing_launch_error(action: &str, handle: &str) -> Option<String> {
+    match action {
+        "missing-resume-token" => {
+            Some(format!("{handle} has no live terminal and no recorded resume token"))
+        }
+        "not-resumable" => {
+            Some(format!("{handle} has no live terminal and its harness cannot be resumed"))
+        }
+        "already-running" => Some(format!(
+            "{handle} is already running without an attachable PTY; open `mosaico` for explicit takeover"
+        )),
+        _ => None,
+    }
+}
+
 fn can_select_existing_session(request: &super::args::LaunchRequest) -> bool {
     request.channel.is_none() && request.session_name.is_none() && request.prompt.is_none()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::can_select_existing_session;
+    use super::{can_select_existing_session, existing_launch_error};
     use crate::cli::launch_cli::args::LaunchRequest;
 
     fn request() -> LaunchRequest {
@@ -82,5 +92,18 @@ mod tests {
         let mut named = request();
         named.session_name = Some("hi".into());
         assert!(!can_select_existing_session(&named));
+    }
+
+    #[test]
+    fn missing_resume_token_is_distinct_from_non_resumable_harness() {
+        assert_eq!(
+            existing_launch_error("missing-resume-token", "indigo-codex").as_deref(),
+            Some("indigo-codex has no live terminal and no recorded resume token")
+        );
+        assert_eq!(
+            existing_launch_error("not-resumable", "legacy-bot").as_deref(),
+            Some("legacy-bot has no live terminal and its harness cannot be resumed")
+        );
+        assert!(existing_launch_error("resumed", "indigo-codex").is_none());
     }
 }

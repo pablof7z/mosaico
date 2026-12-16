@@ -40,7 +40,7 @@ pub(in crate::daemon::server) async fn rpc_pty_launch_existing(
 
     let Some(resume_id) = super::resume_token_for(state, &rec) else {
         return Ok(serde_json::json!({
-            "action": "not-resumable",
+            "action": missing_token_action(&rec.observed_harness),
             "handle": handle,
         }));
     };
@@ -59,6 +59,15 @@ pub(in crate::daemon::server) async fn rpc_pty_launch_existing(
         "pty_id": pty_id,
         "handle": handle,
     }))
+}
+
+pub(super) fn missing_token_action(observed_harness: &str) -> &'static str {
+    let harness = crate::session::Harness::from_str(observed_harness);
+    if crate::harness::driver::supports_pty_resume(harness) {
+        "missing-resume-token"
+    } else {
+        "not-resumable"
+    }
 }
 
 fn ensure_no_launch_args(extra_args: &[String], handle: &str) -> Result<()> {

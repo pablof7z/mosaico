@@ -16,7 +16,7 @@ fn isolated_home() -> (tempfile::TempDir, std::path::PathBuf, EnvGuard) {
 }
 
 #[test]
-fn interactive_launch_uses_pty_without_implicit_args() {
+fn interactive_launch_uses_pty_with_codex_no_daemon() {
     let (_root, _home, _env) = isolated_home();
     let source = resolve_harness_source(
         crate::session::Harness::Codex,
@@ -25,7 +25,7 @@ fn interactive_launch_uses_pty_without_implicit_args() {
         LaunchIntent::Interactive,
     )
     .unwrap();
-    assert_eq!(source.command, ["codex"]);
+    assert_eq!(source.command, ["codex", "--no-daemon"]);
     assert_eq!(
         source.transport.kind(),
         crate::session_host::transport::TransportKind::Pty
@@ -50,7 +50,7 @@ fn one_harness_and_preset_realize_per_launch_transport() {
         LaunchIntent::Interactive,
     )
     .unwrap();
-    assert_eq!(interactive.command, ["codex", "--yolo"]);
+    assert_eq!(interactive.command, ["codex", "--no-daemon", "--yolo"]);
 
     let managed = resolve_harness_source(
         crate::session::Harness::Codex,
@@ -182,5 +182,5 @@ fn existing_sessions_keep_their_harness_when_the_role_is_rebound() {
     )
     .unwrap();
     assert_eq!(source.harness, crate::session::Harness::Codex);
-    assert_eq!(source.command, ["codex"]);
+    assert_eq!(source.command, ["codex", "--no-daemon"]);
 }

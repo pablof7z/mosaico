@@ -26,7 +26,7 @@ fn every_canonical_harness_has_a_driver() {
 }
 
 #[test]
-fn default_launch_has_no_implicit_args() {
+fn codex_pty_default_launch_disables_shared_daemon() {
     let resolved = resolve_with(
         &PresetsConfig::default(),
         Harness::Codex,
@@ -36,7 +36,7 @@ fn default_launch_has_no_implicit_args() {
         scratch().path(),
     )
     .unwrap();
-    assert_eq!(resolved.base_argv, ["codex"]);
+    assert_eq!(resolved.base_argv, ["codex", "--no-daemon"]);
     assert_eq!(resolved.preset, None);
 }
 
@@ -55,8 +55,15 @@ fn selected_preset_applies_only_selected_transport_args() {
         scratch().path(),
     )
     .unwrap();
-    assert_eq!(resolved.base_argv, ["codex", "--yolo"]);
+    assert_eq!(resolved.base_argv, ["codex", "--no-daemon", "--yolo"]);
     assert_eq!(resolved.preset.as_deref(), Some("unrestricted"));
+}
+
+#[test]
+fn pty_resume_capability_matches_driver_table() {
+    assert!(driver::supports_pty_resume(Harness::Codex));
+    assert!(driver::supports_pty_resume(Harness::ClaudeCode));
+    assert!(!driver::supports_pty_resume(Harness::Unknown));
 }
 
 #[test]

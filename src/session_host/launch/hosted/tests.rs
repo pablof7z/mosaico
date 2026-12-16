@@ -171,9 +171,9 @@ fn goose_resume_appends_both_required_flags() {
 }
 
 #[test]
-fn codex_resume_inserts_the_subcommand_before_preset_args() {
+fn codex_resume_inserts_the_subcommand_before_no_daemon_and_preset_args() {
     let (command, _) = prepare(
-        &["codex", "--profile", "writer"],
+        &["codex", "--no-daemon", "--profile", "writer"],
         ResumeMechanism::Subcommand("resume"),
         ConversationOpen::Resume {
             native_id: "019f7f5c-575d-7640-958d-e7428d4d77b0",
@@ -187,6 +187,7 @@ fn codex_resume_inserts_the_subcommand_before_preset_args() {
             "codex",
             "resume",
             "019f7f5c-575d-7640-958d-e7428d4d77b0",
+            "--no-daemon",
             "--profile",
             "writer",
             "--yolo",

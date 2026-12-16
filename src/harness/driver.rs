@@ -135,7 +135,10 @@ static DRIVERS: &[HarnessDriver] = &[
     HarnessDriver {
         harness: Harness::Codex,
         transport: Transport::Pty,
-        base_argv: &["codex"],
+        // Keep hosted PTY sessions out of Codex's shared background
+        // app-server-daemon so hooks inherit MOSAICO_* env anchors and record
+        // native_resume on the hosted session instead of spawning a duplicate.
+        base_argv: &["codex", "--no-daemon"],
         base_env: &[],
         resume: ResumeMechanism::Subcommand("resume"),
         steer: SteerPrimitive::PtyPaste,
@@ -288,6 +291,12 @@ pub fn lookup(harness: Harness, transport: Transport) -> Option<&'static Harness
     DRIVERS
         .iter()
         .find(|d| d.harness == harness && d.transport == transport)
+}
+
+/// Whether `harness` has an interactive PTY driver that supports native resume.
+pub fn supports_pty_resume(harness: Harness) -> bool {
+    lookup(harness, Transport::Pty)
+        .is_some_and(|driver| !matches!(driver.resume, ResumeMechanism::None))
 }
 
 /// All rows (for enumeration/tests).
