@@ -83,6 +83,7 @@ helper-import-check:
 structure-check:
     bash scripts/check_integration_helpers.sh
     bash scripts/check_hosted_open_seam.sh
+    bash scripts/check_planning_hygiene.sh
 
 vocabulary-check:
     bash scripts/check_obsolete_nostr_architecture.sh
