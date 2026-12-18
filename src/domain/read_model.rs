@@ -71,6 +71,8 @@ pub struct Message {
     pub body: String,
     pub created_at: u64,
     pub attachment_dir: String,
+    pub questions: Vec<nip29_questions::Question>,
+    pub answer: Option<nip29_questions::AnswerContribution>,
 }
 
 /// One observed `p`-tag recipient on a kind:9 message.

@@ -183,6 +183,8 @@ pub(super) fn message_rows(bundle: &MsgBundle, cursor: u64, now: u64) -> (Vec<Me
             body: event.body,
             attachment_dir: event.attachment_dir,
             needs_reply_nudge: event.needs_reply_nudge,
+            questions: event.questions,
+            answers: event.answers,
         })
         .collect();
     (rows, omitted)

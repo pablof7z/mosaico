@@ -9,7 +9,6 @@ use crate::domain::{ChatMessage, DomainEvent};
 use crate::fabric::NostrEventCodec;
 use anyhow::Result;
 use nostr::event::EventId;
-use nostr::event::Tag;
 use nostr::key::Keys;
 
 #[cfg(test)]
@@ -21,48 +20,20 @@ pub(crate) struct PublishedChat {
 }
 
 impl Nip29Provider {
-    /// Compose a kind:9 chat draft. `reply_to`, when set, appends an `e` tag so
-    /// the message threads as a reply to the triggering event — reusing the
-    /// wire encoder rather than hand-building a parallel event.
+    /// Compose a kind:9 chat draft. `ChatPayload` owns any `e`, question, or
+    /// answer tags — reusing the wire encoder rather than hand-building a
+    /// parallel event.
     ///
     /// The draft carries no `h` row: the group context belongs to Nostr runtime's group
     /// door, which appends it before the bytes are signed and refuses a draft
     /// that supplies its own.
-    pub(crate) fn chat_draft(
-        &self,
-        chat: &ChatMessage,
-        reply_to: Option<&str>,
-    ) -> Result<nostr::event::EventBuilder> {
-        let mut builder = self.wire.encode(&DomainEvent::ChatMessage(chat.clone()))?;
-        if let Some(id) = reply_to.filter(|id| !id.is_empty()) {
-            builder = builder.tags([Tag::parse(["e", id])?]);
-        }
-        Ok(builder)
+    pub(crate) fn chat_draft(&self, chat: &ChatMessage) -> Result<nostr::event::EventBuilder> {
+        self.wire.encode(&DomainEvent::ChatMessage(chat.clone()))
     }
 
     pub(crate) async fn publish_chat_checked(
         &self,
         chat: &ChatMessage,
-        keys: &Keys,
-    ) -> Result<PublishedChat> {
-        self.publish_chat(chat, None, keys).await
-    }
-
-    /// Like [`publish_chat_checked`] but threads the kind:9 as a reply to
-    /// `reply_to` via an `e` tag.
-    pub(crate) async fn publish_chat_reply_checked(
-        &self,
-        chat: &ChatMessage,
-        reply_to: &str,
-        keys: &Keys,
-    ) -> Result<PublishedChat> {
-        self.publish_chat(chat, Some(reply_to), keys).await
-    }
-
-    async fn publish_chat(
-        &self,
-        chat: &ChatMessage,
-        reply_to: Option<&str>,
         keys: &Keys,
     ) -> Result<PublishedChat> {
         let channel = chat.channel.as_str();
@@ -73,7 +44,7 @@ impl Nip29Provider {
         self.verify_publish_scope(channel, &signer, true).await?;
         let created_at = crate::util::now_secs();
         let builder = self
-            .chat_draft(chat, reply_to)?
+            .chat_draft(chat)?
             .custom_created_at(nostr::types::Timestamp::from(created_at));
         let event_id: EventId = self.publish_group(channel, builder, keys).await?;
         Ok(PublishedChat {

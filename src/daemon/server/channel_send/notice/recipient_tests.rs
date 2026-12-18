@@ -64,6 +64,8 @@ fn suspended_reply_author_emits_recipient_suspension_notice() {
         body: "hello".into(),
         created_at: 9,
         attachment_dir: String::new(),
+        questions: Vec::new(),
+        answer: None,
     };
 
     let notices = reply_suspension_notices(&store, &original).unwrap();

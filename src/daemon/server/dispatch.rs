@@ -53,6 +53,7 @@ pub(super) async fn dispatch(state: &Arc<DaemonState>, req: &Request) -> Respons
         "channel_search" => channel_search::rpc_channel_search(state, &req.params),
         "channel_wait" => channel_wait::rpc_channel_wait(state, &req.params).await,
         "channel_reply" => channel_send::rpc_channel_reply(state, &req.params).await,
+        "channel_answer" => channel_send::rpc_channel_answer(state, &req.params).await,
         "channel_react" => channel_send::rpc_channel_react(state, &req.params).await,
         "turn_start" => rpc_turn_start(state, &req.params).await,
         "turn_check" => rpc_turn_check(state, &req.params).await,

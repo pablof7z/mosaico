@@ -17,6 +17,7 @@ pub(crate) struct MessageProjection {
     pub(crate) message: Message,
     pub(crate) recipients: Vec<MessageRecipient>,
     pub(crate) reply_target: Option<String>,
+    pub(crate) has_answer_rows: bool,
 }
 
 #[derive(Clone)]
@@ -39,6 +40,18 @@ pub(super) fn decode_message(event: &RelayEvent) -> Option<MessageProjection> {
     let mut recipients = tag_values(&tags, "p");
     recipients.sort();
     recipients.dedup();
+    let has_answer_rows = nip29_questions::has_answer_rows(&tags);
+    let (questions, answer) = if has_answer_rows {
+        (
+            Vec::new(),
+            nip29_questions::AnswerContribution::from_rows(&event.content, &tags).ok(),
+        )
+    } else {
+        (
+            nip29_questions::parse_questions(&tags).unwrap_or_default(),
+            None,
+        )
+    };
     Some(MessageProjection {
         recipients: recipients
             .into_iter()
@@ -48,6 +61,7 @@ pub(super) fn decode_message(event: &RelayEvent) -> Option<MessageProjection> {
             })
             .collect(),
         reply_target: reply_target(&tags),
+        has_answer_rows,
         message: Message {
             message_id: event.id.clone(),
             channel_h: event.channel_h.clone(),
@@ -55,6 +69,8 @@ pub(super) fn decode_message(event: &RelayEvent) -> Option<MessageProjection> {
             body: event.content.clone(),
             created_at: event.created_at,
             attachment_dir: String::new(),
+            questions,
+            answer,
         },
     })
 }

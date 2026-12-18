@@ -296,7 +296,7 @@ pub(in crate::daemon::server) fn chat_log_row_to_json(
     } else {
         (row.body.trim().to_string(), false)
     };
-    serde_json::json!({
+    let mut json = serde_json::json!({
         "id": crate::util::short_id(&row.message_id),
         "from_slug": from_slug,
         "host": host,
@@ -305,7 +305,14 @@ pub(in crate::daemon::server) fn chat_log_row_to_json(
         "truncated": truncated,
         "created_at": row.created_at,
         "attachment_dir": &row.attachment_dir,
-    })
+    });
+    if !row.questions.is_empty() {
+        json["questions"] = serde_json::json!(&row.questions);
+    }
+    if let Some(answer) = &row.answer {
+        json["answers"] = serde_json::json!(answer.answers());
+    }
+    json
 }
 
 fn chat_row_refs(state: &Arc<DaemonState>, row: &Message) -> (String, String) {

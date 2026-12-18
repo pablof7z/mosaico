@@ -194,13 +194,13 @@ async fn nostr_user_client(keys: Keys) -> NostrRelayClient {
 async fn publish_user_kind9(channel: &str, body: &str, mentioned_pubkey: &str) -> String {
     let keys = Keys::parse(EXAMPLE_USER_NSEC).expect("operator keys");
     let client = nostr_user_client(keys.clone()).await;
-    let chat = ChatMessage {
-        from: AgentRef::new(keys.public_key().to_hex(), ""),
-        channel: channel.to_string(),
-        body: body.to_string(),
-        mentioned_pubkeys: vec![mentioned_pubkey.to_string()],
-        attachments: Vec::new(),
-    };
+    let chat = ChatMessage::plain(
+        AgentRef::new(keys.public_key().to_hex(), ""),
+        channel.to_string(),
+        body.to_string(),
+        vec![mentioned_pubkey.to_string()],
+        Vec::new(),
+    );
     let builder = Nip29WireCodec
         .encode_event(&DomainEvent::ChatMessage(chat))
         .expect("encode kind:9");

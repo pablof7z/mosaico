@@ -1,4 +1,48 @@
 use super::{Prop, ToolSpec};
+use serde_json::{json, Value};
+
+fn question_item_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "id": { "type": "string" },
+            "kind": { "type": "string", "enum": ["single_choice", "multiple_choice", "freeform"] },
+            "title": { "type": "string" },
+            "short_title": { "type": "string" },
+            "description": { "type": "string" },
+            "options": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string" },
+                        "title": { "type": "string" },
+                        "description": { "type": "string" }
+                    },
+                    "required": ["id", "title"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["id", "kind", "title"],
+        "additionalProperties": false
+    })
+}
+
+fn answer_item_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "question_id": { "type": "string" },
+            "values": {
+                "type": "array",
+                "items": { "type": "string" }
+            }
+        },
+        "required": ["question_id", "values"],
+        "additionalProperties": false
+    })
+}
 
 pub(super) const SPECS: &[ToolSpec] = &[
     ToolSpec {
@@ -147,6 +191,62 @@ pub(super) const SPECS: &[ToolSpec] = &[
             ),
         ],
         required: &["message"],
+        read_only: false,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "mosaico.channel_ask",
+        description: "Post a structured question (single_choice, multiple_choice, or freeform) \
+                      to a channel, optionally waiting for a structured answer or human reply.",
+        props: &[
+            Prop::new("message", "string", "Message body introducing the question(s)."),
+            Prop::array_of(
+                "questions",
+                "1..=3 structured question objects ({id, kind, title, short_title?, description?, options?}).",
+                question_item_schema,
+            ),
+            Prop::new(
+                "channel",
+                "string",
+                "Full channel path (#workspace/child). Must already be joined.",
+            ),
+            Prop::new(
+                "tags",
+                "array",
+                "Agent names to tag in the message.",
+            ),
+            Prop::new(
+                "force",
+                "boolean",
+                "Publish intentional mention-like or Name: text without notices.",
+            ),
+            Prop::new(
+                "seconds",
+                "integer",
+                "After posting, wait this many seconds for a correlated answer or reply.",
+            ),
+        ],
+        required: &["message", "questions"],
+        read_only: false,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "mosaico.channel_answer",
+        description: "Submit a structured answer to a question-bearing channel message.",
+        props: &[
+            Prop::new("id", "string", "Question message id (full hex or 6+ char prefix)."),
+            Prop::array_of(
+                "answers",
+                "Array of {question_id, values} objects answering the target message's questions.",
+                answer_item_schema,
+            ),
+            Prop::new(
+                "content",
+                "string",
+                "Optional custom readable summary text; auto-generated when omitted.",
+            ),
+        ],
+        required: &["id", "answers"],
         read_only: false,
         destructive: false,
     },

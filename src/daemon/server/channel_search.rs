@@ -45,6 +45,10 @@ struct SearchMessage {
     body: String,
     created_at: u64,
     attachment_dir: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    questions: Vec<nip29_questions::Question>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    answers: Vec<nip29_questions::QuestionAnswer>,
 }
 
 pub(in crate::daemon::server) fn rpc_channel_search(
@@ -247,6 +251,12 @@ fn render_groups(
                 body: crate::profile::rewrite_body_mentions(store, &hit.message.body),
                 created_at: hit.message.created_at,
                 attachment_dir: hit.message.attachment_dir,
+                questions: hit.message.questions,
+                answers: hit
+                    .message
+                    .answer
+                    .map(|a| a.answers().to_vec())
+                    .unwrap_or_default(),
             });
         }
         Ok(groups)

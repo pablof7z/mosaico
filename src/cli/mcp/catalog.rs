@@ -15,6 +15,7 @@ struct Prop {
     name: &'static str,
     ty: &'static str,
     description: &'static str,
+    items_schema: Option<fn() -> Value>,
 }
 
 pub(super) fn list() -> Vec<Value> {
@@ -34,6 +35,20 @@ impl Prop {
             name,
             ty,
             description,
+            items_schema: None,
+        }
+    }
+
+    const fn array_of(
+        name: &'static str,
+        description: &'static str,
+        items_schema: fn() -> Value,
+    ) -> Self {
+        Self {
+            name,
+            ty: "array",
+            description,
+            items_schema: Some(items_schema),
         }
     }
 }
@@ -67,9 +82,13 @@ fn schema(props: &[Prop], required: &[&str]) -> Value {
         .iter()
         .map(|prop| {
             let value = if prop.ty == "array" {
+                let items = prop
+                    .items_schema
+                    .map(|build| build())
+                    .unwrap_or_else(|| json!({ "type": "string" }));
                 json!({
                     "type": "array",
-                    "items": { "type": "string" },
+                    "items": items,
                     "description": prop.description,
                 })
             } else {

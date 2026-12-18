@@ -167,11 +167,19 @@ pub(super) fn capture_messages(
                 return None;
             }
             let resolved_body = crate::profile::rewrite_body_mentions(store, &ev.content);
-            let attachment_dir = store
-                .get_message(&ev.id)
-                .ok()
-                .flatten()
-                .map(|message| message.attachment_dir)
+            let stored = store.get_message(&ev.id).ok().flatten();
+            let attachment_dir = stored
+                .as_ref()
+                .map(|message| message.attachment_dir.clone())
+                .unwrap_or_default();
+            let questions = stored
+                .as_ref()
+                .map(|message| message.questions.clone())
+                .unwrap_or_default();
+            let answers = stored
+                .as_ref()
+                .and_then(|message| message.answer.as_ref())
+                .map(|a| a.answers().to_vec())
                 .unwrap_or_default();
             Some(EvCap {
                 id: ev.id.clone(),
@@ -191,6 +199,8 @@ pub(super) fn capture_messages(
                     ev.created_at,
                     mentions_pubkey(&ev.tags_json, input.self_pubkey),
                 ),
+                questions,
+                answers,
             })
         })
         .collect();
@@ -201,6 +211,16 @@ pub(super) fn capture_messages(
             if channel_ref.is_empty() {
                 return None;
             }
+            let stored = store.get_message(&row.id).ok().flatten();
+            let questions = stored
+                .as_ref()
+                .map(|message| message.questions.clone())
+                .unwrap_or_default();
+            let answers = stored
+                .as_ref()
+                .and_then(|message| message.answer.as_ref())
+                .map(|a| a.answers().to_vec())
+                .unwrap_or_default();
             Some(EvCap {
                 id: row.id.clone(),
                 channel_ref,
@@ -219,6 +239,8 @@ pub(super) fn capture_messages(
                     row.created_at,
                     row.mention,
                 ),
+                questions,
+                answers,
             })
         })
         .collect();

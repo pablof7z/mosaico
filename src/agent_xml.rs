@@ -16,6 +16,8 @@ pub(crate) struct MessageElement<'a> {
     pub(crate) body: &'a str,
     pub(crate) created_at: u64,
     pub(crate) now: u64,
+    pub(crate) questions: &'a [nip29_questions::Question],
+    pub(crate) answers: &'a [nip29_questions::QuestionAnswer],
 }
 
 /// Append one indented canonical `<message>` element.
@@ -48,7 +50,51 @@ pub(crate) fn write_message(out: &mut String, indent: usize, message: &MessageEl
             text(&id)
         );
     }
-    out.push_str("</message>");
+    let has_structured = !message.questions.is_empty() || !message.answers.is_empty();
+    let option_pad = " ".repeat(indent + 4);
+    for q in message.questions {
+        let _ = write!(
+            out,
+            "\n{detail_pad}<question id=\"{}\" kind=\"{}\" title=\"{}\"",
+            attr(&q.id),
+            q.kind.wire_tag(),
+            attr(&q.title),
+        );
+        if let Some(desc) = &q.description {
+            let _ = write!(out, " description=\"{}\"", attr(desc));
+        }
+        if q.options.is_empty() {
+            out.push_str(" />");
+        } else {
+            out.push('>');
+            for opt in &q.options {
+                let _ = write!(
+                    out,
+                    "\n{option_pad}<option id=\"{}\" title=\"{}\"",
+                    attr(&opt.id),
+                    attr(&opt.title),
+                );
+                if let Some(desc) = &opt.description {
+                    let _ = write!(out, " description=\"{}\"", attr(desc));
+                }
+                out.push_str(" />");
+            }
+            let _ = write!(out, "\n{detail_pad}</question>");
+        }
+    }
+    for a in message.answers {
+        let _ = write!(
+            out,
+            "\n{detail_pad}<answer question_id=\"{}\" values=\"{}\" />",
+            attr(&a.question_id),
+            attr(&a.values.join(",")),
+        );
+    }
+    if has_structured {
+        let _ = write!(out, "\n{pad}</message>");
+    } else {
+        out.push_str("</message>");
+    }
 }
 
 fn write_time(out: &mut String, created_at: u64, now: u64) {
@@ -95,6 +141,8 @@ mod tests {
                 body: "ship it",
                 created_at,
                 now,
+                questions: &[],
+                answers: &[],
             },
         );
         out
@@ -140,6 +188,8 @@ mod tests {
                 body: &body,
                 created_at: 1_000,
                 now: 5_000,
+                questions: &[],
+                answers: &[],
             },
         );
 

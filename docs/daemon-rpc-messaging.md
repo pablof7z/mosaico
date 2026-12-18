@@ -71,7 +71,8 @@ returns the grouped result as structured content.
 params: {"message": "see [report]",
          "attachments": [{"label": "report", "path": "/absolute/report.pdf"}],
          "tags": ["agent"], "force": false,
-         "channel": "#root/child"|null, "wait_intent": false}
+         "channel": "#root/child"|null, "wait_intent": false,
+         "questions": [{"id": "q1", "kind": "single_choice", "title": "…", "options": […]}]}
 result: {"id": "6-char", "notices": [{"level": "warn", "code": "…", "summary": "…"}]}
 ```
 
@@ -98,6 +99,22 @@ the signed kind:9. Duplicate labels, unsafe relative labels, and failed uploads
 abort without publishing. Mosaico may persist the verified host-local directory
 for downloaded or authored files, keyed by event id; Nostr runtime owns the message and
 all attachment tags, URLs, and metadata.
+
+## `channel_answer`
+
+```jsonc
+params: {"id": "6-char-or-full-hex",
+         "answers": [{"question_id": "q1", "values": ["opt1"]}],
+         "content": "optional readable summary"|null}
+result: {"id": "6-char", "channel": "#root/child",
+         "answers": [{"question_id": "q1", "values": ["opt1"]}]}
+```
+
+Validates `answers` against the structured questions on the target message,
+formats readable content when omitted, tags the asking author's pubkey (when
+different from the caller) so waiting/idle agents wake up, and publishes a
+`kind:9` answer event with `["e", root_event_id, "", "root"]` and `["answer",
+...]` rows.
 
 ## `channel_wait`
 

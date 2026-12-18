@@ -1,0 +1,14 @@
+[package]
+name = "nip29-questions"
+version = "0.1.0"
+edition = "2021"
+description = "Product-agnostic NIP-29 structured questions and answers contract."
+license = "MIT"
+
+[features]
+default = []
+schemars = ["dep:schemars"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+schemars = { version = "1", optional = true }

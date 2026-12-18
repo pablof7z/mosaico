@@ -70,6 +70,16 @@ pub(crate) fn render_terminal_mention(
         // Empty recipients: this envelope is already being injected into the
         // target session, so a `for=` attribute would only restate the
         // delivery target.
+        let stored = store.get_message(&row.event_id).ok().flatten();
+        let questions = stored
+            .as_ref()
+            .map(|m| m.questions.as_slice())
+            .unwrap_or(&[]);
+        let answers = stored
+            .as_ref()
+            .and_then(|m| m.answer.as_ref())
+            .map(|a| a.answers())
+            .unwrap_or(&[]);
         crate::agent_xml::write_message(
             &mut out,
             4,
@@ -81,6 +91,8 @@ pub(crate) fn render_terminal_mention(
                 body: &row.body,
                 created_at: row.created_at,
                 now,
+                questions,
+                answers,
             },
         );
         if should_render_reply_nudge(store, row) {

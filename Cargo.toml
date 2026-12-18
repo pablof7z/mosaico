@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/nip29-questions"]
+resolver = "2"
+
 [package]
 name = "mosaico"
 version = "0.1.2"
@@ -30,6 +34,7 @@ path = "tests/nostr_runtime_stress.rs"
 required-features = ["stress-harness"]
 
 [dependencies]
+nip29-questions = { path = "crates/nip29-questions" }
 # Published Nostr runtime. Exact initial pins keep the migration reproducible.
 nostr = { version = "=0.45.4", default-features = false, features = ["std"] }
 nostr-sdk = { version = "=0.45.2", default-features = false, features = ["rustls-tls-webpki-roots"] }

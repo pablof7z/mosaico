@@ -19,19 +19,29 @@ async fn offline_provider() -> Nip29Provider {
 }
 
 fn chat() -> ChatMessage {
+    ChatMessage::plain(
+        AgentRef::new("pk", "agent"),
+        "chan",
+        "root cause was a retry storm",
+        Vec::new(),
+        Vec::new(),
+    )
+}
+
+fn reply_chat(reply_to: &str) -> ChatMessage {
     ChatMessage {
-        from: AgentRef::new("pk", "agent"),
-        channel: "chan".into(),
-        body: "root cause was a retry storm".into(),
-        mentioned_pubkeys: Vec::new(),
-        attachments: Vec::new(),
+        payload: crate::domain::ChatPayload::Plain {
+            body: "root cause was a retry storm".into(),
+            reply_to: Some(reply_to.to_string()),
+        },
+        ..chat()
     }
 }
 
-fn addressed_chat(recipient: &str) -> ChatMessage {
+fn addressed_reply_chat(recipient: &str, reply_to: &str) -> ChatMessage {
     ChatMessage {
         mentioned_pubkeys: vec![recipient.to_string()],
-        ..chat()
+        ..reply_chat(reply_to)
     }
 }
 
@@ -57,7 +67,7 @@ fn has_tag(tags: &[Vec<String>], name: &str, value: &str) -> bool {
 async fn reply_threading_appends_e_tag() {
     let provider = offline_provider().await;
     let reply_to = "a".repeat(64);
-    let tags = draft_tags(provider.chat_draft(&chat(), Some(&reply_to)).unwrap());
+    let tags = draft_tags(provider.chat_draft(&reply_chat(&reply_to)).unwrap());
 
     assert!(
         has_tag(&tags, "e", &reply_to),
@@ -72,7 +82,7 @@ async fn reply_threading_keeps_addressing_p_tag() {
     let requester = "a".repeat(64);
     let tags = draft_tags(
         provider
-            .chat_draft(&addressed_chat(&requester), Some(&reply_to))
+            .chat_draft(&addressed_reply_chat(&requester, &reply_to))
             .unwrap(),
     );
 
@@ -83,7 +93,7 @@ async fn reply_threading_keeps_addressing_p_tag() {
 #[tokio::test]
 async fn no_reply_leaves_no_e_tag() {
     let provider = offline_provider().await;
-    let tags = draft_tags(provider.chat_draft(&chat(), None).unwrap());
+    let tags = draft_tags(provider.chat_draft(&chat()).unwrap());
 
     assert!(
         !tags
@@ -99,8 +109,8 @@ async fn no_reply_leaves_no_e_tag() {
 #[tokio::test]
 async fn a_chat_draft_never_writes_its_own_group_context_row() {
     let provider = offline_provider().await;
-    for reply_to in [None, Some("d".repeat(64))] {
-        let tags = draft_tags(provider.chat_draft(&chat(), reply_to.as_deref()).unwrap());
+    for msg in [chat(), reply_chat(&"d".repeat(64))] {
+        let tags = draft_tags(provider.chat_draft(&msg).unwrap());
         assert!(
             !tags
                 .iter()

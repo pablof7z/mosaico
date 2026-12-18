@@ -111,7 +111,11 @@ not become an outbox for other event types.
 
 ## NIP-29 product ownership
 
-`fabric/nip29/wire` owns application event shapes. The adjacent management
+`fabric/nip29/wire` owns application event shapes, including product-agnostic
+structured questions and answers on `kind:9` via the shared `nip29-questions`
+crate (`question`/`label`/`description`/`option` tags for questions; `["e",
+root_id, "", "root"]` + `["answer", question_id, value...]` for answers, with
+zero product-specific marker tags). The adjacent management
 module owns kinds 9000, 9001, 9002, 9007, and 9008. Group projection owns
 relay-authored kinds 39000, 39001, and 39002. The SDK is transport and storage;
 it does not claim NIP-29 support.

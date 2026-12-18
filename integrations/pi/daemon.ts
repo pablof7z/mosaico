@@ -2,7 +2,7 @@ import { createConnection, type Socket } from "node:net"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-const PROTOCOL = 72
+const PROTOCOL = 73
 const CLIENT_VERSION = "pi-mosaico"
 const INSTANCE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/
 

@@ -369,13 +369,13 @@ async fn send_dispatch_message(
     message: &str,
     ack: &DispatchAck,
 ) -> Result<String> {
-    let chat = ChatMessage {
+    let chat = ChatMessage::plain(
         from,
-        channel: channel.to_string(),
-        body: message.to_string(),
-        mentioned_pubkeys: vec![ack.pubkey.clone()],
-        attachments: Vec::new(),
-    };
+        channel.to_string(),
+        message.to_string(),
+        vec![ack.pubkey.clone()],
+        Vec::new(),
+    );
     let published = state.provider().publish_chat_checked(&chat, keys).await?;
     Ok(published.event_id)
 }

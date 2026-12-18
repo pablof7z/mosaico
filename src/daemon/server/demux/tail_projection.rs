@@ -39,7 +39,7 @@ pub(super) fn derive_and_emit_tail_events(state: &Arc<DaemonState>, event: &Doma
                 channel: chat.channel.clone(),
                 from,
                 to,
-                body: chat.body.chars().take(200).collect(),
+                body: chat.body().chars().take(200).collect(),
             });
         }
         DomainEvent::Reaction(_) => {}

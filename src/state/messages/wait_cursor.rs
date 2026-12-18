@@ -7,6 +7,7 @@ pub(crate) struct ArrivedMessage {
     pub(crate) sequence: u64,
     pub(crate) message: Message,
     pub(crate) reply_target: Option<String>,
+    pub(crate) has_answer_rows: bool,
 }
 
 impl Store {
@@ -47,6 +48,7 @@ impl Store {
                     sequence,
                     message: self.with_local_attachment(row.message.clone())?,
                     reply_target: row.reply_target.clone(),
+                    has_answer_rows: row.has_answer_rows,
                 })
             })
             .collect()

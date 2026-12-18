@@ -96,6 +96,11 @@ pub(crate) fn format_reply_result(result: &Value) -> Result<String> {
     Ok(lines.join("\n"))
 }
 
+pub(crate) fn format_answer_result(result: &Value) -> String {
+    let id = result["id"].as_str().unwrap_or("?");
+    format!("sent answer {id}")
+}
+
 pub(crate) fn format_dispatch_result(result: &Value) -> String {
     let dispatch_id =
         crate::idref::event_short_id(result["dispatch_event_id"].as_str().unwrap_or("?"));
@@ -208,6 +213,14 @@ pub(crate) fn render_wait_message(message: &Value, now: u64) -> String {
         .flatten()
         .filter_map(|r| r.as_str().map(str::to_string))
         .collect::<Vec<_>>();
+    let questions: Vec<nip29_questions::Question> = message
+        .get("questions")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let answers: Vec<nip29_questions::QuestionAnswer> = message
+        .get("answers")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
     let mut out = String::from("<mosaico>");
     let _ = write!(
         out,
@@ -225,6 +238,8 @@ pub(crate) fn render_wait_message(message: &Value, now: u64) -> String {
             body: message["body"].as_str().unwrap_or_default(),
             created_at: message["created_at"].as_u64().unwrap_or_default(),
             now,
+            questions: &questions,
+            answers: &answers,
         },
     );
     out.push_str("\n  </channel>\n</mosaico>");
@@ -260,6 +275,50 @@ pub(crate) fn render_channel_read_row(item: &Value, colors: NameColors) -> Strin
     if let Some(directory) = item["attachment_dir"].as_str().filter(|d| !d.is_empty()) {
         rendered.push_str(&format!("\n[attachments: {directory}]"));
     }
+    if let Some(questions) = item
+        .get("questions")
+        .and_then(|v| serde_json::from_value::<Vec<nip29_questions::Question>>(v.clone()).ok())
+        .filter(|q| !q.is_empty())
+    {
+        for q in &questions {
+            if q.options.is_empty() {
+                rendered.push_str(&format!(
+                    "\n[question {} ({}): {}]",
+                    q.id,
+                    q.kind.wire_tag(),
+                    q.title
+                ));
+            } else {
+                let opts = q
+                    .options
+                    .iter()
+                    .map(|o| format!("{}={}", o.id, o.title))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                rendered.push_str(&format!(
+                    "\n[question {} ({}): {} | options: {}]",
+                    q.id,
+                    q.kind.wire_tag(),
+                    q.title,
+                    opts
+                ));
+            }
+        }
+    }
+    if let Some(answers) = item
+        .get("answers")
+        .and_then(|v| {
+            serde_json::from_value::<Vec<nip29_questions::QuestionAnswer>>(v.clone()).ok()
+        })
+        .filter(|a| !a.is_empty())
+    {
+        let summary = answers
+            .iter()
+            .map(|a| format!("{}={}", a.question_id, a.values.join(",")))
+            .collect::<Vec<_>>()
+            .join("; ");
+        rendered.push_str(&format!("\n[answers: {summary}]"));
+    }
     rendered
 }
 
@@ -290,6 +349,8 @@ pub(crate) fn format_search_response_at(response: &Value, now: u64) -> Result<St
                     body: &message.body,
                     created_at: message.created_at,
                     now,
+                    questions: &message.questions,
+                    answers: &message.answers,
                 },
             );
         }
@@ -331,6 +392,10 @@ struct SearchMessage {
     #[serde(default)]
     attachment_dir: String,
     created_at: u64,
+    #[serde(default)]
+    questions: Vec<nip29_questions::Question>,
+    #[serde(default)]
+    answers: Vec<nip29_questions::QuestionAnswer>,
 }
 
 // ── Channel list rendering ────────────────────────────────────────────────────
@@ -503,6 +568,62 @@ mod tests {
                 "#root  — Root · 2 agents · active 3 min ago\n",
                 "  #root/review  — Reviews\n",
             )
+        );
+    }
+
+    #[test]
+    fn render_wait_and_read_include_structured_questions_and_answers() {
+        let q_row = json!({
+            "id": "abcdef",
+            "from_slug": "codex",
+            "from_ref": "codex",
+            "host": "mac",
+            "channel": "#work",
+            "body": "Need your call",
+            "created_at": 1000,
+            "questions": [{
+                "id": "rollout",
+                "kind": "single_choice",
+                "short_title": "Rollout",
+                "title": "Which rollout?",
+                "options": [{"id": "gradual", "title": "Gradual"}]
+            }]
+        });
+        let read_line = render_channel_read_row(&q_row, NameColors::Plain);
+        assert!(
+            read_line
+                .contains("[question rollout (single): Which rollout? | options: gradual=Gradual]"),
+            "{read_line}"
+        );
+
+        let wait_xml = render_wait_message(&q_row, 1010);
+        assert!(
+            wait_xml.contains("<question id=\"rollout\" kind=\"single\" title=\"Which rollout?\">"),
+            "{wait_xml}"
+        );
+        assert!(
+            wait_xml.contains("<option id=\"gradual\" title=\"Gradual\" />"),
+            "{wait_xml}"
+        );
+
+        let a_row = json!({
+            "id": "123456",
+            "from_slug": "pablo",
+            "from_ref": "pablo",
+            "channel": "#work",
+            "body": "Rollout: Gradual",
+            "created_at": 1005,
+            "answers": [{"question_id": "rollout", "values": ["gradual"]}]
+        });
+        let ans_read = render_channel_read_row(&a_row, NameColors::Plain);
+        assert!(
+            ans_read.contains("[answers: rollout=gradual]"),
+            "{ans_read}"
+        );
+        let ans_xml = render_wait_message(&a_row, 1010);
+        assert!(
+            ans_xml.contains("<answer question_id=\"rollout\" values=\"gradual\" />"),
+            "{ans_xml}"
         );
     }
 }

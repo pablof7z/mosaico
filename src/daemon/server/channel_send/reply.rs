@@ -48,14 +48,14 @@ pub(in crate::daemon::server) async fn rpc_channel_reply(
     let chat = ChatMessage {
         from: instance.agent_ref(),
         channel: original.channel_h.clone(),
-        body: body.clone(),
+        payload: crate::domain::ChatPayload::Plain {
+            body: body.clone(),
+            reply_to: Some(reply_to),
+        },
         mentioned_pubkeys: vec![original.author_pubkey.clone()],
         attachments: uploaded_attachments.clone(),
     };
-    let published = state
-        .provider()
-        .publish_chat_reply_checked(&chat, &reply_to, &keys)
-        .await?;
+    let published = state.provider().publish_chat_checked(&chat, &keys).await?;
     state.record_coordination_action(&rec);
     let local_directory = match crate::attachment_receive::copy_local(
         &state.config().attachment_receive_directory,

@@ -40,13 +40,13 @@ pub(in crate::daemon::server) async fn rpc_session_send(
         "message must not be empty"
     );
 
-    let chat = ChatMessage {
-        from: crate::domain::AgentRef::new(signer, ""),
-        channel: target.channel,
-        body: formatted.wire,
-        mentioned_pubkeys: vec![target.pubkey.clone()],
-        attachments: Vec::new(),
-    };
+    let chat = ChatMessage::plain(
+        crate::domain::AgentRef::new(signer, ""),
+        target.channel,
+        formatted.wire,
+        vec![target.pubkey.clone()],
+        Vec::new(),
+    );
     let published = state.provider().publish_chat_checked(&chat, &keys).await?;
     Ok(serde_json::json!({
         "id": published.event_id,

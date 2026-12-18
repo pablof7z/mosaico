@@ -18,13 +18,13 @@ pub(super) async fn publish_start_failure_notice(
     let body = format!("mosaico: agent {target} failed to start for your mention ({detail}).");
     let keys = state.backend_keys();
     let from = format!("{} (mosaico)", state.host());
-    let chat = ChatMessage {
-        from: AgentRef::new(keys.public_key().to_hex(), from.clone()),
-        channel: channel.to_string(),
-        body: body.clone(),
-        mentioned_pubkeys: requester_pubkey.map(str::to_string).into_iter().collect(),
-        attachments: Vec::new(),
-    };
+    let chat = ChatMessage::plain(
+        AgentRef::new(keys.public_key().to_hex(), from.clone()),
+        channel.to_string(),
+        body.clone(),
+        requester_pubkey.map(str::to_string).into_iter().collect(),
+        Vec::new(),
+    );
     match state.provider().publish_chat_checked(&chat, &keys).await {
         Ok(_) => {}
         Err(error) => {

@@ -19,13 +19,13 @@ pub(in crate::daemon::server::demux) fn drive_retries(state: &Arc<DaemonState>) 
         }
     };
     for claim in claims {
-        let chat = crate::domain::ChatMessage {
-            from: crate::domain::AgentRef::new(claim.from_pubkey, String::new()),
-            channel: claim.channel_h,
-            body: claim.body,
-            mentioned_pubkeys: vec![claim.mentioned_pubkey.clone()],
-            attachments: Vec::new(),
-        };
+        let chat = crate::domain::ChatMessage::plain(
+            crate::domain::AgentRef::new(claim.from_pubkey, String::new()),
+            claim.channel_h,
+            claim.body,
+            vec![claim.mentioned_pubkey.clone()],
+            Vec::new(),
+        );
         if let Some(generation) = begin(state, &claim.event_id, &claim.mentioned_pubkey, &chat) {
             tracing::info!(
                 event_id = %claim.event_id,
@@ -75,7 +75,7 @@ fn begin(
             mentioned_pubkey,
             &chat.from.pubkey,
             &chat.channel,
-            &chat.body,
+            chat.body(),
             now_secs(),
         )
     }) {

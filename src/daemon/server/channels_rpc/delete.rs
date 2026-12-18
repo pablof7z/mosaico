@@ -155,13 +155,13 @@ async fn publish_deletion_notice(
             format!(" {labels}")
         }
     );
-    let chat = ChatMessage {
-        from: AgentRef::new(pubkey, format!("{} (mosaico)", state.host())),
-        channel: channel.to_string(),
+    let chat = ChatMessage::plain(
+        AgentRef::new(pubkey, format!("{} (mosaico)", state.host())),
+        channel.to_string(),
         body,
-        mentioned_pubkeys: agents.iter().map(|a| a.pubkey.clone()).collect(),
-        attachments: Vec::new(),
-    };
+        agents.iter().map(|a| a.pubkey.clone()).collect(),
+        Vec::new(),
+    );
     let published = state.provider().publish_chat_checked(&chat, &keys).await?;
     Ok(published.event_id)
 }

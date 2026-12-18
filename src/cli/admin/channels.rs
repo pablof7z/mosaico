@@ -50,6 +50,55 @@ pub async fn channels(action: ChannelAction) -> Result<()> {
             })
             .await?;
         }
+        ChannelAction::Ask {
+            message,
+            message_flag,
+            questions_json,
+            id,
+            title,
+            short_title,
+            description,
+            options,
+            multiple,
+            freeform,
+            tags,
+            force,
+            channel,
+            wait,
+        } => {
+            crate::cli::messaging::channel_ask(crate::cli::messaging::ChannelAskRequest {
+                message: message_flag.or(message),
+                questions_json,
+                id,
+                title,
+                short_title,
+                description,
+                options,
+                multiple,
+                freeform,
+                tags,
+                force,
+                channel,
+                wait,
+            })
+            .await?;
+        }
+        ChannelAction::Answer {
+            id,
+            answers,
+            answers_json,
+            content,
+            json,
+        } => {
+            crate::cli::messaging::channel_answer(crate::cli::messaging::ChannelAnswerRequest {
+                id,
+                answers,
+                answers_json,
+                content,
+                json,
+            })
+            .await?;
+        }
         ChannelAction::Reply {
             id,
             message,

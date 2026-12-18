@@ -2,10 +2,13 @@ use super::protocol::required_string;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+mod ask;
 mod search;
 mod send;
 mod wait;
 
+#[cfg(test)]
+use ask::{channel_answer_params, channel_ask_params};
 #[cfg(test)]
 use send::{attachment_specs, channel_send_params};
 
@@ -57,6 +60,8 @@ async fn call_with_policy(
         "mosaico.channel_send" => {
             send::channel_send(&args, &identity, allow_local_attachments).await
         }
+        "mosaico.channel_ask" => ask::channel_ask(&args, &identity).await,
+        "mosaico.channel_answer" => ask::channel_answer(&args, &identity).await,
         "mosaico.dispatch" => dispatch(&args, &identity).await,
         "mosaico.react" => react(&args, &identity).await,
         "mosaico.channel_create" => channel_create(&args, &identity).await,

@@ -24,6 +24,11 @@ pub(super) struct WaitParams {
     from_labels: Vec<String>,
 }
 
+struct ReplyTarget {
+    message_id: String,
+    questions: Vec<nip29_questions::Question>,
+}
+
 pub(super) async fn rpc_channel_wait(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
@@ -59,8 +64,13 @@ pub(super) async fn rpc_channel_wait(
             return Ok(timeout_result(p.timeout_secs, &channel_refs));
         }
     }
-    let _active_wait =
-        registry::register(state, &rec, &scopes, &author_filter, reply_to.as_deref());
+    let _active_wait = registry::register(
+        state,
+        &rec,
+        &scopes,
+        &author_filter,
+        reply_to.as_ref().map(|target| target.message_id.as_str()),
+    );
 
     let timeout = tokio::time::sleep_until(deadline);
     tokio::pin!(timeout);
@@ -69,7 +79,7 @@ pub(super) async fn rpc_channel_wait(
             state,
             &mut cursor,
             &scopes,
-            reply_to.as_deref(),
+            reply_to.as_ref(),
             &author_filter,
             &own_pubkeys,
             &backend_pubkey,
@@ -117,7 +127,7 @@ async fn wait_scope_and_cursor(
     rec: &Session,
     params: &WaitParams,
     deadline: tokio::time::Instant,
-) -> Result<(Vec<String>, u64, Option<String>)> {
+) -> Result<(Vec<String>, u64, Option<ReplyTarget>)> {
     if let Some(reply_to) = params.reply_to.as_deref().filter(|id| !id.is_empty()) {
         if !params.channels.is_empty() {
             anyhow::bail!("reply waits cannot also set channels");
@@ -132,7 +142,14 @@ async fn wait_scope_and_cursor(
         let cursor = state
             .with_store(|store| store.message_arrival_sequence(&original.message_id))?
             .context("outbound message has no local arrival cursor")?;
-        return Ok((vec![original.channel_h], cursor, Some(original.message_id)));
+        return Ok((
+            vec![original.channel_h],
+            cursor,
+            Some(ReplyTarget {
+                message_id: original.message_id,
+                questions: original.questions,
+            }),
+        ));
     }
 
     let scopes = resolve_joined_scopes(state, rec, &params.channels)?;
@@ -231,7 +248,7 @@ fn drain_matching(
     state: &Arc<DaemonState>,
     cursor: &mut u64,
     scopes: &[String],
-    reply_to: Option<&str>,
+    reply_to: Option<&ReplyTarget>,
     author_filter: &AuthorFilter,
     own_pubkeys: &HashSet<String>,
     backend_pubkey: &str,
@@ -256,8 +273,18 @@ fn drain_matching(
             if hidden || !author_filter.matches(state, &message) {
                 continue;
             }
-            if reply_to.is_some_and(|expected| row.reply_target.as_deref() != Some(expected)) {
-                continue;
+            if let Some(target) = reply_to {
+                if row.reply_target.as_deref() != Some(target.message_id.as_str()) {
+                    continue;
+                }
+                if !target.questions.is_empty() && row.has_answer_rows {
+                    let valid = message.answer.as_ref().is_some_and(|answer| {
+                        nip29_questions::valid_question_answers(&target.questions, answer.answers())
+                    });
+                    if !valid {
+                        continue;
+                    }
+                }
             }
             return Ok(Some(message));
         }
@@ -274,10 +301,14 @@ fn message_result(
     elapsed: Duration,
 ) -> serde_json::Value {
     let rendered = channel_read_tail::chat_row_to_json(state, message, false);
-    serde_json::json!({
+    let mut out = serde_json::json!({
         "outcome": "message",
         "waited_secs": elapsed.as_secs(),
         "channels": channels,
         "message": rendered,
-    })
+    });
+    if let Some(answer) = &message.answer {
+        out["answers"] = serde_json::json!(answer.answers());
+    }
+    out
 }

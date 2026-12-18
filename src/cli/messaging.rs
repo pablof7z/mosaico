@@ -1,7 +1,11 @@
 use super::*;
+mod answer;
+mod ask;
 mod notices;
 mod reply;
 mod send;
+pub(super) use answer::{channel_answer, ChannelAnswerRequest};
+pub(super) use ask::{channel_ask, ChannelAskRequest};
 pub(super) use reply::channel_reply;
 pub(super) use send::{channel_send, ChannelSendRequest};
 mod wait;

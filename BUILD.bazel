@@ -28,7 +28,7 @@ rust_library(
     proc_macro_deps = all_crate_deps(proc_macro = True),
     rustc_env = {"CARGO_MANIFEST_DIR": "."},
     version = "0.1.2",
-    deps = all_crate_deps(normal = True),
+    deps = ["//crates/nip29-questions:nip29_questions"] + all_crate_deps(normal = True),
     visibility = ["//visibility:public"],
 )
 
@@ -40,7 +40,7 @@ rust_binary(
     edition = RUST_EDITION,
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "0.1.2",
-    deps = [":lib"] + all_crate_deps(normal = True),
+    deps = [":lib", "//crates/nip29-questions:nip29_questions"] + all_crate_deps(normal = True),
     visibility = ["//visibility:public"],
 )
 
@@ -57,7 +57,7 @@ rust_library(
     proc_macro_deps = all_crate_deps(proc_macro = True),
     rustc_env = {"CARGO_MANIFEST_DIR": "."},
     version = "0.1.2",
-    deps = all_crate_deps(normal = True),
+    deps = ["//crates/nip29-questions:nip29_questions"] + all_crate_deps(normal = True),
 )
 
 rust_binary(
@@ -68,7 +68,7 @@ rust_binary(
     edition = RUST_EDITION,
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "0.1.2",
-    deps = [":lib_stress"] + all_crate_deps(normal = True),
+    deps = [":lib_stress", "//crates/nip29-questions:nip29_questions"] + all_crate_deps(normal = True),
 )
 
 rust_test(

@@ -193,14 +193,55 @@ pub struct ChatAttachment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatPayload {
+    Plain {
+        body: String,
+        reply_to: Option<String>,
+    },
+    Questions {
+        body: String,
+        questions: Vec<nip29_questions::Question>,
+    },
+    Answer(nip29_questions::AnswerContribution),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage {
     pub from: AgentRef,
     pub channel: String,
-    pub body: String,
+    pub payload: ChatPayload,
     /// Pubkeys explicitly tagged by the sender.
     pub mentioned_pubkeys: Vec<String>,
-    /// Uploaded files referenced by bracket label in `body`.
+    /// Uploaded files referenced by bracket label in the body.
     pub attachments: Vec<ChatAttachment>,
+}
+
+impl ChatMessage {
+    pub fn body(&self) -> &str {
+        match &self.payload {
+            ChatPayload::Plain { body, .. } | ChatPayload::Questions { body, .. } => body,
+            ChatPayload::Answer(contribution) => contribution.content(),
+        }
+    }
+
+    pub fn plain(
+        from: AgentRef,
+        channel: impl Into<String>,
+        body: impl Into<String>,
+        mentioned_pubkeys: Vec<String>,
+        attachments: Vec<ChatAttachment>,
+    ) -> Self {
+        Self {
+            from,
+            channel: channel.into(),
+            payload: ChatPayload::Plain {
+                body: body.into(),
+                reply_to: None,
+            },
+            mentioned_pubkeys,
+            attachments,
+        }
+    }
 }
 
 /// Largest reaction payload we accept. Comfortably fits any single emoji,

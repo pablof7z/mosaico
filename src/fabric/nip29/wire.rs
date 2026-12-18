@@ -25,7 +25,9 @@
 //! authority and are never written; only the **backend** management-key-signed kind:0 advertises
 //! `["agent", slug, desc]` tags (the host inventory for client add-agent pickers).
 
-use crate::domain::{AgentRef, ChatAttachment, ChatMessage, DomainEvent, Reaction, Status};
+use crate::domain::{
+    AgentRef, ChatAttachment, ChatMessage, ChatPayload, DomainEvent, Reaction, Status,
+};
 use crate::fabric::NostrEventCodec;
 use anyhow::Result;
 use nostr::event::{Event, EventBuilder, Kind, Tag};
@@ -171,7 +173,7 @@ impl Nip29WireCodec {
             DomainEvent::ChatMessage(ChatMessage {
                 from: _from,
                 channel: _channel,
-                body,
+                payload,
                 mentioned_pubkeys,
                 attachments,
             }) => {
@@ -190,7 +192,29 @@ impl Nip29WireCodec {
                         &attachment.sha256,
                     ])?);
                 }
-                EventBuilder::new(kind(KIND_CHAT), body.clone()).tags(tags)
+                let content = match payload {
+                    ChatPayload::Plain { body, reply_to } => {
+                        if let Some(id) = reply_to.as_deref().filter(|id| !id.is_empty()) {
+                            tags.push(tag(&["e", id])?);
+                        }
+                        body.clone()
+                    }
+                    ChatPayload::Questions { body, questions } => {
+                        let rows = nip29_questions::encode_questions(questions)
+                            .map_err(|e| anyhow::anyhow!(e))?;
+                        for row in rows {
+                            tags.push(Tag::parse(row)?);
+                        }
+                        body.clone()
+                    }
+                    ChatPayload::Answer(contribution) => {
+                        for row in contribution.ordered_rows() {
+                            tags.push(Tag::parse(row)?);
+                        }
+                        contribution.content().to_string()
+                    }
+                };
+                EventBuilder::new(kind(KIND_CHAT), content).tags(tags)
             }
             DomainEvent::Reaction(Reaction {
                 reactor: _reactor,
@@ -234,15 +258,40 @@ impl Nip29WireCodec {
                     dispatch_event: first_tag(event, "e").map(str::to_string),
                 }))
             }
-            KIND_CHAT => Some(DomainEvent::ChatMessage(ChatMessage {
-                // Slug is not on the wire; product decoding resolves it from
-                // the current Nostr runtime profile view.
-                from: AgentRef::new(pubkey, String::new()),
-                channel: channel_from_tags(event)?,
-                body: event.content.clone(),
-                mentioned_pubkeys: all_tag_values(event, "p"),
-                attachments: attachment_tags(event),
-            })),
+            KIND_CHAT => {
+                let raw_tags: Vec<Vec<String>> =
+                    event.tags.iter().map(|t| t.as_slice().to_vec()).collect();
+                let payload = if nip29_questions::has_answer_rows(&raw_tags) {
+                    let contribution =
+                        nip29_questions::AnswerContribution::from_rows(&event.content, &raw_tags)
+                            .ok()?;
+                    ChatPayload::Answer(contribution)
+                } else {
+                    let questions = nip29_questions::parse_questions(&raw_tags)?;
+                    if !questions.is_empty() {
+                        ChatPayload::Questions {
+                            body: event.content.clone(),
+                            questions,
+                        }
+                    } else {
+                        ChatPayload::Plain {
+                            body: event.content.clone(),
+                            reply_to: first_tag(event, "e")
+                                .filter(|id| !id.is_empty())
+                                .map(str::to_string),
+                        }
+                    }
+                };
+                Some(DomainEvent::ChatMessage(ChatMessage {
+                    // Slug is not on the wire; product decoding resolves it from
+                    // the current Nostr runtime profile view.
+                    from: AgentRef::new(pubkey, String::new()),
+                    channel: channel_from_tags(event)?,
+                    payload,
+                    mentioned_pubkeys: all_tag_values(event, "p"),
+                    attachments: attachment_tags(event),
+                }))
+            }
             KIND_REACTION => {
                 // A reaction MUST reference a target message via an `e` tag. A
                 // bare kind:7 (no `e`) is not a domain reaction.

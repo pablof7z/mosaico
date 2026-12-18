@@ -102,11 +102,13 @@ and the read-only `agents list` discovery command.
   `--json`, `--state`, `--resumable`, and `--since`. Treat the displayed
   `busy ~...` duration as a broad triage hint only: old sessions begin at zero,
   and the counter approximates net time spent in the working state.
-- Use `channel read`, `search`, `send`, `reply`, `react`, and `wait` for
-  conversation and attention. Read [Message Search](references/message-search.md)
-  for local-cache search scope, filter algebra, output, and pagination; read
-  [Coordination Guide](references/coordination-guide.md) before directing
-  another participant or attaching a file.
+- Use `channel read`, `search`, `send`, `ask`, `answer`, `reply`, `react`, and
+  `wait` for conversation and attention. Read [Message
+  Search](references/message-search.md) for local-cache search scope, filter
+  algebra, output, and pagination; read [Asking And Answering Structured
+  Questions](references/asking-questions.md) when requesting or submitting
+  structured choices; read [Coordination Guide](references/coordination-guide.md)
+  before directing another participant or attaching a file.
 - Use `channel list`, `join`, `create`, `add`, `edit`, `leave`,
   `archive`, and `init` only as described in [Channel
   Creation](references/channel-creation.md).

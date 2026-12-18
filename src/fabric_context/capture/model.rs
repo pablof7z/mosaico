@@ -136,4 +136,8 @@ pub(crate) struct EvCap {
     /// A forced (inbox) seed that was flagged as a direct mention.
     pub(in crate::fabric_context) forced_mention: bool,
     pub(in crate::fabric_context) needs_reply_nudge: bool,
+    #[serde(default)]
+    pub(in crate::fabric_context) questions: Vec<nip29_questions::Question>,
+    #[serde(default)]
+    pub(in crate::fabric_context) answers: Vec<nip29_questions::QuestionAnswer>,
 }

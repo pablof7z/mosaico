@@ -26,6 +26,8 @@ pub(super) fn render_messages(out: &mut String, channel: &ChannelBlock, indent: 
                 body: &message.body,
                 created_at: message.created_at,
                 now,
+                questions: &message.questions,
+                answers: &message.answers,
             },
         );
         if message.mention && message.needs_reply_nudge {

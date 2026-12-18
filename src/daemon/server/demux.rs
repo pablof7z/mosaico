@@ -188,7 +188,7 @@ fn finish_incoming(
                         event_id: &event.id.to_hex(),
                         from_pubkey: &event.pubkey.to_hex(),
                         channel_h: &chat.channel,
-                        body: &chat.body,
+                        body: chat.body(),
                         created_at: event.created_at.as_secs(),
                         target_pubkeys: &chat.mentioned_pubkeys,
                         attachments: &chat.attachments,

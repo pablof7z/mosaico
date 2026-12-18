@@ -21,13 +21,13 @@ pub(crate) async fn publish_addressed_chat(
     let client = crate::nostr_client::NostrRelayClient::connect(keys.clone(), relay)
         .await
         .expect("connect independent Nostr relay client");
-    let chat = ChatMessage {
-        from: AgentRef::new(keys.public_key().to_hex(), ""),
-        channel: channel.to_string(),
-        body: body.to_string(),
-        mentioned_pubkeys: vec![target_pubkey.to_string()],
-        attachments: Vec::new(),
-    };
+    let chat = ChatMessage::plain(
+        AgentRef::new(keys.public_key().to_hex(), ""),
+        channel.to_string(),
+        body.to_string(),
+        vec![target_pubkey.to_string()],
+        Vec::new(),
+    );
     let builder = Nip29WireCodec
         .encode_event(&DomainEvent::ChatMessage(chat))
         .expect("encode addressed kind:9");

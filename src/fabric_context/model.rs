@@ -183,6 +183,8 @@ pub(in crate::fabric_context) struct MessageRow {
     pub(in crate::fabric_context) attachment_dir: String,
     pub(in crate::fabric_context) mention: bool,
     pub(in crate::fabric_context) needs_reply_nudge: bool,
+    pub(in crate::fabric_context) questions: Vec<nip29_questions::Question>,
+    pub(in crate::fabric_context) answers: Vec<nip29_questions::QuestionAnswer>,
 }
 
 #[derive(Clone, PartialEq)]

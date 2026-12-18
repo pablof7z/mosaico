@@ -263,3 +263,147 @@ fn channel_react_parses_id_and_emoji() {
         _ => panic!("expected channel react command"),
     }
 }
+
+#[test]
+fn channel_ask_parses_inline_title_options_and_default_wait() {
+    let cli = crate::cli::args::Cli::try_parse_from([
+        "mosaico",
+        "channel",
+        "ask",
+        "--title",
+        "Ship tonight?",
+        "--short-title",
+        "Ship",
+        "--option",
+        "yes=Yes::Ship now",
+        "--option",
+        "No",
+        "--channel",
+        "#workspace/dev",
+        "--wait",
+    ])
+    .unwrap();
+
+    match cli.cmd.expect("expected channel command") {
+        crate::cli::args::Cmd::Channel {
+            action:
+                ChannelAction::Ask {
+                    title,
+                    short_title,
+                    options,
+                    channel,
+                    wait,
+                    multiple,
+                    freeform,
+                    ..
+                },
+        } => {
+            assert_eq!(title.as_deref(), Some("Ship tonight?"));
+            assert_eq!(short_title.as_deref(), Some("Ship"));
+            assert_eq!(options, vec!["yes=Yes::Ship now", "No"]);
+            assert_eq!(channel.as_deref(), Some("#workspace/dev"));
+            assert_eq!(wait, Some(300));
+            assert!(!multiple);
+            assert!(!freeform);
+        }
+        _ => panic!("expected channel ask command"),
+    }
+}
+
+#[test]
+fn channel_ask_parses_questions_json_and_explicit_wait() {
+    let cli = crate::cli::args::Cli::try_parse_from([
+        "mosaico",
+        "channel",
+        "ask",
+        "Please decide",
+        "--questions-json",
+        r#"[{"id":"q1","kind":"freeform","title":"Notes?"}]"#,
+        "--wait",
+        "45",
+    ])
+    .unwrap();
+
+    match cli.cmd.expect("expected channel command") {
+        crate::cli::args::Cmd::Channel {
+            action:
+                ChannelAction::Ask {
+                    message,
+                    questions_json,
+                    wait,
+                    ..
+                },
+        } => {
+            assert_eq!(message.as_deref(), Some("Please decide"));
+            assert!(questions_json.as_deref().unwrap().contains("freeform"));
+            assert_eq!(wait, Some(45));
+        }
+        _ => panic!("expected channel ask command"),
+    }
+}
+
+#[test]
+fn channel_answer_parses_id_answers_and_json_flag() {
+    let cli = crate::cli::args::Cli::try_parse_from([
+        "mosaico",
+        "channel",
+        "answer",
+        "abc123",
+        "--answer",
+        "rollout=progressive",
+        "--answer",
+        "targets=ios",
+        "--answer",
+        "targets=mac",
+        "--json",
+    ])
+    .unwrap();
+
+    match cli.cmd.expect("expected channel command") {
+        crate::cli::args::Cmd::Channel {
+            action:
+                ChannelAction::Answer {
+                    id,
+                    answers,
+                    answers_json,
+                    json,
+                    ..
+                },
+        } => {
+            assert_eq!(id, "abc123");
+            assert_eq!(
+                answers,
+                vec!["rollout=progressive", "targets=ios", "targets=mac"]
+            );
+            assert!(answers_json.is_none());
+            assert!(json);
+        }
+        _ => panic!("expected channel answer command"),
+    }
+
+    let json_cli = crate::cli::args::Cli::try_parse_from([
+        "mosaico",
+        "channel",
+        "answer",
+        "abc123",
+        "--answers-json",
+        r#"[{"question_id":"rollout","values":["progressive"]}]"#,
+    ])
+    .unwrap();
+    match json_cli.cmd.expect("expected channel command") {
+        crate::cli::args::Cmd::Channel {
+            action:
+                ChannelAction::Answer {
+                    id,
+                    answers,
+                    answers_json,
+                    ..
+                },
+        } => {
+            assert_eq!(id, "abc123");
+            assert!(answers.is_empty());
+            assert!(answers_json.as_deref().unwrap().contains("progressive"));
+        }
+        _ => panic!("expected channel answer command"),
+    }
+}

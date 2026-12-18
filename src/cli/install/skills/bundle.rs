@@ -8,6 +8,10 @@ pub(super) const SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../../skills/mosaico/agents/openai.yaml"),
     ),
     (
+        "references/asking-questions.md",
+        include_str!("../../../../skills/mosaico/references/asking-questions.md"),
+    ),
+    (
         "references/channel-creation.md",
         include_str!("../../../../skills/mosaico/references/channel-creation.md"),
     ),

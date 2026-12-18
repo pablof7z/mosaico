@@ -121,7 +121,9 @@ itself failed or authoritative evidence shows the message was not accepted.
 Escalate to the human only for preference, priority, consent, materially risky
 or irreversible action, conflicting goals, or knowledge only the human has.
 Provide a decision packet: the decision required, relevant facts,
-recommendation, consequences, and work that can continue meanwhile.
+recommendation, consequences, and work that can continue meanwhile. When the
+decision fits structured choices, prefer `mosaico channel ask` (see
+[Asking And Answering Structured Questions](asking-questions.md)).
 
 ## Commands
 

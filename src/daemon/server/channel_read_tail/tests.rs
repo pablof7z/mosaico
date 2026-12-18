@@ -12,6 +12,8 @@ fn row(body: String) -> Message {
         body,
         created_at: 123,
         attachment_dir: String::new(),
+        questions: Vec::new(),
+        answer: None,
     }
 }
 

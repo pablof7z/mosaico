@@ -4,6 +4,7 @@ use super::*;
 use crate::util::CHANNEL_MESSAGE_CHAR_LIMIT;
 use anyhow::bail;
 
+mod answer;
 mod body;
 mod mention_guard;
 mod notice;
@@ -14,6 +15,7 @@ mod reply;
 mod session;
 #[cfg(test)]
 mod tests;
+pub(in crate::daemon::server) use answer::rpc_channel_answer;
 pub(in crate::daemon::server) use params::caller_params;
 pub(in crate::daemon::server) use react::rpc_channel_react;
 pub(in crate::daemon::server) use recipient::resolve_recipient;
@@ -61,6 +63,8 @@ pub(in crate::daemon::server) struct ChannelSendParams {
     channel: Option<String>,
     #[serde(default)]
     wait_intent: bool,
+    #[serde(default)]
+    questions: Vec<nip29_questions::Question>,
 }
 
 fn parse_params(params: &serde_json::Value) -> Result<ChannelSendParams> {
@@ -114,6 +118,8 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p = parse_params(params)?;
+    let validated_questions =
+        nip29_questions::validate_questions(&p.questions).map_err(|e| anyhow::anyhow!(e))?;
     let prepared_message = prepare_outbound_message(&p.message, &p.attachments)?;
     mention_guard::check(&p.message, &p.tags, p.force)?;
     let anchor = CallerAnchor::from_params(params);
@@ -204,10 +210,21 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
         crate::attachment::upload_all(&p.attachments, &relays, &chat_signing_keys).await?;
     let formatted = body::format_tagged_body(&prepared_message, &tagged)?;
     let body_to_send = formatted.wire;
+    let payload = if validated_questions.is_empty() {
+        crate::domain::ChatPayload::Plain {
+            body: body_to_send.clone(),
+            reply_to: None,
+        }
+    } else {
+        crate::domain::ChatPayload::Questions {
+            body: body_to_send.clone(),
+            questions: validated_questions,
+        }
+    };
     let chat = ChatMessage {
         from: instance.agent_ref(),
         channel: publish_scope.clone(),
-        body: body_to_send.clone(),
+        payload,
         mentioned_pubkeys: mentioned_pubkeys.clone(),
         attachments: uploaded_attachments.clone(),
     };

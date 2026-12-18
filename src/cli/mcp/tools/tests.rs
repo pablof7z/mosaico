@@ -70,3 +70,48 @@ fn remote_actor_is_the_default_session() {
     let params = caller_params(json!({}), &json!({ "session": "remote-actor" }));
     assert_eq!(params["session"], "remote-actor");
 }
+
+#[test]
+fn channel_ask_params_validates_questions_and_wait_intent() {
+    let params = channel_ask_params(&json!({
+        "message": "Pick a rollout",
+        "questions": [{
+            "id": "rollout",
+            "kind": "single_choice",
+            "title": "Which rollout?",
+            "options": [{"id": "gradual", "title": "Gradual"}]
+        }],
+        "seconds": 60,
+    }))
+    .unwrap();
+    assert_eq!(params["wait_intent"], true);
+    assert_eq!(params["questions"].as_array().unwrap().len(), 1);
+
+    let err = channel_ask_params(&json!({
+        "message": "Pick a rollout",
+        "questions": [],
+    }))
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("at least one question"));
+}
+
+#[test]
+fn channel_answer_params_validates_fields() {
+    let params = channel_answer_params(&json!({
+        "id": "abc123",
+        "answers": [{"question_id": "rollout", "values": ["gradual"]}],
+    }))
+    .unwrap();
+    assert_eq!(params["id"], "abc123");
+    assert_eq!(params["answers"].as_array().unwrap().len(), 1);
+
+    let err = channel_answer_params(&json!({
+        "id": "abc123",
+        "answers": [{"question_id": "rollout", "values": ["gradual"]}],
+        "bogus": 1,
+    }))
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("unsupported mosaico.channel_answer argument"));
+}

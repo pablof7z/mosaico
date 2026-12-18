@@ -57,13 +57,13 @@ pub(super) fn route(state: &Arc<DaemonState>, mention: DirectMention<'_>) -> Res
         crate::session_host::ring_doorbells(state.clone());
     }
     if !targets.is_empty() {
-        let chat = ChatMessage {
-            from: crate::domain::AgentRef::new(mention.from_pubkey, String::new()),
-            channel: mention.channel_h.to_string(),
-            body: mention.body.to_string(),
-            mentioned_pubkeys: targets.clone(),
-            attachments: mention.attachments.to_vec(),
-        };
+        let chat = ChatMessage::plain(
+            crate::domain::AgentRef::new(mention.from_pubkey, String::new()),
+            mention.channel_h.to_string(),
+            mention.body.to_string(),
+            targets.clone(),
+            mention.attachments.to_vec(),
+        );
         super::demux::dispatch_offline_mentions(state, mention.event_id, &chat, &targets);
     }
 

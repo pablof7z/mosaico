@@ -123,6 +123,73 @@ pub(in crate::cli) enum ChannelAction {
         #[arg(long, value_name = "SECONDS", value_parser = crate::cli::messaging::parse_wait_seconds)]
         wait: Option<u64>,
     },
+    /// Post a structured question (single-choice, multiple-choice, or freeform) to a joined channel.
+    Ask {
+        /// Optional message body introducing the question(s). Defaults to the first question title.
+        #[arg(value_name = "MESSAGE")]
+        message: Option<String>,
+        #[arg(long = "message", value_name = "MESSAGE")]
+        message_flag: Option<String>,
+        /// Full questions JSON array (or @PATH, or - for stdin).
+        #[arg(long = "questions-json", value_name = "JSON|@PATH|-")]
+        questions_json: Option<String>,
+        /// Question identifier (defaults to "q1" when using --title).
+        #[arg(long, value_name = "ID")]
+        id: Option<String>,
+        /// Single-question title (alternative to --questions-json).
+        #[arg(long, value_name = "QUESTION")]
+        title: Option<String>,
+        /// Short label for the question (<= 40 chars).
+        #[arg(long = "short-title", value_name = "LABEL")]
+        short_title: Option<String>,
+        /// Optional longer description for the question.
+        #[arg(long, value_name = "DESC")]
+        description: Option<String>,
+        /// Choice option: LABEL, ID=LABEL, or ID=LABEL::DESCRIPTION. Repeat for multiple options.
+        #[arg(long = "option", value_name = "LABEL|ID=LABEL|ID=LABEL::DESC")]
+        options: Vec<String>,
+        /// Allow selecting multiple options.
+        #[arg(long, conflicts_with = "freeform")]
+        multiple: bool,
+        /// Ask for a freeform text answer (no --option flags).
+        #[arg(long, conflicts_with = "multiple")]
+        freeform: bool,
+        /// Agent to tag in the message. Repeat to tag multiple agents.
+        #[arg(long = "tag", value_name = "AGENT")]
+        tags: Vec<String>,
+        /// Publish intentional mention-like or `Name:` text without notices.
+        #[arg(long)]
+        force: bool,
+        /// Full channel path (e.g. #workspace/child). Quote in the shell.
+        #[arg(long, value_parser = parse_channel_path)]
+        channel: Option<String>,
+        /// Block for up to SECONDS (default 300) until an answer arrives.
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            num_args = 0..=1,
+            default_missing_value = "300",
+            value_parser = crate::cli::messaging::parse_wait_seconds
+        )]
+        wait: Option<u64>,
+    },
+    /// Answer a structured question message by event id or 6-char prefix.
+    Answer {
+        /// Event id or 6-character prefix of the question message.
+        id: String,
+        /// Structured answer pair: QID=VALUE. Repeat the same QID for multiple-choice values.
+        #[arg(long = "answer", value_name = "QID=VALUE")]
+        answers: Vec<String>,
+        /// Full answers JSON array (or @PATH, or - for stdin).
+        #[arg(long = "answers-json", value_name = "JSON|@PATH|-")]
+        answers_json: Option<String>,
+        /// Optional custom readable content override.
+        #[arg(long, value_name = "TEXT")]
+        content: Option<String>,
+        /// Print full JSON response.
+        #[arg(long)]
+        json: bool,
+    },
     /// Reply to a specific channel message by short id.
     Reply {
         /// 6-character message id.

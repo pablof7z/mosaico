@@ -26,17 +26,17 @@ fn encodes_repeated_pubkey_mentions() {
     let keys = Keys::generate();
     let first_pk = "dd".repeat(32);
     let second_pk = "ee".repeat(32);
-    let event = DomainEvent::ChatMessage(ChatMessage {
-        from: agent(&keys, "codex"),
-        channel: "mychannel".into(),
-        body: "status: tests are green".into(),
-        mentioned_pubkeys: vec![first_pk.clone(), second_pk.clone()],
-        attachments: vec![crate::domain::ChatAttachment {
+    let event = DomainEvent::ChatMessage(ChatMessage::plain(
+        agent(&keys, "codex"),
+        "mychannel",
+        "status: tests are green",
+        vec![first_pk.clone(), second_pk.clone()],
+        vec![crate::domain::ChatAttachment {
             url: "https://blossom.example/diagram.png".into(),
             label: "1/diagram.png".into(),
             sha256: digest(),
         }],
-    });
+    ));
     let codec = Nip29WireCodec;
     let signed = super::signed_as_published(&event, &keys);
 
@@ -56,7 +56,7 @@ fn encodes_repeated_pubkey_mentions() {
     match codec.decode_event(&signed) {
         Some(DomainEvent::ChatMessage(chat)) => {
             assert_eq!(chat.channel, "mychannel");
-            assert_eq!(chat.body, "status: tests are green");
+            assert_eq!(chat.body(), "status: tests are green");
             assert_eq!(chat.mentioned_pubkeys, vec![first_pk, second_pk]);
             assert_eq!(chat.attachments.len(), 1);
             assert_eq!(chat.attachments[0].label, "1/diagram.png");
@@ -73,7 +73,7 @@ fn decode_ignores_parent_and_absolute_attachment_labels() {
         ("https://blossom.example/good", "evidence/good.txt"),
     ]);
 
-    assert_eq!(chat.body, "still ordinary chat");
+    assert_eq!(chat.body(), "still ordinary chat");
     assert_eq!(
         chat.attachments,
         vec![crate::domain::ChatAttachment {
@@ -154,7 +154,7 @@ fn decode_ignores_incomplete_and_overlong_attachment_tags() {
 
     match Nip29WireCodec.decode_event(&signed) {
         Some(DomainEvent::ChatMessage(chat)) => {
-            assert_eq!(chat.body, "still ordinary chat");
+            assert_eq!(chat.body(), "still ordinary chat");
             assert!(chat.attachments.is_empty());
         }
         other => panic!("malformed attachments dropped the whole chat: {other:?}"),
@@ -164,17 +164,135 @@ fn decode_ignores_incomplete_and_overlong_attachment_tags() {
 #[test]
 fn encode_rejects_invalid_domain_attachments() {
     let keys = Keys::generate();
-    let event = DomainEvent::ChatMessage(ChatMessage {
-        from: agent(&keys, "codex"),
-        channel: "mychannel".into(),
-        body: "chat survives only after fixing metadata".into(),
-        mentioned_pubkeys: Vec::new(),
-        attachments: vec![crate::domain::ChatAttachment {
+    let event = DomainEvent::ChatMessage(ChatMessage::plain(
+        agent(&keys, "codex"),
+        "mychannel",
+        "chat survives only after fixing metadata",
+        Vec::new(),
+        vec![crate::domain::ChatAttachment {
             url: "file:///tmp/secret".into(),
             label: "../secret".into(),
             sha256: digest(),
         }],
-    });
+    ));
 
     assert!(Nip29WireCodec.encode_event(&event).is_err());
+}
+
+#[test]
+fn questions_roundtrip_and_malformed_questions_fail_closed() {
+    let keys = Keys::generate();
+    let question = nip29_questions::Question {
+        id: "rollout".into(),
+        kind: nip29_questions::QuestionKind::SingleChoice,
+        short_title: "Rollout".into(),
+        title: "Which rollout should we use?".into(),
+        description: Some("Choose exposure level.".into()),
+        options: vec![
+            nip29_questions::QuestionOption {
+                id: "progressive".into(),
+                title: "Progressive".into(),
+                description: Some("Start small.".into()),
+            },
+            nip29_questions::QuestionOption {
+                id: "all".into(),
+                title: "All at once".into(),
+                description: None,
+            },
+        ],
+    };
+    let event = DomainEvent::ChatMessage(ChatMessage {
+        from: agent(&keys, "codex"),
+        channel: "mychannel".into(),
+        payload: crate::domain::ChatPayload::Questions {
+            body: "Need a call on rollout".into(),
+            questions: vec![question.clone()],
+        },
+        mentioned_pubkeys: Vec::new(),
+        attachments: Vec::new(),
+    });
+    let signed = super::signed_as_published(&event, &keys);
+    assert!(signed
+        .tags
+        .iter()
+        .all(|t| t.as_slice().first().map(String::as_str) != Some("tts29")));
+    match Nip29WireCodec.decode_event(&signed) {
+        Some(DomainEvent::ChatMessage(chat)) => {
+            assert_eq!(chat.body(), "Need a call on rollout");
+            assert_eq!(
+                chat.payload,
+                crate::domain::ChatPayload::Questions {
+                    body: "Need a call on rollout".into(),
+                    questions: vec![question],
+                }
+            );
+        }
+        other => panic!("expected Questions ChatMessage, got {other:?}"),
+    }
+
+    // Malformed question tags (orphan option) must fail closed at decode boundary.
+    let bad = EventBuilder::new(kind(KIND_CHAT), "bad")
+        .tags([
+            Tag::parse(["h", "mychannel"]).unwrap(),
+            Tag::parse(["option", "ghost", "yes", "Yes"]).unwrap(),
+        ])
+        .finalize(&keys)
+        .unwrap();
+    assert!(Nip29WireCodec.decode_event(&bad).is_none());
+}
+
+#[test]
+fn answer_roundtrip_and_malformed_answers_fail_closed() {
+    let keys = Keys::generate();
+    let root = "a".repeat(64);
+    let contribution = nip29_questions::AnswerContribution::new(
+        root.clone(),
+        "Rollout: Progressive",
+        vec![nip29_questions::QuestionAnswer {
+            question_id: "rollout".into(),
+            values: vec!["progressive".into()],
+        }],
+    )
+    .unwrap();
+    let event = DomainEvent::ChatMessage(ChatMessage {
+        from: agent(&keys, "pablo"),
+        channel: "mychannel".into(),
+        payload: crate::domain::ChatPayload::Answer(contribution.clone()),
+        mentioned_pubkeys: vec!["b".repeat(64)],
+        attachments: Vec::new(),
+    });
+    let signed = super::signed_as_published(&event, &keys);
+    assert!(signed
+        .tags
+        .iter()
+        .any(|t| t.as_slice() == ["e", &root, "", "root"]));
+    assert!(signed
+        .tags
+        .iter()
+        .any(|t| t.as_slice() == ["answer", "rollout", "progressive"]));
+    assert!(signed
+        .tags
+        .iter()
+        .all(|t| t.as_slice().first().map(String::as_str) != Some("tts29")));
+    match Nip29WireCodec.decode_event(&signed) {
+        Some(DomainEvent::ChatMessage(chat)) => {
+            assert_eq!(chat.body(), "Rollout: Progressive");
+            assert_eq!(
+                chat.payload,
+                crate::domain::ChatPayload::Answer(contribution)
+            );
+        }
+        other => panic!("expected Answer ChatMessage, got {other:?}"),
+    }
+
+    // Malformed answer (missing "root" marker on `e` tag) must fail closed.
+    let bad = EventBuilder::new(kind(KIND_CHAT), "Rollout: Progressive")
+        .tags([
+            Tag::parse(["h", "mychannel"]).unwrap(),
+            Tag::parse(["e", &root]).unwrap(),
+            Tag::parse(["answer", "rollout", "progressive"]).unwrap(),
+        ])
+        .finalize(&keys)
+        .unwrap();
+    assert!(Nip29WireCodec.decode_event(&bad).is_none());
 }

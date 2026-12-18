@@ -18,8 +18,10 @@ const SEND_FIELDS: &[&str] = &[
     "force",
     "channel",
     "wait_intent",
+    "questions",
 ];
 const REPLY_FIELDS: &[&str] = &["id", "message", "attachments"];
+const ANSWER_FIELDS: &[&str] = &["id", "answers", "content"];
 
 pub(super) fn validate_send(params: &Value) -> Result<()> {
     validate(params, "channel_send", SEND_FIELDS)
@@ -27,6 +29,10 @@ pub(super) fn validate_send(params: &Value) -> Result<()> {
 
 pub(super) fn validate_reply(params: &Value) -> Result<()> {
     validate(params, "channel_reply", REPLY_FIELDS)
+}
+
+pub(super) fn validate_answer(params: &Value) -> Result<()> {
+    validate(params, "channel_answer", ANSWER_FIELDS)
 }
 
 pub(in crate::daemon::server) fn caller_params(params: &Value) -> Value {
