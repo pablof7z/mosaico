@@ -39,7 +39,11 @@ pub(super) struct ChannelReadRequest {
 }
 
 pub(super) async fn channel_read(req: ChannelReadRequest) -> Result<()> {
-    let since_ts = req.since.as_deref().map(super::admin::parse_since);
+    let since_ts = req
+        .since
+        .as_deref()
+        .map(crate::util::parse_time)
+        .transpose()?;
     let effective_tail = req.tail || req.since.is_none();
     let effective_limit = req.limit.or_else(|| {
         if req.since.is_none() || req.tail {
@@ -68,6 +72,36 @@ pub(super) async fn channel_read(req: ChannelReadRequest) -> Result<()> {
             );
         })
         .await
+}
+
+pub(super) fn read_json_array_or_single<T: serde::de::DeserializeOwned>(
+    spec: &str,
+    flag: &str,
+    noun_plural: &str,
+    noun_singular: &str,
+) -> Result<Vec<T>> {
+    let raw = if spec == "-" {
+        let mut buf = String::new();
+        io::stdin()
+            .read_to_string(&mut buf)
+            .with_context(|| format!("reading {flag} from stdin"))?;
+        buf
+    } else if let Some(path) = spec.strip_prefix('@') {
+        std::fs::read_to_string(path).with_context(|| format!("reading {flag} from {path:?}"))?
+    } else {
+        spec.to_string()
+    };
+    let value: serde_json::Value =
+        serde_json::from_str(&raw).with_context(|| format!("parsing {flag}"))?;
+    if value.is_array() {
+        serde_json::from_value(value).with_context(|| format!("decoding {noun_plural} array"))
+    } else if value.is_object() {
+        let single: T = serde_json::from_value(value)
+            .with_context(|| format!("decoding {noun_singular} object"))?;
+        Ok(vec![single])
+    } else {
+        bail!("{flag} must be a JSON array of {noun_plural} or a single {noun_singular} object")
+    }
 }
 
 pub(super) fn resolve_send_message_body(raw: Option<String>) -> Result<String> {

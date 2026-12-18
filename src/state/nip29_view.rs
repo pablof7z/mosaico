@@ -9,7 +9,7 @@ use super::Store;
 impl Store {
     /// The current decoded level. Accessors borrow from it; nothing here
     /// decodes or rebuilds.
-    pub(super) fn view(&self) -> Arc<Nip29View> {
+    pub(crate) fn view(&self) -> Arc<Nip29View> {
         #[cfg(test)]
         if let Some(view) = self
             .test_snapshots

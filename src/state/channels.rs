@@ -112,30 +112,6 @@ impl Store {
         Ok(self.view().groups().channel_parent(channel_h))
     }
 
-    /// Walk a known channel's `parent` links to its top-level root channel.
-    /// Returns `None` when the channel or any ancestor is unknown; callers that
-    /// use rootness for routing/admission must not silently treat that as root.
-    pub fn root_channel_of(&self, channel_h: &str) -> Result<Option<String>> {
-        self.view().groups().root_channel_of(channel_h)
-    }
-
-    /// True when the channel is a known top-level root channel (`parent`
-    /// empty). Unknown channels are not root.
-    pub fn is_root_channel(&self, channel_h: &str) -> Result<bool> {
-        self.view().groups().is_root_channel(channel_h)
-    }
-
-    /// True when the channel is known and belongs under a different top-level
-    /// channel root. Unknown ancestry is not treated as a sub-channel.
-    pub fn is_subchannel(&self, channel_h: &str) -> Result<bool> {
-        self.view().groups().is_subchannel(channel_h)
-    }
-
-    /// Direct children of `parent` (one hop), ordered by stable id.
-    pub fn list_child_channels(&self, parent: &str) -> Result<Vec<Channel>> {
-        Ok(self.view().groups().list_child_channels(parent))
-    }
-
     /// Drop host-local bindings for a channel after a confirmed kind:9008 delete.
     /// Nostr runtime owns the relay-derived group state and is not mutated here.
     pub fn purge_deleted_channel(&self, channel_h: &str) -> Result<()> {

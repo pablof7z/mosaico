@@ -1,5 +1,5 @@
 use super::*;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use nip29_questions::{Question, QuestionKind, QuestionOption};
 use std::collections::BTreeSet;
 
@@ -69,28 +69,7 @@ pub(crate) fn resolve_ask_payload(req: &ChannelAskRequest) -> Result<(String, Ve
 }
 
 fn parse_questions_json_spec(spec: &str) -> Result<Vec<Question>> {
-    let raw = if spec == "-" {
-        let mut buf = String::new();
-        io::stdin()
-            .read_to_string(&mut buf)
-            .context("reading --questions-json from stdin")?;
-        buf
-    } else if let Some(path) = spec.strip_prefix('@') {
-        std::fs::read_to_string(path)
-            .with_context(|| format!("reading --questions-json from {path:?}"))?
-    } else {
-        spec.to_string()
-    };
-    let value: serde_json::Value =
-        serde_json::from_str(&raw).context("parsing --questions-json")?;
-    if value.is_array() {
-        serde_json::from_value(value).context("decoding questions array")
-    } else if value.is_object() {
-        let single: Question = serde_json::from_value(value).context("decoding question object")?;
-        Ok(vec![single])
-    } else {
-        bail!("--questions-json must be a JSON array of questions or a single question object")
-    }
+    super::read_json_array_or_single(spec, "--questions-json", "questions", "question")
 }
 
 fn build_single_question(

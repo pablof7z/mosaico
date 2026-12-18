@@ -163,7 +163,7 @@ fn capture_member_facts(
     channel: &str,
     index: &MemberFactIndex,
 ) -> Result<(bool, Vec<MemberFacts>)> {
-    let hydrated = store.group_state_available(channel)?;
+    let hydrated = store.view().groups().group_state_available(channel);
     let members = store
         .list_channel_members(channel)?
         .iter()

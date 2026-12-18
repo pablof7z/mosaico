@@ -29,6 +29,8 @@ fn register_local_in(
             agent_slug: slug.to_string(),
             launch_channel_h: channel.to_string(),
             work_root: store
+                .view()
+                .groups()
                 .root_channel_of(channel)
                 .unwrap()
                 .unwrap_or_else(|| channel.to_string()),

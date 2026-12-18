@@ -75,14 +75,8 @@ pub(crate) fn capture_inputs(
         // Keep relay roles in the frozen input; rendered rows do not expose them.
         let members: BTreeMap<String, String> = match store.list_channel_members(h) {
             Ok(rows) => {
-                match store.group_state_available(h) {
-                    Ok(true) => {
-                        hydrated.insert(h.clone());
-                    }
-                    Ok(false) => {}
-                    Err(error) => {
-                        tracing::debug!(channel = %h, %error, "membership hydration unavailable");
-                    }
+                if store.view().groups().group_state_available(h) {
+                    hydrated.insert(h.clone());
                 }
                 let facts = rows
                     .iter()

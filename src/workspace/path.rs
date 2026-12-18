@@ -61,7 +61,7 @@ pub(crate) fn root_for_store(store: &crate::state::Store, channel_h: &str) -> Re
     if channel_h.is_empty() {
         return Ok(String::new());
     }
-    if let Some(root) = store.root_channel_of(channel_h)? {
+    if let Some(root) = store.view().groups().root_channel_of(channel_h)? {
         return Ok(root);
     }
     if store.workspace_path(channel_h)?.is_some() {

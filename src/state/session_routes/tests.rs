@@ -280,7 +280,13 @@ fn route_fence(store: &Store, pubkey: &str, channel_h: &str) -> (u64, u64) {
 }
 
 fn insert_chat(store: &Store, id: &str, channel_h: &str, created_at: u64) -> RelayEvent {
-    let mut events = store.events_by_kind(9, u32::MAX).unwrap();
+    let mut events: Vec<RelayEvent> = store
+        .view()
+        .events()
+        .iter()
+        .filter(|event| event.kind == 9)
+        .cloned()
+        .collect();
     events.retain(|event| event.id != id);
     let event = RelayEvent {
         id: id.into(),

@@ -90,12 +90,6 @@ impl GroupProjection {
             .is_some_and(|root| root == channel_h))
     }
 
-    pub(crate) fn is_subchannel(&self, channel_h: &str) -> Result<bool> {
-        Ok(self
-            .root_channel_of(channel_h)?
-            .is_some_and(|root| root != channel_h))
-    }
-
     pub(crate) fn list_root_channels(&self) -> Vec<Channel> {
         self.channels()
             .filter(|channel| channel.parent.is_empty())
@@ -173,10 +167,6 @@ impl GroupProjection {
             })
             .map(|group| group.id.clone())
             .collect()
-    }
-
-    pub(crate) fn count_channel_members(&self, channel_h: &str) -> u64 {
-        self.list_channel_members(channel_h).len() as u64
     }
 
     pub(crate) fn group_state_available(&self, channel_h: &str) -> bool {

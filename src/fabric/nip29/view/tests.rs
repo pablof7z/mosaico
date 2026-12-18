@@ -246,7 +246,15 @@ fn decode_derives_every_read_model_from_signed_events() {
         "slug enriched from the profile"
     );
     let chat_id = chat.id.to_hex();
-    assert_eq!(current.event(&chat_id).unwrap().channel_h, "alpha");
+    assert_eq!(
+        current
+            .events()
+            .iter()
+            .find(|e| e.id == chat_id)
+            .unwrap()
+            .channel_h,
+        "alpha"
+    );
     let message = current.message(&chat_id).unwrap();
     assert_eq!(message.message.body, "hello");
     assert_eq!(message.reply_target.as_deref(), Some("parent-id"));

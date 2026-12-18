@@ -3,27 +3,6 @@
 use super::*;
 
 impl Store {
-    pub fn get_event(&self, id: &str) -> Result<Option<RelayEvent>> {
-        Ok(self.view().event(id).cloned())
-    }
-
-    pub fn get_event_by_prefix(&self, prefix: &str) -> Result<Option<RelayEvent>> {
-        let view = self.view();
-        let mut matches = view
-            .events()
-            .iter()
-            .filter(|event| event.id.starts_with(prefix));
-        let first = matches.next().cloned();
-        if matches.next().is_some() {
-            anyhow::bail!("ambiguous id prefix {prefix:?}: matches more than one event");
-        }
-        Ok(first)
-    }
-
-    pub fn has_event(&self, id: &str) -> Result<bool> {
-        Ok(self.view().event(id).is_some())
-    }
-
     pub fn chat_for_channel(
         &self,
         channel_h: &str,
@@ -100,22 +79,6 @@ impl Store {
                 events.push(event.clone());
             }
         }
-        events.sort_by(|left, right| {
-            (&right.created_at, &right.id).cmp(&(&left.created_at, &left.id))
-        });
-        events.truncate(limit as usize);
-        Ok(events)
-    }
-
-    pub fn events_by_kind(&self, kind: u32, limit: u32) -> Result<Vec<RelayEvent>> {
-        let kind = u16::try_from(kind).context("Nostr kind exceeds u16")?;
-        let mut events = self
-            .view()
-            .events()
-            .iter()
-            .filter(|event| event.kind == kind as u32)
-            .cloned()
-            .collect::<Vec<_>>();
         events.sort_by(|left, right| {
             (&right.created_at, &right.id).cmp(&(&left.created_at, &left.id))
         });

@@ -190,7 +190,11 @@ mod tests {
             .peek_pending_for_pubkey(&receiver_pk)
             .unwrap()
             .is_empty());
-        assert!(store.has_event(&ambient.id.to_hex()).unwrap());
+        assert!(store
+            .view()
+            .events()
+            .iter()
+            .any(|e| e.id == ambient.id.to_hex()));
 
         // Mention execution belongs to the daemon ownership router. The
         // transport projection preserves the explicit recipient for reads and

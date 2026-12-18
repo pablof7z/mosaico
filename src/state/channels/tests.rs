@@ -98,35 +98,35 @@ mod group_hierarchy_tests {
     #[test]
     fn rootness_and_subchannel_predicates_route_through_group_projection() {
         let store = hierarchy_store();
-        assert!(store.is_root_channel("root").unwrap());
-        assert!(!store.is_root_channel("root/task").unwrap());
+        let view = store.view();
+        let groups = view.groups();
+        assert!(groups.is_root_channel("root").unwrap());
+        assert!(!groups.is_root_channel("root/task").unwrap());
         assert!(
-            !store.is_root_channel("never").unwrap(),
+            !groups.is_root_channel("never").unwrap(),
             "unknown is not root"
         );
-        assert!(store.is_subchannel("root/task").unwrap());
-        assert!(store.is_subchannel("root/task/sub").unwrap());
-        assert!(!store.is_subchannel("root").unwrap());
-        assert!(!store.is_subchannel("never").unwrap());
     }
 
     #[test]
     fn root_channel_of_walks_parent_links_to_the_top() {
         let store = hierarchy_store();
+        let view = store.view();
+        let groups = view.groups();
         assert_eq!(
-            store.root_channel_of("root/task/sub").unwrap(),
+            groups.root_channel_of("root/task/sub").unwrap(),
             Some("root".to_string())
         );
         assert_eq!(
-            store.root_channel_of("root/task").unwrap(),
+            groups.root_channel_of("root/task").unwrap(),
             Some("root".to_string())
         );
         assert_eq!(
-            store.root_channel_of("root").unwrap(),
+            groups.root_channel_of("root").unwrap(),
             Some("root".to_string())
         );
         assert_eq!(
-            store.root_channel_of("never").unwrap(),
+            groups.root_channel_of("never").unwrap(),
             None,
             "unknown ancestry is not root"
         );
@@ -157,8 +157,9 @@ mod group_hierarchy_tests {
         assert_eq!(roots, vec!["root"]);
 
         let children: Vec<_> = store
+            .view()
+            .groups()
             .list_child_channels("root")
-            .unwrap()
             .into_iter()
             .map(|c| c.channel_h)
             .collect();

@@ -163,7 +163,7 @@ fn build_coverage_snapshot(state: &Arc<DaemonState>) -> Result<CoverageSnapshot>
         // plus channels this backend manages as admin; admins are members.
         let mut owners: BTreeSet<String> = local_pubkeys.into_iter().collect();
         owners.insert(backend_pubkey.clone());
-        daemon_channels.extend(s.list_channels_involving(&owners));
+        daemon_channels.extend(s.view().groups().channels_involving(&owners));
         for channel in s
             .list_channels()
             .context("listing channels for subscription coverage")?

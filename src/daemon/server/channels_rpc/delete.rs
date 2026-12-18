@@ -32,7 +32,7 @@ pub(in crate::daemon::server) async fn delete_channel(
     // Check both the local view and a fresh relay snapshot so a cold view
     // cannot miss live children and orphan them via kind:9008.
     let mut child_ids: BTreeSet<String> = state
-        .with_store(|s| s.list_child_channels(channel))?
+        .with_store(|s| s.view().groups().list_child_channels(channel))
         .into_iter()
         .map(|child| child.channel_h)
         .collect();

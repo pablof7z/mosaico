@@ -37,7 +37,6 @@ pub(crate) struct Nip29View {
     profile_index: HashMap<String, usize>,
     statuses: Vec<Status>,
     events: Vec<RelayEvent>,
-    event_index: HashMap<String, usize>,
     messages: Vec<MessageProjection>,
     message_index: HashMap<String, usize>,
     reactions: Vec<ReactionProjection>,
@@ -110,7 +109,6 @@ impl Nip29View {
                 status.slug = profiles[index].slug.clone();
             }
         }
-        let event_index = first_index(events.iter().map(|event| &event.id));
         let messages = events.iter().filter_map(decode_message).collect::<Vec<_>>();
         let message_index = first_index(messages.iter().map(|row| &row.message.message_id));
         let reactions = events.iter().filter_map(decode_reaction).collect();
@@ -122,7 +120,6 @@ impl Nip29View {
             profile_index,
             statuses,
             events,
-            event_index,
             messages,
             message_index,
             reactions,
@@ -158,10 +155,6 @@ impl Nip29View {
 
     pub(crate) fn events(&self) -> &[RelayEvent] {
         &self.events
-    }
-
-    pub(crate) fn event(&self, id: &str) -> Option<&RelayEvent> {
-        self.event_index.get(id).map(|&index| &self.events[index])
     }
 
     pub(crate) fn messages(&self) -> &[MessageProjection] {

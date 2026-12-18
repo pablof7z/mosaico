@@ -25,16 +25,10 @@ pub(super) async fn channel_create(path: String, about: String, agents: Vec<Stri
 }
 
 fn parse_agents(agents: &[String]) -> Result<Vec<serde_json::Value>> {
-    let mut parsed: Vec<serde_json::Value> = Vec::with_capacity(agents.len());
-    for a in agents {
-        let target = crate::idref::parse_agent_backend_ref(a)
-            .with_context(|| format!("malformed --agent {a:?}: expected slug@backend"))?;
-        let backend = target
-            .backend
-            .with_context(|| format!("malformed --agent {a:?}: expected slug@backend"))?;
-        parsed.push(serde_json::json!({ "slug": target.slug, "backend": backend }));
-    }
-    Ok(parsed)
+    agents
+        .iter()
+        .map(|a| crate::channel_render::parse_agent_spec(a))
+        .collect()
 }
 
 #[cfg(test)]

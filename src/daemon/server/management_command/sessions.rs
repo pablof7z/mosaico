@@ -68,7 +68,9 @@ fn session_summaries_from_store(
         (Some(root), _) => Some(channel_subtree(&channels, root)),
         (None, Some(signer)) => {
             let admin_channels: BTreeSet<String> = store
-                .list_channels_where_admin(signer)?
+                .view()
+                .groups()
+                .list_channels_where_admin(signer)
                 .into_iter()
                 .collect();
             Some(admin_channels)

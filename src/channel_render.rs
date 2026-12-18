@@ -158,6 +158,16 @@ pub(crate) fn format_channel_leave_result(result: &Value) -> String {
     format!("left channel {channel}")
 }
 
+/// Parse a single `"slug@backend"` channel-create agent spec into an RPC object.
+pub(crate) fn parse_agent_spec(raw: &str) -> Result<Value> {
+    let parsed = crate::idref::parse_agent_backend_ref(raw)
+        .with_context(|| format!("malformed agent {raw:?}: expected slug@backend"))?;
+    let backend = parsed
+        .backend
+        .with_context(|| format!("agent {raw:?} must include @backend"))?;
+    Ok(serde_json::json!({ "slug": parsed.slug, "backend": backend }))
+}
+
 /// Parse `["slug@backend", ...]` channel-create agent specs into RPC objects.
 pub(crate) fn parse_agent_specs(agents: &[Value]) -> Result<Vec<Value>> {
     agents
@@ -166,12 +176,7 @@ pub(crate) fn parse_agent_specs(agents: &[Value]) -> Result<Vec<Value>> {
             let raw = agent
                 .as_str()
                 .context("agents entries must be strings like slug@backend")?;
-            let parsed = crate::idref::parse_agent_backend_ref(raw)
-                .with_context(|| format!("malformed agent {raw:?}"))?;
-            let backend = parsed
-                .backend
-                .with_context(|| format!("agent {raw:?} must include @backend"))?;
-            Ok(serde_json::json!({ "slug": parsed.slug, "backend": backend }))
+            parse_agent_spec(raw)
         })
         .collect()
 }

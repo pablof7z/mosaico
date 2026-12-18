@@ -22,8 +22,8 @@ fn retracting_an_event_removes_exactly_that_row() {
     store.install_test_relay_delivery(TestRelayDelivery::new().events([a, b.clone()]));
 
     store.install_test_relay_delivery(TestRelayDelivery::new().events([b]));
-    assert!(store.get_event("a").unwrap().is_none());
-    assert!(store.get_event("b").unwrap().is_some());
+    assert!(!store.view().events().iter().any(|e| e.id == "a"));
+    assert!(store.view().events().iter().any(|e| e.id == "b"));
 }
 
 #[test]
@@ -67,25 +67,6 @@ fn chat(id: &str, created_at: u64, channel: &str) -> RelayEvent {
 }
 
 #[test]
-fn get_event_by_prefix_returns_unique_and_rejects_ambiguous() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_relay_delivery(
-        TestRelayDelivery::new().events([chat("abc", 1, "h1"), chat("abe", 2, "h1")]),
-    );
-    // Unique prefix resolves to the one match.
-    assert_eq!(store.get_event_by_prefix("abc").unwrap().unwrap().id, "abc");
-    // Shared prefix matches more than one → error, not a silent pick.
-    assert!(store
-        .get_event_by_prefix("ab")
-        .unwrap_err()
-        .to_string()
-        .contains("ambiguous"));
-    assert!(store.get_event_by_prefix("zzz").unwrap().is_none());
-    assert!(store.has_event("abc").unwrap());
-    assert!(!store.has_event("zzz").unwrap());
-}
-
-#[test]
 fn chat_for_channel_filters_by_channel_since_and_limit() {
     let store = Store::open_memory().unwrap();
     store.install_test_relay_delivery(TestRelayDelivery::new().events([
@@ -111,25 +92,6 @@ fn chat_for_channel_filters_by_channel_since_and_limit() {
         .chat_for_channel("never", 0, u32::MAX)
         .unwrap()
         .is_empty());
-}
-
-#[test]
-fn events_by_kind_returns_recent_first_and_filters_kind() {
-    let store = Store::open_memory().unwrap();
-    let mut reaction = chat("r1", 30, "h1");
-    reaction.kind = 7;
-    store.install_test_relay_delivery(TestRelayDelivery::new().events([
-        chat("a", 10, "h1"),
-        chat("b", 20, "h1"),
-        reaction,
-    ]));
-    let ids = |events: Vec<RelayEvent>| events.into_iter().map(|e| e.id).collect::<Vec<_>>();
-    assert_eq!(
-        ids(store.events_by_kind(9, u32::MAX).unwrap()),
-        vec!["b", "a"]
-    );
-    assert_eq!(ids(store.events_by_kind(7, u32::MAX).unwrap()), vec!["r1"]);
-    assert!(store.events_by_kind(99, u32::MAX).unwrap().is_empty());
 }
 
 #[test]

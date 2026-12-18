@@ -53,7 +53,13 @@ fn deliver_chat(
         .unwrap_or_else(|| "[]".to_string());
     state
         .with_store(|store| {
-            let mut events = store.events_by_kind(9, u32::MAX)?;
+            let mut events: Vec<RelayEvent> = store
+                .view()
+                .events()
+                .iter()
+                .filter(|event| event.kind == 9)
+                .cloned()
+                .collect();
             events.push(RelayEvent {
                 id: id.into(),
                 kind: 9,
@@ -258,7 +264,13 @@ fn deliver_chat_with_tags(
 ) {
     state
         .with_store(|store| {
-            let mut events = store.events_by_kind(9, u32::MAX)?;
+            let mut events: Vec<RelayEvent> = store
+                .view()
+                .events()
+                .iter()
+                .filter(|event| event.kind == 9)
+                .cloned()
+                .collect();
             events.push(RelayEvent {
                 id: id.into(),
                 kind: 9,

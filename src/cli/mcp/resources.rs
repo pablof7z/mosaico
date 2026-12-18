@@ -229,16 +229,7 @@ fn operator_params(extra: Value) -> Value {
     let cwd = std::env::current_dir()
         .ok()
         .map(|p| p.to_string_lossy().to_string());
-    merge(json!({ "cwd": cwd }), extra)
-}
-
-fn merge(mut base: Value, extra: Value) -> Value {
-    if let (Some(base), Some(extra)) = (base.as_object_mut(), extra.as_object()) {
-        for (key, value) in extra {
-            base.insert(key.clone(), value.clone());
-        }
-    }
-    base
+    crate::cli::context::merge_rpc_params(json!({ "cwd": cwd }), extra)
 }
 
 async fn daemon_call(method: &str, params: Value) -> Result<Value> {

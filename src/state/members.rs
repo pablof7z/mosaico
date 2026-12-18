@@ -4,7 +4,6 @@
 //! persisted or optimistically changed in Mosaico's SQLite store.
 
 use super::*;
-use std::collections::BTreeSet;
 
 impl Store {
     /// Can this pubkey manage the channel? (role='admin')
@@ -17,30 +16,9 @@ impl Store {
         Ok(self.view().groups().is_channel_member(channel_h, pubkey))
     }
 
-    /// Has Nostr runtime supplied usable aggregate group state for this channel?
-    pub fn group_state_available(&self, channel_h: &str) -> Result<bool> {
-        Ok(self.view().groups().group_state_available(channel_h))
-    }
-
     /// All members (admins and members) of a channel.
     pub fn list_channel_members(&self, channel_h: &str) -> Result<Vec<ChannelMember>> {
         Ok(self.view().groups().list_channel_members(channel_h))
-    }
-
-    /// Channels any of `pubkeys` belongs to in any role, in one pass over the
-    /// groups. Used by the subscription planner for every local identity.
-    pub fn list_channels_involving(&self, pubkeys: &BTreeSet<String>) -> BTreeSet<String> {
-        self.view().groups().channels_involving(pubkeys)
-    }
-
-    /// Channels this pubkey can manage (every channel where it is an admin).
-    pub fn list_channels_where_admin(&self, pubkey: &str) -> Result<Vec<String>> {
-        Ok(self.view().groups().list_channels_where_admin(pubkey))
-    }
-
-    /// Number of members (admins + members) in a channel.
-    pub fn count_channel_members(&self, channel_h: &str) -> Result<u64> {
-        Ok(self.view().groups().count_channel_members(channel_h))
     }
 }
 
@@ -90,37 +68,41 @@ mod tests {
             .map(|m| (m.pubkey.as_str(), m.role.as_str()))
             .collect();
         assert_eq!(roles, vec![("A", "admin"), ("B", "member")]);
-        assert_eq!(store.count_channel_members("root").unwrap(), 2);
         assert!(store.list_channel_members("missing").unwrap().is_empty());
     }
 
     #[test]
     fn channel_membership_queries_cover_both_roles() {
+        use std::collections::BTreeSet;
         let store = two_channel_store();
+        let view = store.view();
+        let groups = view.groups();
         // B is an admin of root/task and a plain member of root.
         assert_eq!(
-            store.list_channels_involving(&BTreeSet::from(["B".to_string()])),
+            groups.channels_involving(&BTreeSet::from(["B".to_string()])),
             BTreeSet::from(["root".to_string(), "root/task".to_string()])
         );
         assert_eq!(
-            store.list_channels_involving(&BTreeSet::from(["C".to_string(), "X".to_string()])),
+            groups.channels_involving(&BTreeSet::from(["C".to_string(), "X".to_string()])),
             BTreeSet::from(["root/task".to_string()])
         );
-        let mut where_admin = store.list_channels_where_admin("B").unwrap();
+        let mut where_admin = groups.list_channels_where_admin("B");
         where_admin.sort();
         assert_eq!(where_admin, vec!["root/task"]);
-        let mut a_admin = store.list_channels_where_admin("A").unwrap();
+        let mut a_admin = groups.list_channels_where_admin("A");
         a_admin.sort();
         assert_eq!(a_admin, vec!["root"]);
         // A plain member with no admin role anywhere.
-        assert!(store.list_channels_where_admin("C").unwrap().is_empty());
+        assert!(groups.list_channels_where_admin("C").is_empty());
     }
 
     #[test]
     fn group_state_available_reflects_projection_presence() {
         let store = two_channel_store();
-        assert!(store.group_state_available("root").unwrap());
-        assert!(store.group_state_available("root/task").unwrap());
-        assert!(!store.group_state_available("never-seen").unwrap());
+        let view = store.view();
+        let groups = view.groups();
+        assert!(groups.group_state_available("root"));
+        assert!(groups.group_state_available("root/task"));
+        assert!(!groups.group_state_available("never-seen"));
     }
 }

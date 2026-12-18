@@ -1,5 +1,5 @@
 use super::*;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use nip29_questions::QuestionAnswer;
 
 pub(in crate::cli) struct ChannelAnswerRequest {
@@ -43,28 +43,7 @@ pub(crate) fn resolve_answers(
 }
 
 fn parse_answers_json_spec(spec: &str) -> Result<Vec<QuestionAnswer>> {
-    let raw = if spec == "-" {
-        let mut buf = String::new();
-        io::stdin()
-            .read_to_string(&mut buf)
-            .context("reading --answers-json from stdin")?;
-        buf
-    } else if let Some(path) = spec.strip_prefix('@') {
-        std::fs::read_to_string(path)
-            .with_context(|| format!("reading --answers-json from {path:?}"))?
-    } else {
-        spec.to_string()
-    };
-    let value: serde_json::Value = serde_json::from_str(&raw).context("parsing --answers-json")?;
-    let answers: Vec<QuestionAnswer> = if value.is_array() {
-        serde_json::from_value(value).context("decoding answers array")?
-    } else if value.is_object() {
-        let single: QuestionAnswer =
-            serde_json::from_value(value).context("decoding answer object")?;
-        vec![single]
-    } else {
-        bail!("--answers-json must be a JSON array of answers or a single answer object")
-    };
+    let answers = super::read_json_array_or_single(spec, "--answers-json", "answers", "answer")?;
     if answers.is_empty() {
         bail!("at least one answer is required");
     }

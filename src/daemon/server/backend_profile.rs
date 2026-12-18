@@ -133,8 +133,10 @@ pub(in crate::daemon::server) fn managed_roots(
         return Ok(Vec::new());
     }
     let mut roots = Vec::new();
-    for channel_h in store.list_channels_where_admin(management_pubkey)? {
-        let Some(channel) = store.get_channel(&channel_h)? else {
+    let view = store.view();
+    let groups = view.groups();
+    for channel_h in groups.list_channels_where_admin(management_pubkey) {
+        let Some(channel) = groups.get_channel(&channel_h) else {
             continue;
         };
         if channel.parent.is_empty() && !channel.is_archived() {

@@ -85,29 +85,7 @@ pub(in crate::cli) async fn daemon_search(params: Value) -> Result<Value> {
 }
 
 pub(in crate::cli) fn parse_search_time(raw: &str) -> Result<u64, String> {
-    if let Ok(timestamp) = raw.parse::<u64>() {
-        return Ok(timestamp);
-    }
-    let value = raw.trim();
-    let (number, unit) = value.split_at(value.len().saturating_sub(1));
-    let amount = number
-        .parse::<u64>()
-        .map_err(|_| format!("invalid time {raw:?}; use a Unix timestamp or duration like 2h"))?;
-    let factor = match unit {
-        "s" | "S" => 1,
-        "m" | "M" => 60,
-        "h" | "H" => 60 * 60,
-        "d" | "D" => 24 * 60 * 60,
-        _ => {
-            return Err(format!(
-                "invalid time {raw:?}; duration units are s, m, h, or d"
-            ))
-        }
-    };
-    let seconds = amount
-        .checked_mul(factor)
-        .ok_or_else(|| format!("duration {raw:?} is too large"))?;
-    Ok(crate::util::now_secs().saturating_sub(seconds))
+    crate::util::parse_time(raw).map_err(|error| error.to_string())
 }
 
 pub(in crate::cli) fn render_response(response: &Value) -> Result<String> {

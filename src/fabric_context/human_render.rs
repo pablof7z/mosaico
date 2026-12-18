@@ -55,7 +55,7 @@ fn render_human_workspace(
     let root = if color {
         colors.paint(
             &root,
-            &crate::workspace::name_for_root(store, &view.name),
+            &crate::workspace::name_for_root(store.view().groups(), &view.name),
             false,
         )
     } else {

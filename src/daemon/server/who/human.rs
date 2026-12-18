@@ -23,7 +23,7 @@ pub(super) fn append_other_roots(
         let name = if color {
             colors.paint(
                 &root.root,
-                &crate::workspace::name_for_root(store, &root.root),
+                &crate::workspace::name_for_root(store.view().groups(), &root.root),
                 true,
             )
         } else {

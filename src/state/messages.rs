@@ -4,19 +4,12 @@
 //! SQLite retains only the independently keyed local attachment directory.
 
 use super::*;
-use crate::fabric::nip29::view::MessageProjection;
 use std::collections::BTreeMap;
 
 mod attachments;
 mod wait_cursor;
 
 impl Store {
-    /// One chat projection by id, or `None` if the id is absent or not a chat
-    /// row in the retained window.
-    pub(super) fn message_projection_by_id(&self, message_id: &str) -> Option<MessageProjection> {
-        self.view().message(message_id).cloned()
-    }
-
     pub(super) fn with_local_attachment(&self, mut message: Message) -> Result<Message> {
         message.attachment_dir = self.message_attachment_dir(&message.message_id)?;
         Ok(message)
@@ -41,7 +34,9 @@ impl Store {
     }
 
     pub fn get_message(&self, message_id: &str) -> Result<Option<Message>> {
-        self.message_projection_by_id(message_id)
+        self.view()
+            .message(message_id)
+            .cloned()
             .map(|row| self.with_local_attachment(row.message))
             .transpose()
     }

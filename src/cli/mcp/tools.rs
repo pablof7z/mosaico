@@ -103,11 +103,12 @@ async fn channel_list(args: &Value, identity: &Value) -> Result<String> {
 }
 
 async fn channel_read(args: &Value, identity: &Value) -> Result<String> {
+    let since = parse_since_arg(args)?;
     let params = caller_params(
         json!({
             "id": opt_string(args, "id"),
             "channel": opt_string(args, "channel"),
-            "since": since_arg(args),
+            "since": since,
             "limit": args.get("limit").and_then(Value::as_u64).unwrap_or(20),
             "offset": args.get("offset").and_then(Value::as_u64).unwrap_or(0),
             "tail": true,
@@ -212,12 +213,22 @@ fn opt_string(args: &Value, key: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
-fn since_arg(args: &Value) -> Option<u64> {
-    args.get("since").and_then(|value| {
-        value
-            .as_u64()
-            .or_else(|| value.as_str().map(super::super::admin::parse_since))
-    })
+fn parse_since_arg(args: &Value) -> Result<Option<u64>> {
+    match args.get("since") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => {
+            if let Some(ts) = value.as_u64() {
+                return Ok(Some(ts));
+            }
+            if let Some(raw) = value.as_str() {
+                if raw.trim().is_empty() {
+                    return Ok(None);
+                }
+                return crate::util::parse_time(raw).map(Some);
+            }
+            anyhow::bail!("since must be a unix timestamp or duration like 2h")
+        }
+    }
 }
 
 async fn daemon_identity(method: &str, extra: Value, identity: &Value) -> Result<Value> {
