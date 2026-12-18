@@ -117,7 +117,9 @@ fn root_channel_read_backfill_and_live_scopes_include_nested_descendants() {
 fn channel_read_live_lag_is_terminal_stream_error() {
     let resp = stream_lag_error(42, "channel read --live", 3);
 
-    let err = resp.error.expect("lag response is an error");
+    let crate::daemon::protocol::ResponsePayload::Error(err) = resp.payload else {
+        panic!("lag response is an error");
+    };
     assert_eq!(err.code, "stream_lagged");
     assert!(err
         .message
@@ -129,7 +131,9 @@ fn channel_read_live_lag_is_terminal_stream_error() {
 fn tail_lag_is_terminal_stream_error() {
     let resp = stream_lag_error(7, "tail", 11);
 
-    let err = resp.error.expect("lag response is an error");
+    let crate::daemon::protocol::ResponsePayload::Error(err) = resp.payload else {
+        panic!("lag response is an error");
+    };
     assert_eq!(err.code, "stream_lagged");
     assert!(err.message.contains("tail dropped 11 live event"));
 }

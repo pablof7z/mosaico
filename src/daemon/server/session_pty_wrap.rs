@@ -92,7 +92,7 @@ pub(in crate::daemon::server) async fn rpc_session_pty_wrap(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: SessionPtyWrapParams =
-        serde_json::from_value(params.clone()).context("parsing session_pty_wrap params")?;
+        serde::Deserialize::deserialize(params).context("parsing session_pty_wrap params")?;
     let Some(rec) = state.with_store(|s| resolution::resolve_public_session(s, &p.session))? else {
         return Ok(refusal("not_found", "no local session matched"));
     };

@@ -10,7 +10,7 @@ pub(super) fn rpc_changed(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let params: PresentationChangedParams = serde_json::from_value(params.clone())
+    let params: PresentationChangedParams = serde::Deserialize::deserialize(params)
         .context("parsing pty_presentation_changed params")?;
     let Some(session) = super::session_for_pty(state, &params.pty_id)? else {
         return Ok(serde_json::json!({"applied": false}));

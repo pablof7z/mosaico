@@ -32,7 +32,7 @@ pub(in crate::daemon::server) fn rpc_who(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: WhoParams = serde_json::from_value(params.clone()).unwrap_or_default();
+    let p: WhoParams = serde::Deserialize::deserialize(params).context("parsing who params")?;
     if p.expired {
         let host = state.host().clone();
         let rows = state.with_store(|s| {

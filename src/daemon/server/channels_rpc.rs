@@ -28,7 +28,7 @@ pub(in crate::daemon::server) async fn rpc_channel_create(
         #[serde(default)]
         about: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_create params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_create params")?;
     crate::channel_about::validate_channel_about(&p.about)?;
     let (parent_ref, name) = crate::channel_ref::split_create_path(&p.channel)?;
 

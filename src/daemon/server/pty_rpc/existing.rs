@@ -12,7 +12,7 @@ pub(in crate::daemon::server) async fn rpc_pty_launch_existing(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: ExistingLaunchParams =
-        serde_json::from_value(params.clone()).context("parsing pty_launch_existing params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_launch_existing params")?;
     let Some(rec) = state
         .with_store(|store| super::super::resolution::resolve_public_session(store, &p.session))?
     else {

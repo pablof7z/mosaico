@@ -23,7 +23,7 @@ pub(in crate::daemon::server) async fn handle_tail<W: AsyncWriteExt + Unpin>(
     params: &serde_json::Value,
     writer: &mut W,
 ) -> Result<()> {
-    let p: TailParams = serde_json::from_value(params.clone()).unwrap_or_default();
+    let p: TailParams = serde::Deserialize::deserialize(params).context("parsing tail params")?;
     let channel = p
         .channel
         .as_deref()

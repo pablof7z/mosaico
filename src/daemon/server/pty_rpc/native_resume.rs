@@ -14,7 +14,7 @@ pub(in crate::daemon::server) async fn rpc_pty_resume_native(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: NativeResumeParams =
-        serde_json::from_value(params.clone()).context("parsing pty_resume_native params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_resume_native params")?;
     let native_id = params.native_id.trim();
     anyhow::ensure!(!native_id.is_empty(), "native session id is empty");
 

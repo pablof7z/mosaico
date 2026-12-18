@@ -44,7 +44,7 @@ pub(super) fn rpc_pty_attach(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: PtyAttachParams =
-        serde_json::from_value(params.clone()).context("parsing pty_attach params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_attach params")?;
     let rec = state
         .with_store(|store| super::resolution::resolve_public_session(store, &p.session))?
         .with_context(|| "PTY attach requires an npub, hex pubkey, or current handle")?;
@@ -85,7 +85,7 @@ pub(super) async fn rpc_pty_resume(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: PtyResumeParams =
-        serde_json::from_value(params.clone()).context("parsing pty_resume params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_resume params")?;
 
     let selector = p.session.trim().trim_start_matches('@');
     let pubkey = crate::idref::normalize_pubkey(selector)

@@ -139,7 +139,7 @@ pub(in crate::daemon::server) async fn rpc_channel_resolve(
         #[serde(default)]
         create_if_absent: bool,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_resolve params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_resolve params")?;
     let channel_h = resolve_channel(
         state,
         &p.channel,

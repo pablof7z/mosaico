@@ -19,7 +19,7 @@ pub(in crate::daemon::server) fn rpc_agent_inventory(
     }
 
     let params: Params =
-        serde_json::from_value(params.clone()).context("agent_inventory params")?;
+        serde::Deserialize::deserialize(params).context("agent_inventory params")?;
     let inventory = state.agent_inventory(params.cwd.as_deref())?;
     Ok(serde_json::to_value(inventory)?)
 }

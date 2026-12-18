@@ -100,7 +100,7 @@ pub(in crate::daemon::server) async fn rpc_channel_join(
     struct P {
         channel: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_join params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_join params")?;
     let rec = resolve_caller(state, params, "channel join")?;
     let channel = resolve_target_channel(state, &p.channel)?;
     let already_joined =
@@ -130,7 +130,7 @@ pub(in crate::daemon::server) async fn rpc_channel_leave(
     struct P {
         channel: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_leave params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_leave params")?;
     let rec = resolve_caller(state, params, "channel leave")?;
     let channel = resolve_target_channel(state, &p.channel)?;
     let channel_ref =

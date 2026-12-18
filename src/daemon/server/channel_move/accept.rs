@@ -11,7 +11,7 @@ pub(in crate::daemon::server) async fn rpc_accept(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: AcceptParams = serde_json::from_value(params.clone()).context("channel_move_accept")?;
+    let p: AcceptParams = serde::Deserialize::deserialize(params).context("channel_move_accept")?;
     let name = p.name.trim();
     if name.is_empty() || name.contains('.') || name.contains('/') {
         anyhow::bail!("--yes-lets-move requires one concise child-channel name");

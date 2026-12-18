@@ -28,7 +28,7 @@ pub(super) fn rpc_operator_sessions(
     let params: OperatorSessionsParams = if params.is_null() {
         OperatorSessionsParams::default()
     } else {
-        serde_json::from_value(params.clone()).context("operator_sessions params")?
+        serde::Deserialize::deserialize(params).context("operator_sessions params")?
     };
     let endpoints = crate::pty::read_all_metadata()
         .into_iter()

@@ -56,7 +56,7 @@ pub(in crate::daemon::server) fn rpc_channel_search(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: SearchParams =
-        serde_json::from_value(params.clone()).context("invalid channel_search parameters")?;
+        serde::Deserialize::deserialize(params).context("invalid channel_search parameters")?;
     validate_params(&params)?;
     let query = if let Some(cursor) = params.cursor.as_deref() {
         decode_cursor(cursor)?

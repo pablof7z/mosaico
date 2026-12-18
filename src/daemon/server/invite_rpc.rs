@@ -38,7 +38,7 @@ pub(super) async fn rpc_invite(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: InviteParams = serde_json::from_value(params.clone()).context("invite params")?;
+    let p: InviteParams = serde::Deserialize::deserialize(params).context("invite params")?;
     let session = p.session.as_deref().filter(|s| !s.trim().is_empty());
     let Some(session_id) = session else {
         anyhow::bail!("invite requires a session; use dispatch to start a new agent session");

@@ -11,7 +11,7 @@ fn rpc_agent_usage(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: AgentUsageParams =
-        serde_json::from_value(params.clone()).context("agent_usage params")?;
+        serde::Deserialize::deserialize(params).context("agent_usage params")?;
     let rows = state.with_store(|store| store.agent_usage_since(params.since))?;
     Ok(serde_json::json!({
         "agents": rows.into_iter().map(|row| serde_json::json!({

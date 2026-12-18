@@ -256,7 +256,13 @@ pub(in crate::daemon::server) async fn serve_connection(
         };
         match req.method.as_str() {
             "tail" => {
-                handle_tail(&state, req.id, &req.params, &mut writer).await?;
+                if let Err(e) = handle_tail(&state, req.id, &req.params, &mut writer).await {
+                    let _ = write_json(
+                        &mut writer,
+                        &Response::err(req.id, "tail_failed", format!("{e:#}")),
+                    )
+                    .await;
+                }
                 break; // tail owns the connection until the client disconnects
             }
             "channel_read" => {

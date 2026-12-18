@@ -19,7 +19,7 @@ pub(in crate::daemon::server) async fn rpc_session_start(
 ) -> Result<serde_json::Value> {
     progress_emit(&progress, "session_start", "parsing hook payload");
     let mut p: SessionStartParams =
-        serde_json::from_value(params.clone()).context("parsing session_start params")?;
+        serde::Deserialize::deserialize(params).context("parsing session_start params")?;
     if p.agent.trim().is_empty() {
         anyhow::bail!("session_start requires an agent slug");
     }

@@ -14,7 +14,7 @@ struct ChannelReplyParams {
 
 fn parse_params(params: &serde_json::Value) -> Result<ChannelReplyParams> {
     super::params::validate_reply(params)?;
-    serde_json::from_value(params.clone()).context("parsing channel_reply params")
+    serde::Deserialize::deserialize(params).context("parsing channel_reply params")
 }
 
 pub(in crate::daemon::server) async fn rpc_channel_reply(

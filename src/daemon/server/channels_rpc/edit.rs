@@ -11,7 +11,7 @@ pub(in crate::daemon::server) async fn rpc_channel_edit(
         channel: String,
         about: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_edit params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_edit params")?;
     crate::channel_about::validate_channel_about(&p.about)?;
     // Operator TUI and agent CLI both edit via the management key. A session
     // anchor is optional; when present it only identifies the caller for logs.

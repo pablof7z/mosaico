@@ -95,12 +95,16 @@ pub struct Welcome {
 
 // ── requests ───────────────────────────────────────────────────────────────
 
+fn default_empty_object() -> serde_json::Value {
+    serde_json::Value::Object(serde_json::Map::new())
+}
+
 /// A single RPC request line: `{"id":1,"method":"who","params":{…}}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
     pub id: u64,
     pub method: String,
-    #[serde(default)]
+    #[serde(default = "default_empty_object")]
     pub params: serde_json::Value,
 }
 
@@ -113,60 +117,61 @@ pub struct PleaseExit {
 
 // ── responses ────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RpcError {
     pub code: String,
     pub message: String,
 }
 
-/// One response frame. Exactly one of the option fields is set.
-///   - `ok`:    single terminal result for a one-shot verb.
-///   - `error`: terminal error.
-///   - `item`:  one element of a streaming response (`tail`).
-///   - `end`:   terminates a streaming response.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+/// Terminal or streaming payload of a single [`Response`] frame.
+/// Wire format is flattened onto [`Response`]:
+///   - `{"id":1,"ok":...}`
+///   - `{"id":1,"error":{"code":...,"message":...}}`
+///   - `{"id":1,"item":...}`
+///   - `{"id":1,"end":true}`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResponsePayload {
+    Ok(serde_json::Value),
+    Error(RpcError),
+    Item(serde_json::Value),
+    End(bool),
+}
+
+/// One response frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Response {
     pub id: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ok: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<RpcError>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub item: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub end: Option<bool>,
+    #[serde(flatten)]
+    pub payload: ResponsePayload,
 }
 
 impl Response {
     pub fn ok(id: u64, val: serde_json::Value) -> Self {
         Response {
             id,
-            ok: Some(val),
-            ..Default::default()
+            payload: ResponsePayload::Ok(val),
         }
     }
     pub fn err(id: u64, code: &str, message: impl Into<String>) -> Self {
         Response {
             id,
-            error: Some(RpcError {
+            payload: ResponsePayload::Error(RpcError {
                 code: code.into(),
                 message: message.into(),
             }),
-            ..Default::default()
         }
     }
     pub fn item(id: u64, val: serde_json::Value) -> Self {
         Response {
             id,
-            item: Some(val),
-            ..Default::default()
+            payload: ResponsePayload::Item(val),
         }
     }
     pub fn end(id: u64) -> Self {
         Response {
             id,
-            end: Some(true),
-            ..Default::default()
+            payload: ResponsePayload::End(true),
         }
     }
 }
@@ -207,5 +212,56 @@ mod tests {
         let msg = daemon_too_new_message(58, 57);
         assert!(msg.contains("daemon protocol 58 is newer"));
         assert!(msg.contains("restart your mosaico session"));
+    }
+
+    #[test]
+    fn response_payload_wire_format_is_flattened_for_external_clients() {
+        let ok_null = Response::ok(1, serde_json::Value::Null);
+        assert_eq!(
+            serde_json::to_value(&ok_null).unwrap(),
+            serde_json::json!({"id": 1, "ok": null})
+        );
+        assert_eq!(
+            serde_json::from_str::<Response>(&serde_json::to_string(&ok_null).unwrap()).unwrap(),
+            ok_null
+        );
+
+        let ok_obj = Response::ok(2, serde_json::json!({"pong": true}));
+        assert_eq!(
+            serde_json::to_value(&ok_obj).unwrap(),
+            serde_json::json!({"id": 2, "ok": {"pong": true}})
+        );
+
+        let err = Response::err(3, "bad", "nope");
+        assert_eq!(
+            serde_json::to_value(&err).unwrap(),
+            serde_json::json!({"id": 3, "error": {"code": "bad", "message": "nope"}})
+        );
+        assert_eq!(
+            serde_json::from_str::<Response>(&serde_json::to_string(&err).unwrap()).unwrap(),
+            err
+        );
+
+        let item = Response::item(4, serde_json::json!({"kind": "progress"}));
+        assert_eq!(
+            serde_json::to_value(&item).unwrap(),
+            serde_json::json!({"id": 4, "item": {"kind": "progress"}})
+        );
+
+        let end = Response::end(5);
+        assert_eq!(
+            serde_json::to_value(&end).unwrap(),
+            serde_json::json!({"id": 5, "end": true})
+        );
+        assert_eq!(
+            serde_json::from_str::<Response>(&serde_json::to_string(&end).unwrap()).unwrap(),
+            end
+        );
+    }
+
+    #[test]
+    fn omitted_request_params_default_to_empty_object() {
+        let req: Request = serde_json::from_str(r#"{"id":7,"method":"who"}"#).unwrap();
+        assert_eq!(req.params, serde_json::json!({}));
     }
 }

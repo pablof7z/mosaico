@@ -35,7 +35,7 @@ pub(in crate::daemon::server) async fn rpc_my_session_status(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: MySessionStatusParams =
-        serde_json::from_value(params.clone()).context("my session status params")?;
+        serde::Deserialize::deserialize(params).context("my session status params")?;
     let title = crate::session_title::normalize(&p.title)?;
     let rec = resolve_caller(state, params, "my session status")?;
     state.with_store(|s| s.set_session_title(&rec.pubkey, &title))?;

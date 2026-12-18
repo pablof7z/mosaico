@@ -43,7 +43,7 @@ pub(super) async fn rpc_wait(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: WaitParams = serde_json::from_value(params.clone())?;
+    let p: WaitParams = serde::Deserialize::deserialize(params)?;
     if p.timeout_secs == 0 || p.timeout_secs > 60 {
         anyhow::bail!("session delivery timeout must be between 1 and 60 seconds");
     }
@@ -106,7 +106,7 @@ pub(super) async fn rpc_ack(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: AckParams = serde_json::from_value(params.clone())?;
+    let p: AckParams = serde::Deserialize::deserialize(params)?;
     if p.lease_id.trim().is_empty() {
         anyhow::bail!("session delivery acknowledgement requires lease_id");
     }

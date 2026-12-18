@@ -41,7 +41,8 @@ pub(in crate::daemon::server) async fn handle_channel_read<W: AsyncWriteExt + Un
     params: &serde_json::Value,
     writer: &mut W,
 ) -> Result<()> {
-    let p: ChatReadParams = serde_json::from_value(params.clone()).unwrap_or_default();
+    let p: ChatReadParams =
+        serde::Deserialize::deserialize(params).context("parsing channel_read params")?;
     if let Some(event_id) = p.id.as_deref().filter(|s| !s.trim().is_empty()) {
         let row = state
             .with_store(|s| s.get_message_by_prefix(event_id))
@@ -192,7 +193,8 @@ pub(in crate::daemon::server) async fn channel_read_snapshot(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<Vec<serde_json::Value>> {
-    let p: ChatReadParams = serde_json::from_value(params.clone()).unwrap_or_default();
+    let p: ChatReadParams =
+        serde::Deserialize::deserialize(params).context("parsing channel_read params")?;
     if let Some(event_id) = p.id.as_deref().filter(|s| !s.trim().is_empty()) {
         let row = state
             .with_store(|s| s.get_message_by_prefix(event_id))

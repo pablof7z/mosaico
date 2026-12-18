@@ -34,7 +34,7 @@ pub async fn rpc_channel_members(
     struct P {
         channel: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_members params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_members params")?;
     absolute::require_full_path("channel", &p.channel)?;
     let channel_h =
         match state.with_store(|s| absolute::resolve_absolute_channel_ref(s, &p.channel)) {
@@ -91,7 +91,7 @@ pub async fn rpc_channel_add_member(
         #[serde(default)]
         admin: bool,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_add_member params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_add_member params")?;
 
     let channel_h = match resolve_add_channel(state, params, &p.channel)? {
         ChannelResolution::Unique(h) => h,
@@ -209,7 +209,7 @@ pub async fn rpc_channel_remove_member(
         channel: String,
         pubkey: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_remove_member params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_remove_member params")?;
 
     let pubkey_hex = resolve_pubkey_hex(&p.pubkey).await?;
     absolute::require_full_path("channel", &p.channel)?;

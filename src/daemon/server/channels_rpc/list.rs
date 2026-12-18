@@ -43,7 +43,7 @@ pub(in crate::daemon::server) fn rpc_channel_list(
         #[serde(default)]
         workspace: Option<String>,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_list params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_list params")?;
     let selected =
         usize::from(p.all) + usize::from(p.recursive) + usize::from(p.workspace.is_some());
     anyhow::ensure!(

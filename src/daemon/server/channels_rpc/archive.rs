@@ -8,7 +8,7 @@ pub(in crate::daemon::server) async fn rpc_channel_archive(
     struct P {
         channel: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_archive params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_archive params")?;
     let _rec = resolve_caller(state, params, "channel archive")?;
     let channel = resolve_target_channel(state, &p.channel)?;
 

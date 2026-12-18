@@ -13,7 +13,7 @@ pub(super) async fn rpc_resolve(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: Params = serde_json::from_value(params.clone()).context("mcp_actor_resolve params")?;
+    let p: Params = serde::Deserialize::deserialize(params).context("mcp_actor_resolve params")?;
     anyhow::ensure!(
         matches!(p.actor_kind.as_str(), "openai" | "grok"),
         "unsupported MCP actor kind"

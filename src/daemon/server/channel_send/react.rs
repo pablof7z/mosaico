@@ -18,7 +18,7 @@ pub(in crate::daemon::server) async fn rpc_channel_react(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: ChannelReactParams =
-        serde_json::from_value(params.clone()).context("parsing channel_react params")?;
+        serde::Deserialize::deserialize(params).context("parsing channel_react params")?;
     if p.id.trim().is_empty() {
         bail!("react id must not be empty");
     }

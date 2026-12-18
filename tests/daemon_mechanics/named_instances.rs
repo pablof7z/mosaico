@@ -102,12 +102,13 @@ fn rpc(
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let response: Response = serde_json::from_str(&line)?;
-    if let Some(error) = response.error {
-        anyhow::bail!("{}: {}", error.code, error.message);
+    match response.payload {
+        mosaico::daemon::protocol::ResponsePayload::Ok(value) => Ok(value),
+        mosaico::daemon::protocol::ResponsePayload::Error(error) => {
+            anyhow::bail!("{}: {}", error.code, error.message);
+        }
+        _ => Err(anyhow::anyhow!("missing RPC result")),
     }
-    response
-        .ok
-        .ok_or_else(|| anyhow::anyhow!("missing RPC result"))
 }
 
 fn run_session_start_hook(root: &std::path::Path, instance: &str) -> std::process::Output {

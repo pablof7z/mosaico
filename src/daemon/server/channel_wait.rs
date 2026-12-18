@@ -35,7 +35,7 @@ pub(super) async fn rpc_channel_wait(
 ) -> Result<serde_json::Value> {
     let started = Instant::now();
     let p: WaitParams =
-        serde_json::from_value(params.clone()).context("parsing channel_wait params")?;
+        serde::Deserialize::deserialize(params).context("parsing channel_wait params")?;
     if p.timeout_secs == 0 {
         anyhow::bail!("wait duration must be at least 1 second");
     }

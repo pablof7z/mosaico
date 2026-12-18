@@ -69,7 +69,7 @@ pub(in crate::daemon::server) struct ChannelSendParams {
 
 fn parse_params(params: &serde_json::Value) -> Result<ChannelSendParams> {
     self::params::validate_send(params)?;
-    serde_json::from_value(params.clone()).context("parsing channel_send params")
+    serde::Deserialize::deserialize(params).context("parsing channel_send params")
 }
 
 fn validate_authored_message(message: &str) -> Result<()> {

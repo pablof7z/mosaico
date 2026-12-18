@@ -75,7 +75,7 @@ pub(super) async fn rpc_dispatch(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: DispatchParams = serde_json::from_value(params.clone())
+    let p: DispatchParams = serde::Deserialize::deserialize(params)
         .map_err(|_| anyhow::anyhow!("invalid dispatch parameters"))?;
     if p.workspace.trim().is_empty() {
         anyhow::bail!("dispatch requires --workspace");
