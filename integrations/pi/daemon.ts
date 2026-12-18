@@ -14,6 +14,13 @@ function effectiveProtocol(): number {
 
 export type Params = Record<string, unknown>
 
+export class ProtocolMismatchError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "ProtocolMismatchError"
+  }
+}
+
 interface Response {
   id: number
   ok?: unknown
@@ -53,8 +60,13 @@ export class DaemonConnection {
 
   static async open(signal?: AbortSignal): Promise<DaemonConnection> {
     const connection = new DaemonConnection(createConnection(daemonSocketPath()))
-    await connection.open(signal)
-    return connection
+    try {
+      await connection.open(signal)
+      return connection
+    } catch (error) {
+      connection.close()
+      throw error
+    }
   }
 
   async call(method: string, params: Params, signal?: AbortSignal): Promise<unknown> {
@@ -131,12 +143,18 @@ export class DaemonConnection {
         return
       }
       if (this.handshake) {
-        if (frame.protocol !== effectiveProtocol()) {
-          this.handshake.reject(new Error("Mosaico daemon protocol is incompatible; restart Pi after updating Mosaico."))
-        } else {
-          this.handshake.resolve()
-        }
+        const handshake = this.handshake
         this.handshake = undefined
+        if (frame.protocol !== effectiveProtocol()) {
+          this.close()
+          handshake.reject(
+            new ProtocolMismatchError(
+              "Mosaico daemon protocol is incompatible; restart Pi after updating Mosaico.",
+            ),
+          )
+          return
+        }
+        handshake.resolve()
         continue
       }
       this.handle(frame)

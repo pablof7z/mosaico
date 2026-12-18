@@ -451,3 +451,28 @@ test("daemon failures and aborted requests become explicit Pi tool errors", asyn
     await daemon.close()
   }
 })
+
+test("protocol mismatch closes the client socket and stops the delivery pump instead of leaking FDs", async () => {
+  const daemon = await daemonFixture(frame => holdDeliveryWait(frame) || { ok: { pubkey: "agent-pubkey" } })
+  const pi = await install()
+  try {
+    await pi.handlers.get("session_start")({}, context)
+    await eventually(() => assert.ok(daemon.requests.some(request => request.method === "session_delivery_wait")))
+
+    const beforeUpgrade = daemon.connectionCount
+    daemon.setProtocol(999)
+    daemon.disconnectAll()
+
+    await eventually(() => {
+      assert.ok(daemon.connectionCount > beforeUpgrade)
+      assert.equal(daemon.sockets.size, 0)
+    }, 2_500)
+    const settledCount = daemon.connectionCount
+    await new Promise(resolve => setTimeout(resolve, 1_150))
+    assert.equal(daemon.connectionCount, settledCount)
+    assert.equal(daemon.sockets.size, 0)
+  } finally {
+    await shutdown(pi)
+    await daemon.close()
+  }
+})
