@@ -64,7 +64,7 @@ impl AttachStream {
     }
 
     pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
-        resize(&self.id_or_path, rows, cols)
+        resize_while_attached(&self.id_or_path, rows, cols).map(|_| ())
     }
 
     pub fn shutdown(&mut self) {
@@ -190,9 +190,13 @@ pub fn attach(id_or_path: &str, agent_handle: &str) -> Result<()> {
         if let Some(size) = current_size_if_changed(last_size) {
             last_size = size;
             let (cols, rows) = size;
-            if let Err(e) = resize(id_or_path, rows, cols) {
-                attach_error = Some(anyhow::anyhow!("resizing pty: {e}"));
-                break "resize error";
+            match resize_while_attached(id_or_path, rows, cols) {
+                Ok(AttachedResize::Resized) => {}
+                Ok(AttachedResize::Terminated) => break "pty disconnected",
+                Err(e) => {
+                    attach_error = Some(anyhow::anyhow!("resizing pty: {e}"));
+                    break "resize error";
+                }
             }
         }
         if rc == 0 {
@@ -254,6 +258,31 @@ fn current_size_if_changed(last_size: (u16, u16)) -> Option<(u16, u16)> {
     (size != last_size).then_some(size)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AttachedResize {
+    Resized,
+    Terminated,
+}
+
+/// Resize from an already-attached terminal without retrying a supervisor that
+/// has begun its ordinary shutdown. The attachment stream reports that same
+/// shutdown as termination; a resize race must not replace it with an error.
+fn resize_while_attached(id_or_path: &str, rows: u16, cols: u16) -> Result<AttachedResize> {
+    let path = meta::resolve_socket(id_or_path);
+    let mut stream = match UnixStream::connect(&path) {
+        Ok(stream) => stream,
+        Err(error) if is_terminated_socket(error.kind()) => return Ok(AttachedResize::Terminated),
+        Err(error) => {
+            return Err(error).with_context(|| format!("connecting to {}", path.display()))
+        }
+    };
+    match writeln!(stream, "RESIZE {rows} {cols}").and_then(|_| stream.flush()) {
+        Ok(()) => Ok(AttachedResize::Resized),
+        Err(error) if is_terminated_socket(error.kind()) => Ok(AttachedResize::Terminated),
+        Err(error) => Err(error).context("sending resize to attached pty"),
+    }
+}
+
 fn has_event(revents: i16, flag: i16) -> bool {
     revents & flag != 0
 }
@@ -267,6 +296,10 @@ fn is_disconnect(kind: ErrorKind) -> bool {
         kind,
         ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
     )
+}
+
+fn is_terminated_socket(kind: ErrorKind) -> bool {
+    is_disconnect(kind) || matches!(kind, ErrorKind::NotFound | ErrorKind::ConnectionRefused)
 }
 
 fn trace_bytes(label: &str, bytes: &[u8]) {
@@ -296,4 +329,60 @@ fn connect(id_or_path: &str) -> Result<UnixStream> {
         }
     }
     bail!("could not connect to pty socket {}", path.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_pty_shutdown_during_resize_reports_termination() {
+        let temp = tempfile::tempdir().unwrap();
+        let socket = temp.path().join("ended.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        drop(listener);
+
+        // Listener dropped while socket path still exists (ConnectionRefused).
+        assert_eq!(
+            resize_while_attached(socket.to_str().unwrap(), 24, 100).unwrap(),
+            AttachedResize::Terminated
+        );
+
+        // Socket already unlinked by supervisor cleanup (NotFound).
+        std::fs::remove_file(&socket).unwrap();
+        assert_eq!(
+            resize_while_attached(socket.to_str().unwrap(), 24, 100).unwrap(),
+            AttachedResize::Terminated
+        );
+
+        assert_eq!(
+            lifecycle::message("agy", "pty disconnected"),
+            "agy agent session terminated"
+        );
+    }
+
+    #[test]
+    fn live_pty_resize_writes_command_and_reports_resized() {
+        let temp = tempfile::tempdir().unwrap();
+        let socket = temp.path().join("live.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let reader = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut command = String::new();
+            stream.read_to_string(&mut command).unwrap();
+            command
+        });
+
+        assert_eq!(
+            resize_while_attached(socket.to_str().unwrap(), 24, 100).unwrap(),
+            AttachedResize::Resized
+        );
+        assert_eq!(reader.join().unwrap(), "RESIZE 24 100\n");
+    }
+
+    #[test]
+    fn genuine_resize_errors_remain_errors() {
+        assert!(!is_terminated_socket(ErrorKind::PermissionDenied));
+        assert!(!is_terminated_socket(ErrorKind::InvalidInput));
+    }
 }
