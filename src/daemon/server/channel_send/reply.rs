@@ -87,9 +87,9 @@ pub(in crate::daemon::server) async fn rpc_channel_reply(
         false,
         now_secs(),
     );
-    notices.extend(
-        state.with_store(|store| super::notice::reply_suspension_notices(store, &original))?,
-    );
+    notices.extend(state.with_store(|store| {
+        super::notice::reply_suspension_notices(store, &original, state.rpc_registry())
+    })?);
     let mut result = serde_json::json!({"id": crate::util::short_id(&published.event_id)});
     if !notices.is_empty() {
         result["notices"] = serde_json::json!(notices);

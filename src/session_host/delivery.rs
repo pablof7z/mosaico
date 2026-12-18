@@ -1,4 +1,4 @@
-use crate::session_host::transport::{hosted_endpoint_for, HostedEndpoint};
+use crate::session_host::transport::{hosted_endpoint_for, AcpRegistry, HostedEndpoint};
 
 #[path = "delivery/output_mode.rs"]
 mod output_mode;
@@ -13,8 +13,9 @@ mod delivery_tests;
 pub(crate) fn session_has_live_delivery_path(
     store: &crate::state::Store,
     session: &crate::state::Session,
+    rpc_registry: &AcpRegistry,
 ) -> bool {
-    let endpoint = match hosted_endpoint_for(store, session) {
+    let endpoint = match hosted_endpoint_for(store, session, rpc_registry) {
         Ok(endpoint) => endpoint,
         Err(e) => {
             tracing::error!(

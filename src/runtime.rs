@@ -61,6 +61,7 @@ pub(crate) async fn run_session_in_daemon(
     status: std::sync::Arc<Mutex<crate::reconcile::StatusReconciler>>,
     presence_publisher: crate::presence_publisher::PresencePublisher,
     extension_delivery_live: std::sync::Arc<dyn Fn(&Session) -> bool + Send + Sync>,
+    liveness: crate::session_presence::DeliveryLiveness,
 ) -> Result<()> {
     let owners = p.owners.clone();
     let signing_keys = p.signing_keys();
@@ -128,7 +129,7 @@ pub(crate) async fn run_session_in_daemon(
         let now = now_secs();
         let ext_live = extension_delivery_live(&session);
         let projection = st!(|s: &Store| {
-            crate::session_presence::publication_with_extension(s, &session, ext_live)
+            crate::session_presence::publication_with_extension(s, &session, ext_live, &liveness)
         });
         drive_status!("session_started", |r| {
             r.open(

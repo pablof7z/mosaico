@@ -39,6 +39,7 @@ pub(super) fn status_caps(
     store: &Store,
     channel: &str,
     local_host: &str,
+    liveness: &crate::session_presence::DeliveryLiveness,
     identities: &mut read::IdentityCaps,
 ) -> Vec<StatusCap> {
     let mut rows = store
@@ -55,9 +56,9 @@ pub(super) fn status_caps(
             let native_failure = local_session
                 .as_ref()
                 .and_then(|session| native_failure(store, session));
-            let local = local_session
-                .as_ref()
-                .map(|session| crate::session_presence::local(store, session, Some(&status)));
+            let local = local_session.as_ref().map(|session| {
+                crate::session_presence::local(store, session, Some(&status), liveness)
+            });
             StatusCap {
                 host: read::profile_host(store, &status.pubkey),
                 slug: status.slug,
@@ -93,7 +94,7 @@ pub(super) fn status_caps(
             continue;
         }
         read::resolve_pubkey(store, &session.pubkey, local_host, identities);
-        let presence = crate::session_presence::local(store, &session, None);
+        let presence = crate::session_presence::local(store, &session, None, liveness);
         let native_failure = native_failure(store, &session);
         let slug = store
             .session_identity(&session.pubkey)

@@ -29,8 +29,12 @@ pub(super) async fn rpc(
     let extension_live = super::session_delivery::extension_delivery_live(state, &rec);
     let now = crate::util::now_secs();
     let (presence, channels, interactions) = state.with_store(|store| {
-        let presence =
-            crate::session_presence::publication_with_extension(store, &rec, extension_live);
+        let presence = crate::session_presence::publication_with_extension(
+            store,
+            &rec,
+            extension_live,
+            state.rpc_registry(),
+        );
         let channel_ids = presence.channels.iter().cloned().collect::<Vec<_>>();
         let mut channels = channel_ids
             .iter()

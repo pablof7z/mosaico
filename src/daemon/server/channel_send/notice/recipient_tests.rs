@@ -42,7 +42,7 @@ fn suspended_local_recipient_emits_recipient_suspension_notice() {
         pubkey: "local-pk".into(),
         channel: "room".into(),
     }];
-    let notices = suspension_notices(&store, &recipients).unwrap();
+    let notices = suspension_notices(&store, &recipients, &Default::default()).unwrap();
 
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].code, "recipient_suspension");
@@ -68,7 +68,7 @@ fn suspended_reply_author_emits_recipient_suspension_notice() {
         answer: None,
     };
 
-    let notices = reply_suspension_notices(&store, &original).unwrap();
+    let notices = reply_suspension_notices(&store, &original, &Default::default()).unwrap();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].code, "recipient_suspension");
     assert!(notices[0].summary.contains("@local-codex"));
@@ -86,16 +86,20 @@ fn working_and_offline_local_recipients_do_not_get_notices() {
     store
         .apply_session_turn_started("local-pk", generation, 11)
         .unwrap();
-    assert!(suspension_notice(&store, "local-pk", "room", None)
-        .unwrap()
-        .is_none());
+    assert!(
+        suspension_notice(&store, "local-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_none()
+    );
 
     store
         .mark_runtime_stopped("local-pk", crate::state::StopReason::HeadlessExit, 12)
         .unwrap();
-    assert!(suspension_notice(&store, "local-pk", "room", None)
-        .unwrap()
-        .is_none());
+    assert!(
+        suspension_notice(&store, "local-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -104,16 +108,20 @@ fn fresh_peer_state_controls_the_suspension_notice() {
     store.install_test_relay_delivery(
         TestRelayDelivery::new().statuses([remote_status(SessionState::Suspended, 20)]),
     );
-    assert!(suspension_notice(&store, "remote-pk", "room", None)
-        .unwrap()
-        .is_some());
+    assert!(
+        suspension_notice(&store, "remote-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_some()
+    );
 
     store.install_test_relay_delivery(
         TestRelayDelivery::new().statuses([remote_status(SessionState::Idle, 30)]),
     );
-    assert!(suspension_notice(&store, "remote-pk", "room", None)
-        .unwrap()
-        .is_none());
+    assert!(
+        suspension_notice(&store, "remote-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -123,7 +131,9 @@ fn current_peer_row_is_not_reinterpreted_by_a_second_expiry_clock() {
         TestRelayDelivery::new().statuses([remote_status(SessionState::Suspended, 9)]),
     );
 
-    assert!(suspension_notice(&store, "remote-pk", "room", None)
-        .unwrap()
-        .is_some());
+    assert!(
+        suspension_notice(&store, "remote-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_some()
+    );
 }

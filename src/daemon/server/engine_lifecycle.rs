@@ -76,6 +76,7 @@ pub(in crate::daemon::server) async fn spawn_session(
         Arc::new(move |session| {
             super::session_delivery::extension_delivery_live(&ext_state, session)
         });
+    let liveness = state.rpc_registry().clone();
     tokio::spawn(async move {
         let res = runtime::run_session_in_daemon(
             params,
@@ -85,6 +86,7 @@ pub(in crate::daemon::server) async fn spawn_session(
             status,
             presence_publisher,
             extension_delivery_live,
+            liveness,
         )
         .await;
         if let Err(e) = res {
@@ -341,8 +343,9 @@ pub(in crate::daemon::server) fn session_still_live(
     snap: &crate::state::Session,
 ) -> bool {
     let pid_ok = snap.child_pid.map(pid_alive).unwrap_or(false);
-    match state.with_store(|store| crate::session_host::transport::hosted_endpoint_for(store, snap))
-    {
+    match state.with_store(|store| {
+        crate::session_host::transport::hosted_endpoint_for(store, snap, state.rpc_registry())
+    }) {
         Ok(crate::session_host::transport::HostedEndpoint::Unhosted) => {
             revive_decision(pid_ok, false, None)
         }

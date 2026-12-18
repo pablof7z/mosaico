@@ -2,9 +2,7 @@ use super::{schema, *};
 use rusqlite::types::ValueRef;
 use rusqlite::ErrorCode;
 use serde_json::{Map, Value};
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -12,8 +10,7 @@ impl Store {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating parent dir for {}", path.display()))?;
         }
-        let path_lock = open_lock_for_path(path);
-        let _guard = path_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _open_lock = acquire_open_lock(path)?;
 
         let mut conn = match try_open_and_validate(path)? {
             Ok(conn) => conn,
@@ -200,20 +197,25 @@ impl Store {
     }
 }
 
-fn open_lock_for_path(path: &Path) -> Arc<Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-    let key = match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => std::fs::canonicalize(parent)
-            .map(|dir| dir.join(name))
-            .unwrap_or_else(|_| path.to_path_buf()),
-        _ => path.to_path_buf(),
-    };
-    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .entry(key)
-        .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone()
+fn acquire_open_lock(path: &Path) -> Result<nix::fcntl::Flock<std::fs::File>> {
+    let mut lock_os = path.as_os_str().to_os_string();
+    lock_os.push(".open.lock");
+    let lock_path = PathBuf::from(lock_os);
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("opening {}", lock_path.display()))?;
+    loop {
+        match nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusive) {
+            Ok(flock) => return Ok(flock),
+            Err((returned, nix::errno::Errno::EINTR)) => file = returned,
+            Err((_, err)) => {
+                anyhow::bail!("locking {}: {err}", lock_path.display());
+            }
+        }
+    }
 }
 
 fn try_open_and_validate(path: &Path) -> Result<std::result::Result<Connection, String>> {

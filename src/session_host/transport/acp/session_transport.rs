@@ -1,5 +1,4 @@
-use super::registry::remove_after_exit_confirmation;
-use super::{register_child, registry, RpcTransport};
+use super::RpcTransport;
 use crate::rpc_harness::{AcpClient, AppServerClient, Dialect, PiRpcClient};
 use crate::session_host::transport::acp_runtime::SteerState;
 use crate::session_host::transport::acp_spawn::{
@@ -130,7 +129,8 @@ impl SessionTransport for RpcTransport {
         }
         let endpoint_id = self.endpoint_id(&spec.slug);
         let pid = handle.pid;
-        register_child(&endpoint_id, handle, resume.native_id.clone(), cwd, updates);
+        self.registry
+            .register_child(&endpoint_id, handle, resume.native_id.clone(), cwd, updates);
         Ok(SessionEndpoint {
             kind: self.kind,
             endpoint_id: endpoint_id.clone(),
@@ -154,7 +154,7 @@ impl SessionTransport for RpcTransport {
             );
         }
         let (handle, native_id, dialect, runtime) = {
-            let registry = registry().lock().unwrap();
+            let registry = self.registry.lock();
             let child = registry
                 .get(&ep.endpoint_id)
                 .with_context(|| format!("no RPC session registered for {:?}", ep.endpoint_id))?;
@@ -230,9 +230,8 @@ impl SessionTransport for RpcTransport {
         if ep.kind != self.kind {
             return false;
         }
-        registry()
+        self.registry
             .lock()
-            .unwrap()
             .get(&ep.endpoint_id)
             .map(|child| child.handle.dialect == self.dialect() && child.handle.is_alive())
             .unwrap_or(false)
@@ -247,7 +246,7 @@ impl SessionTransport for RpcTransport {
             );
         }
         let child = {
-            let registry = registry().lock().unwrap();
+            let registry = self.registry.lock();
             let Some(child) = registry.get(&ep.endpoint_id) else {
                 return Ok(());
             };
@@ -273,7 +272,8 @@ impl SessionTransport for RpcTransport {
             PiRpcClient::new(child.0.clone()).abort().await;
         }
         let confirmation = child.0.kill().await;
-        remove_after_exit_confirmation(&ep.endpoint_id, Some(child.2), confirmation)
+        self.registry
+            .remove_after_exit_confirmation(&ep.endpoint_id, Some(child.2), confirmation)
             .with_context(|| format!("killing RPC endpoint {:?}", ep.endpoint_id))?;
         Ok(())
     }

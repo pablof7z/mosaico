@@ -103,7 +103,8 @@ pub(crate) fn capture_inputs(
                 BTreeMap::new()
             }
         };
-        let chan_statuses = activity::status_caps(store, h, input.local_host, &mut identities);
+        let chan_statuses =
+            activity::status_caps(store, h, input.local_host, &input.liveness, &mut identities);
         for pk in members.keys() {
             read::resolve_pubkey(store, pk, input.local_host, &mut identities);
             hosts_by_pubkey

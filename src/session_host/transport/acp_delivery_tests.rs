@@ -7,10 +7,11 @@ use crate::session_host::transport::{DeliveryCompletion, EndpointRef, SessionTra
 pub(super) fn recording_cfg(capture: &std::path::Path, dialect: Dialect) -> SpawnConfig {
     let cwd = std::env::temp_dir();
     SpawnConfig {
-        program: "sh".into(),
+        program: "/bin/sh".into(),
         args: vec![
             "-c".into(),
-            r#"IFS= read -r line || exit 1
+            r#"PATH=/usr/bin:/bin
+IFS= read -r line || exit 1
 case "$line" in
   *'"method":"thread/read"'*)
     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
@@ -56,7 +57,8 @@ async fn retained_rpc_transports_are_live_deliver_and_kill() {
             .expect("spawn controlled RPC child");
         let pid = i32::try_from(handle.pid.expect("controlled child pid")).unwrap();
         let endpoint_id = format!("{}-delivery-test-{}", kind.as_str(), std::process::id());
-        register_child(
+        let registry = AcpRegistry::new();
+        registry.register_child(
             &endpoint_id,
             handle,
             "native-delivery-test".into(),
@@ -64,7 +66,7 @@ async fn retained_rpc_transports_are_live_deliver_and_kill() {
             updates,
         );
         let endpoint = EndpointRef { kind, endpoint_id };
-        let transport = RpcTransport::new(kind);
+        let transport = RpcTransport::new(kind, registry.clone());
 
         assert!(transport.is_live(&endpoint));
         let other_kind = match kind {
@@ -73,7 +75,7 @@ async fn retained_rpc_transports_are_live_deliver_and_kill() {
             TransportKind::PiRpc => TransportKind::Acp,
             TransportKind::Pty => unreachable!(),
         };
-        let wrong_transport = RpcTransport::new(other_kind);
+        let wrong_transport = RpcTransport::new(other_kind, registry.clone());
         let wrong_endpoint = EndpointRef {
             kind: other_kind,
             endpoint_id: endpoint.endpoint_id.clone(),
@@ -132,7 +134,8 @@ async fn submitted_app_server_delivery_steers_an_active_turn() {
     let cfg = recording_cfg(&capture, Dialect::AppServer);
     let (handle, updates) = RpcHandle::spawn(cfg).await.unwrap();
     let endpoint_id = format!("active-app-server-{}", std::process::id());
-    register_child(
+    let registry = AcpRegistry::new();
+    registry.register_child(
         &endpoint_id,
         handle,
         "thread-active".into(),
@@ -140,8 +143,8 @@ async fn submitted_app_server_delivery_steers_an_active_turn() {
         updates,
     );
     {
-        let registry = registry().lock().unwrap();
-        let child = registry.get(&endpoint_id).unwrap();
+        let guard = registry.lock();
+        let child = guard.get(&endpoint_id).unwrap();
         child
             .runtime
             .lock()
@@ -149,7 +152,7 @@ async fn submitted_app_server_delivery_steers_an_active_turn() {
             .note_update("turn/started", &serde_json::json!({"turnId":"turn-active"}));
     }
 
-    let transport = RpcTransport::new(TransportKind::AppServer);
+    let transport = RpcTransport::new(TransportKind::AppServer, registry);
     let endpoint = EndpointRef {
         kind: TransportKind::AppServer,
         endpoint_id: endpoint_id.clone(),
@@ -185,7 +188,8 @@ async fn submitted_app_server_delivery_steers_an_active_turn() {
 #[tokio::test]
 async fn agy_acp_surfaces_auth_and_session_load_errors_without_registering_endpoint() {
     let scratch = tempfile::tempdir().unwrap();
-    let script = r#"while IFS= read -r line; do
+    let script = r#"PATH=/usr/bin:/bin
+while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   test -n "$id" || continue
   case "$line" in
@@ -213,20 +217,20 @@ done"#;
         group: Some("test-root".into()),
         ephemeral: false,
         session_name: None,
-        base_command: vec!["sh".into(), "-c".into(), script.into()],
+        base_command: vec!["/bin/sh".into(), "-c".into(), script.into()],
         pubkey: "0".repeat(64),
         agent_nsec: String::new(),
         prepared: crate::session_host::transport::PreparedLaunch {
             pty: Default::default(),
             rpc: Some(crate::session_host::transport::RpcLaunchSpec {
                 driver,
-                argv: vec!["sh".into(), "-c".into(), script.into()],
+                argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
                 extra_env: vec![],
                 harness: crate::session::Harness::Agy,
             }),
         },
     };
-    let transport = RpcTransport::new(TransportKind::Acp);
+    let transport = RpcTransport::new(TransportKind::Acp, AcpRegistry::new());
 
     let auth_err = transport.launch(&spec).await.unwrap_err();
     assert!(

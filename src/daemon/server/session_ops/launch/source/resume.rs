@@ -6,6 +6,7 @@ use anyhow::Result;
 /// agent and signer come from its persisted session row, not from the current
 /// agent inventory, so stale or removed profile bindings cannot silently change
 /// its identity.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::daemon::server::session_ops::launch) fn resolve_harness_source_with_catalog(
     harness: crate::session::Harness,
     slug: &str,
@@ -14,6 +15,7 @@ pub(in crate::daemon::server::session_ops::launch) fn resolve_harness_source_wit
     catalog: Option<&crate::agent_catalog::AgentCatalog>,
     workspace: Option<&std::path::Path>,
     admitted_preset: Option<&str>,
+    rpc_registry: &crate::session_host::transport::AcpRegistry,
 ) -> Result<ResolvedSource> {
     let home = crate::config::mosaico_home();
     let (profile, preset) = if crate::identity::is_configured(&home, slug) {
@@ -62,5 +64,6 @@ pub(in crate::daemon::server::session_ops::launch) fn resolve_harness_source_wit
         native_profile: native_profile.as_ref(),
         identity,
         selector: slug,
+        rpc_registry,
     })
 }

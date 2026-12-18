@@ -25,6 +25,7 @@ pub(in crate::daemon::server) fn rpc_my_session(
             now_secs(),
             headless,
             super::session_delivery::extension_delivery_live(state, &rec),
+            state.rpc_registry(),
         )
     })?;
     Ok(serde_json::json!({ "fabric": fabric }))

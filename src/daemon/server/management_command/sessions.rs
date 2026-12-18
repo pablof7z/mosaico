@@ -13,8 +13,9 @@ pub(super) fn list_sessions(
     signer: &str,
 ) -> Result<String> {
     let now = crate::util::now_secs();
-    let summaries =
-        state.with_store(|s| session_summaries_from_store(s, scope_root, Some(signer)))?;
+    let summaries = state.with_store(|s| {
+        session_summaries_from_store(s, scope_root, Some(signer), state.rpc_registry())
+    })?;
     if summaries.is_empty() {
         let scope = scope_root
             .map(|h| format!(" in {}", super::channel_label(state, h)))
@@ -58,6 +59,7 @@ fn session_summaries_from_store(
     store: &Store,
     scope_root: Option<&str>,
     admin_signer: Option<&str>,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Vec<SessionSummary>> {
     let channels = store
         .list_channels()?
@@ -87,7 +89,7 @@ fn session_summaries_from_store(
         let label = channel_label_from_map(&channels, &status.channel_h);
         let profile = store.get_profile(&status.pubkey).ok().flatten();
         let agent = session_handle(&status, profile.as_ref());
-        let presence = projected_presence(store, &status);
+        let presence = projected_presence(store, &status, liveness);
         let key = status.pubkey.clone();
         rows.entry(key)
             .and_modify(|row| {
@@ -127,13 +129,17 @@ fn session_summaries_from_store(
     Ok(out)
 }
 
-fn projected_presence(store: &Store, status: &Status) -> crate::session_presence::PublicPresence {
+fn projected_presence(
+    store: &Store,
+    status: &Status,
+    liveness: &crate::session_presence::DeliveryLiveness,
+) -> crate::session_presence::PublicPresence {
     store
         .get_session(&status.pubkey)
         .ok()
         .flatten()
         .filter(|session| session.is_running())
-        .map(|session| crate::session_presence::local(store, &session, Some(status)))
+        .map(|session| crate::session_presence::local(store, &session, Some(status), liveness))
         .unwrap_or_else(|| crate::session_presence::remote(status))
 }
 
@@ -281,7 +287,8 @@ mod tests {
                 ]),
         );
 
-        let rows = session_summaries_from_store(&store, Some("root"), None).unwrap();
+        let rows =
+            session_summaries_from_store(&store, Some("root"), None, &Default::default()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].pubkey, pk1);
         assert_eq!(rows[0].npub, crate::idref::npub(&pk1).unwrap());

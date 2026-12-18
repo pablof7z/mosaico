@@ -93,11 +93,12 @@ pub(crate) enum WhoSource {
 
 pub(crate) fn load_who_snapshot(
     store: &Store,
+    liveness: &crate::session_presence::DeliveryLiveness,
     current_root: Option<&str>,
     now: u64,
     daemon_host: &str,
 ) -> Result<WhoSnapshot> {
-    let aggregation = crate::who_aggregation::WhoAggregation::load(store)?;
+    let aggregation = crate::who_aggregation::WhoAggregation::load(store, liveness)?;
     build_who_snapshot(&aggregation, current_root, now, daemon_host)
 }
 

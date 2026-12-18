@@ -40,7 +40,7 @@ fn a_stopped_session_whose_lease_was_reclaimed_loads_without_an_identity() {
         expiration: 0,
     }]));
 
-    let aggregation = WhoAggregation::load(&store).unwrap();
+    let aggregation = WhoAggregation::load(&store, &Default::default()).unwrap();
     assert!(aggregation.local_sessions.is_empty());
     assert!(aggregation.session_identity("stopped").is_none());
 }
@@ -50,7 +50,9 @@ fn a_running_session_without_a_lease_is_an_error() {
     let store = Store::open_memory().unwrap();
     register(&store, "running");
 
-    let error = WhoAggregation::load(&store).err().unwrap();
+    let error = WhoAggregation::load(&store, &Default::default())
+        .err()
+        .unwrap();
     assert!(
         format!("{error:#}").contains("has no handle lease"),
         "{error:#}"

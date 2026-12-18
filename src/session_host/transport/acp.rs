@@ -1,7 +1,7 @@
 //! `RpcTransport`: stdio JSON-RPC backend over `crate::rpc_harness`. Does NOT
 //! use `src/pty/*`. ACP and app-server keep distinct persisted kinds while
 //! sharing process/framing machinery with Pi RPC. RPC has no unix socket, so liveness = child alive; the
-//! per-session child lives in a process-global registry keyed by our endpoint
+//! per-session child lives in a daemon-owned [`AcpRegistry`] keyed by our endpoint
 //! id.
 //!
 //! Lifecycle: `open`/`resume` spawn the child, register it, and start two tasks
@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 
 #[path = "acp/registry.rs"]
 mod registry;
-use registry::{register_child, registry};
+pub use registry::AcpRegistry;
 #[path = "acp/native_agent.rs"]
 mod native_agent;
 #[path = "acp/open_session.rs"]
@@ -33,6 +33,7 @@ mod thread_start_agent;
 
 pub struct RpcTransport {
     kind: TransportKind,
+    registry: AcpRegistry,
 }
 
 /// The outcome of opening (or resuming) an RPC-hosted session, before it is
@@ -46,7 +47,7 @@ pub struct AcpOpen {
 }
 
 impl RpcTransport {
-    pub(super) fn new(kind: TransportKind) -> Self {
+    pub(super) fn new(kind: TransportKind, registry: AcpRegistry) -> Self {
         assert!(
             matches!(
                 kind,
@@ -54,7 +55,7 @@ impl RpcTransport {
             ),
             "RPC transport cannot host {kind:?}"
         );
-        Self { kind }
+        Self { kind, registry }
     }
 
     fn dialect(&self) -> Dialect {
@@ -184,7 +185,8 @@ impl RpcTransport {
             };
         let endpoint_id = self.endpoint_id(&spec.slug);
         let pid = handle.pid;
-        register_child(&endpoint_id, handle, native_id.clone(), cwd, updates);
+        self.registry
+            .register_child(&endpoint_id, handle, native_id.clone(), cwd, updates);
         Ok(AcpOpen {
             endpoint_id,
             native_id,
@@ -192,10 +194,6 @@ impl RpcTransport {
             argv,
         })
     }
-}
-
-pub(crate) async fn shutdown_owned_sessions() -> Vec<(TransportKind, String, std::io::Result<()>)> {
-    registry::shutdown_all().await
 }
 
 #[cfg(test)]

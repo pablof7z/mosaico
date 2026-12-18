@@ -51,7 +51,7 @@ pub(crate) async fn deliver_spawn_prompt(
     endpoint: &EndpointRef,
     text: &str,
 ) {
-    let transport = transport_for_kind(endpoint.kind);
+    let transport = transport_for_kind(endpoint.kind, state.rpc_registry());
     tokio::time::sleep(transport.opening_delivery_delay()).await;
     let completion = match transport.deliver(endpoint, text, true).await {
         Ok(completion) => completion,
@@ -90,7 +90,7 @@ pub(crate) async fn inject_pending_messages_pty(
     if pending.is_empty() {
         return Ok(false);
     };
-    let transport = transport_for_kind(TransportKind::Pty);
+    let transport = transport_for_kind(TransportKind::Pty, state.rpc_registry());
     let endpoint = EndpointRef {
         kind: TransportKind::Pty,
         endpoint_id: endpoint_id.to_string(),

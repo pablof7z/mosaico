@@ -24,12 +24,14 @@ pub(crate) fn assemble_turn_check_context(
         now,
         &hook_contexts,
         false,
+        &crate::session_presence::DeliveryLiveness::default(),
     )
     .unwrap()
     .text
 }
 
 /// Mid-turn context for the PostToolUse `turn_check` hook.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_check(
     store: &std::sync::Mutex<Store>,
     rec: &Session,
@@ -38,6 +40,7 @@ pub(crate) fn assemble_turn_check(
     now: u64,
     hook_contexts: &super::HookContextStates,
     extension_delivery_live: bool,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<TurnContext> {
     let mut warnings: Vec<String> = Vec::new();
     super::headless::push_mode_notice(store, hook_contexts, rec, false, &mut warnings);
@@ -107,6 +110,7 @@ pub(crate) fn assemble_turn_check(
                 warnings: &warnings,
                 headless,
                 extension_delivery_live,
+                liveness: liveness.clone(),
                 force: false,
             },
         )

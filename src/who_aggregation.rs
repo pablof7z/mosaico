@@ -27,7 +27,10 @@ pub(crate) struct WhoAggregation {
 }
 
 impl WhoAggregation {
-    pub(crate) fn load(store: &Store) -> Result<Self> {
+    pub(crate) fn load(
+        store: &Store,
+        liveness: &crate::session_presence::DeliveryLiveness,
+    ) -> Result<Self> {
         let channels = store
             .list_channels()
             .context("who aggregation: failed to list channels")?;
@@ -133,7 +136,7 @@ impl WhoAggregation {
                     .max_by_key(|row| row.last_seen);
                 (
                     session.pubkey.clone(),
-                    crate::session_presence::local(store, session, published),
+                    crate::session_presence::local(store, session, published, liveness),
                 )
             })
             .collect();

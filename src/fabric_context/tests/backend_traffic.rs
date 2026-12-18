@@ -41,6 +41,7 @@ fn backend_pubkey_excluded_from_roster_without_a_current_profile() {
             warnings: &[],
             headless: false,
             extension_delivery_live: false,
+            liveness: Default::default(),
             force: true,
         };
         let text = render_fabric_context(&store, build).expect("roster should render");
@@ -57,6 +58,7 @@ fn backend_pubkey_excluded_from_roster_without_a_current_profile() {
             warnings: &[],
             headless: false,
             extension_delivery_live: false,
+            liveness: Default::default(),
             force: true,
         };
         let captured = capture_inputs(&store, &cap_input).unwrap();
@@ -134,6 +136,7 @@ fn backend_traffic_excluded_from_chatter() {
             warnings: &[],
             headless: false,
             extension_delivery_live: false,
+            liveness: Default::default(),
             force: false,
         };
         let text = render_fabric_context(&store, build).expect("chatter should render");
@@ -150,6 +153,7 @@ fn backend_traffic_excluded_from_chatter() {
             warnings: &[],
             headless: false,
             extension_delivery_live: false,
+            liveness: Default::default(),
             force: false,
         };
         let captured = capture_inputs(&store, &cap_input).unwrap();

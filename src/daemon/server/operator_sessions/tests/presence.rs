@@ -116,12 +116,21 @@ fn running_only_filter_excludes_stopped_sessions_and_keeps_live_ones() {
         .mark_runtime_stopped(&stopped_pk, crate::state::StopReason::HeadlessExit, 20)
         .unwrap();
 
-    let live_only = project_sessions_filtered(&store, "laptop", &HashMap::new(), true).unwrap();
+    let live_only =
+        project_sessions_filtered(&store, "laptop", &HashMap::new(), &Default::default(), true)
+            .unwrap();
     assert_eq!(live_only.len(), 1);
     assert_eq!(live_only[0]["pubkey"], live_pk);
     assert_eq!(live_only[0]["running"], true);
 
-    let all = project_sessions_filtered(&store, "laptop", &HashMap::new(), false).unwrap();
+    let all = project_sessions_filtered(
+        &store,
+        "laptop",
+        &HashMap::new(),
+        &Default::default(),
+        false,
+    )
+    .unwrap();
     assert_eq!(all.len(), 2);
 }
 
@@ -165,7 +174,14 @@ fn bulk_aux_projection_matches_large_history_fields() {
         }
     }
 
-    let all = project_sessions_filtered(&store, "laptop", &HashMap::new(), false).unwrap();
+    let all = project_sessions_filtered(
+        &store,
+        "laptop",
+        &HashMap::new(),
+        &Default::default(),
+        false,
+    )
+    .unwrap();
     assert_eq!(all.len(), 70);
     let resumable_row = all
         .iter()
@@ -175,6 +191,8 @@ fn bulk_aux_projection_matches_large_history_fields() {
     assert_eq!(resumable_row["state"], "offline");
     assert_eq!(resumable_row["workspaces"][0]["path"], "/repo/mosaico");
 
-    let live_only = project_sessions_filtered(&store, "laptop", &HashMap::new(), true).unwrap();
+    let live_only =
+        project_sessions_filtered(&store, "laptop", &HashMap::new(), &Default::default(), true)
+            .unwrap();
     assert_eq!(live_only.len(), 2);
 }

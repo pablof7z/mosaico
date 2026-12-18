@@ -110,11 +110,12 @@ pub(super) fn untagged_agent_prefix(
     channel_ref: String,
     self_pubkey: &str,
     backend_pubkey: &str,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Option<Notice>> {
     let Some(typed_label) = leading_label(message) else {
         return Ok(None);
     };
-    let candidates = participant_candidates(store, channel, self_pubkey, backend_pubkey)?;
+    let candidates = participant_candidates(store, channel, self_pubkey, backend_pubkey, liveness)?;
     let exact = matching_candidates(&typed_label, &candidates, true);
     let matched = if exact.is_empty() {
         matching_candidates(&typed_label, &candidates, false)
@@ -227,6 +228,7 @@ fn participant_candidates(
     channel: &str,
     self_pubkey: &str,
     backend_pubkey: &str,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
     for member in store.list_channel_members(channel)? {
@@ -273,7 +275,7 @@ fn participant_candidates(
         };
         let state = match (session.as_ref(), status.as_ref()) {
             (Some(session), published) => {
-                crate::session_presence::local(store, session, published).state
+                crate::session_presence::local(store, session, published, liveness).state
             }
             (None, Some(status)) => crate::session_presence::remote(status).state,
             (None, None) => SessionState::Offline,
@@ -339,6 +341,7 @@ pub(super) fn maybe_warn_unhosted(
 pub(super) fn suspension_notices(
     store: &Store,
     recipients: &[TaggedRecipient],
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Vec<Notice>> {
     let notices = recipients
         .iter()
@@ -348,15 +351,26 @@ pub(super) fn suspension_notices(
                 &recipient.pubkey,
                 &recipient.channel,
                 Some(&recipient.label),
+                liveness,
             )
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(notices.into_iter().flatten().collect())
 }
 
-pub(super) fn reply_suspension_notices(store: &Store, original: &Message) -> Result<Vec<Notice>> {
-    suspension_notice(store, &original.author_pubkey, &original.channel_h, None)
-        .map(|n| n.into_iter().collect())
+pub(super) fn reply_suspension_notices(
+    store: &Store,
+    original: &Message,
+    liveness: &crate::session_presence::DeliveryLiveness,
+) -> Result<Vec<Notice>> {
+    suspension_notice(
+        store,
+        &original.author_pubkey,
+        &original.channel_h,
+        None,
+        liveness,
+    )
+    .map(|n| n.into_iter().collect())
 }
 
 pub(super) fn suspension_notice(
@@ -364,8 +378,9 @@ pub(super) fn suspension_notice(
     pubkey: &str,
     channel: &str,
     target_label: Option<&str>,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Option<Notice>> {
-    let (state, observed_label) = recipient_presence(store, pubkey, channel)?;
+    let (state, observed_label) = recipient_presence(store, pubkey, channel, liveness)?;
     if state != SessionState::Suspended {
         return Ok(None);
     }
@@ -382,11 +397,13 @@ fn recipient_presence(
     store: &Store,
     pubkey: &str,
     channel: &str,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<(SessionState, Option<String>)> {
     let local = store.get_session(pubkey)?;
     if let Some(session) = local {
         let published = store.get_status(pubkey, channel)?;
-        let state = crate::session_presence::local(store, &session, published.as_ref()).state;
+        let state =
+            crate::session_presence::local(store, &session, published.as_ref(), liveness).state;
         let label = store
             .session_identity(&session.pubkey)?
             .map(|identity| identity.display_slug())

@@ -89,6 +89,7 @@ fn unique_prefix_matches_an_idle_agent_and_excludes_non_agents() {
         "#room".to_string(),
         "self-pk",
         "backend-pk",
+        &Default::default(),
     )
     .unwrap()
     .unwrap();
@@ -104,7 +105,8 @@ fn unique_prefix_matches_an_idle_agent_and_excludes_non_agents() {
         "room",
         "#room".to_string(),
         "self-pk",
-        "backend-pk"
+        "backend-pk",
+        &Default::default(),
     )
     .unwrap()
     .is_none());
@@ -120,6 +122,7 @@ fn ambiguous_prefix_lists_candidates_without_guessing() {
         "#room".to_string(),
         "self-pk",
         "backend-pk",
+        &Default::default(),
     )
     .unwrap()
     .unwrap();
@@ -167,6 +170,7 @@ fn exact_handle_wins_over_longer_prefix_matches() {
         "#room".to_string(),
         "self-pk",
         "",
+        &Default::default(),
     )
     .unwrap()
     .unwrap();
@@ -185,9 +189,17 @@ fn only_a_single_leading_token_and_colon_is_considered() {
         "@drift: hello",
     ] {
         assert!(
-            untagged_agent_prefix(&store, message, "room", "#room".to_string(), "self-pk", "")
-                .unwrap()
-                .is_none(),
+            untagged_agent_prefix(
+                &store,
+                message,
+                "room",
+                "#room".to_string(),
+                "self-pk",
+                "",
+                &Default::default(),
+            )
+            .unwrap()
+            .is_none(),
             "{message}"
         );
     }
@@ -217,7 +229,8 @@ fn local_self_is_not_a_candidate() {
         "room",
         "#room".to_string(),
         "self-pk",
-        ""
+        "",
+        &Default::default(),
     )
     .unwrap()
     .is_none());

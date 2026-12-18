@@ -131,6 +131,7 @@ pub(super) struct SessionRuntimeState {
     pub(super) extension_delivery:
         Arc<Mutex<super::session_delivery::ActiveExtensionDeliveryRegistry>>,
     pub(super) pty_probe_failures: Mutex<HashMap<(String, u64), u8>>,
+    pub(super) rpc_registry: crate::session_host::transport::AcpRegistry,
     delivery_debounce: Mutex<HashMap<String, u64>>,
     /// Per-pubkey lock serializing `session_start` reservation and engine spawn.
     start_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -150,6 +151,7 @@ impl SessionRuntimeState {
                 super::session_delivery::ActiveExtensionDeliveryRegistry::default(),
             )),
             pty_probe_failures: Mutex::new(HashMap::new()),
+            rpc_registry: crate::session_host::transport::AcpRegistry::new(),
             delivery_debounce: Mutex::new(HashMap::new()),
             start_locks: Mutex::new(HashMap::new()),
         }

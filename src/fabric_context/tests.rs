@@ -165,6 +165,7 @@ fn input<'a>(
         warnings: &[],
         headless: false,
         extension_delivery_live: false,
+        liveness: Default::default(),
         force,
     }
 }

@@ -18,7 +18,7 @@ fn in_other(status: Status) -> Status {
 }
 
 fn other_agents(store: &Store) -> Vec<String> {
-    load_who_snapshot(store, Some("proj"), 100, "laptop")
+    load_who_snapshot(store, &Default::default(), Some("proj"), 100, "laptop")
         .unwrap()
         .other_roots
         .into_iter()

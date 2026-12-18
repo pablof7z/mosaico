@@ -4,9 +4,7 @@ use super::*;
 /// admitted RPC runtimes: their stdio ownership cannot survive daemon process
 /// replacement. PTY supervisors are intentionally absent from this executor.
 pub(super) async fn daemon_owned_rpc_sessions(state: &Arc<DaemonState>) {
-    for (kind, endpoint, confirmation) in
-        crate::session_host::transport::acp::shutdown_owned_sessions().await
-    {
+    for (kind, endpoint, confirmation) in state.rpc_registry().shutdown_all().await {
         match confirmation {
             Ok(()) => {
                 let session = state

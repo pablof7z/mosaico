@@ -46,7 +46,12 @@ fn joined_session(state: &Arc<DaemonState>) -> String {
     });
     let session = state.with_store(|store| store.get_session(&pubkey).unwrap().unwrap());
     let projection = state.with_store(|store| {
-        crate::session_presence::publication_with_extension(store, &session, false)
+        crate::session_presence::publication_with_extension(
+            store,
+            &session,
+            false,
+            state.rpc_registry(),
+        )
     });
     assert!(projection.channels.contains("room"));
     state.reconcilers.status.lock().unwrap().open(
@@ -149,7 +154,12 @@ async fn assert_rejoin_supersedes_the_leave(through_daemon: bool) {
     // the store's current projection now finds nothing left to change.
     let session = state.with_store(|store| store.get_session(&pubkey).unwrap().unwrap());
     let projection = state.with_store(|store| {
-        crate::session_presence::publication_with_extension(store, &session, false)
+        crate::session_presence::publication_with_extension(
+            store,
+            &session,
+            false,
+            state.rpc_registry(),
+        )
     });
     assert!(projection.channels.contains("room"));
     let outcome = state.reconcilers.status.lock().unwrap().reconcile(

@@ -86,9 +86,16 @@ fn canonical_agent_context_and_human_view_preserve_capabilities() {
         "got: {rendered}"
     );
 
-    let human =
-        render_fabric_all_workspaces_human(&store, &roots, 100, "laptop", "", NameColors::Plain)
-            .unwrap();
+    let human = render_fabric_all_workspaces_human(
+        &store,
+        &roots,
+        100,
+        "laptop",
+        "",
+        &Default::default(),
+        NameColors::Plain,
+    )
+    .unwrap();
     assert_eq!(human.matches("Available agents").count(), 1, "got: {human}");
     assert_eq!(human.matches("@shared").count(), 1, "got: {human}");
     assert_eq!(human.matches("@other-only").count(), 1, "got: {human}");

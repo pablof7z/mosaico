@@ -142,7 +142,8 @@ fn who_snapshot_merges_local_and_peer_sessions() {
         ],
     );
 
-    let snapshot = load_who_snapshot(&store, Some("proj"), 1_000, "laptop").unwrap();
+    let snapshot =
+        load_who_snapshot(&store, &Default::default(), Some("proj"), 1_000, "laptop").unwrap();
 
     assert_eq!(snapshot.rows.len(), 2);
     let coder = snapshot
@@ -175,7 +176,8 @@ fn who_snapshot_uses_session_draft_title_for_sibling_sessions() {
     seed_draft_title(&store, &id_a, "reading files", 1_000);
     seed_draft_title(&store, &id_b, "running tests", 1_000);
 
-    let snapshot = load_who_snapshot(&store, Some("proj"), 1_000, "laptop").unwrap();
+    let snapshot =
+        load_who_snapshot(&store, &Default::default(), Some("proj"), 1_000, "laptop").unwrap();
     let row_a = snapshot
         .rows
         .iter()
@@ -204,7 +206,8 @@ fn who_snapshot_ignores_relay_echo_for_known_local_agent() {
         [peer("pk-claude", "claude", "laptop", "", false, 1_000)],
     );
 
-    let snapshot = load_who_snapshot(&store, Some("proj"), 1_000, "laptop").unwrap();
+    let snapshot =
+        load_who_snapshot(&store, &Default::default(), Some("proj"), 1_000, "laptop").unwrap();
     assert!(
         snapshot.rows.is_empty(),
         "relay echo for our own identity should be hidden"
@@ -234,7 +237,8 @@ fn who_snapshot_hides_archived_channel_presence() {
         expiration: 1_090,
     }]));
 
-    let snapshot = load_who_snapshot(&store, Some("proj"), 1_000, "laptop").unwrap();
+    let snapshot =
+        load_who_snapshot(&store, &Default::default(), Some("proj"), 1_000, "laptop").unwrap();
     assert!(snapshot.rows.is_empty());
 }
 
@@ -255,7 +259,8 @@ fn same_host_peer_is_not_remote() {
         &store,
         [peer("pk-codex", "codex", "laptop", "", false, 1_000)],
     );
-    let snap = load_who_snapshot(&store, Some("proj"), 1_000, "laptop").unwrap();
+    let snap =
+        load_who_snapshot(&store, &Default::default(), Some("proj"), 1_000, "laptop").unwrap();
     let sib = snap
         .rows
         .iter()
@@ -272,7 +277,8 @@ fn remote_peer_shows_host_and_flag() {
         TestGroup::new("proj").metadata("proj", "", "", 1_000)
     ]));
     install_peers(&store, [peer("pk-a", "a", "tower", "", false, 1_000)]);
-    let snap = load_who_snapshot(&store, Some("proj"), 1_000, "laptop").unwrap();
+    let snap =
+        load_who_snapshot(&store, &Default::default(), Some("proj"), 1_000, "laptop").unwrap();
     let peer = snap.rows.first().expect("remote peer row");
     assert!(peer.remote);
     assert_eq!(peer.host, "tower");

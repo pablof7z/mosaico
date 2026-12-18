@@ -109,7 +109,8 @@ mod tests {
             updated_at: 90,
             expiration: 100,
         };
-        let aggregation = crate::who_aggregation::WhoAggregation::load(&store).unwrap();
+        let aggregation =
+            crate::who_aggregation::WhoAggregation::load(&store, &Default::default()).unwrap();
         let row = peer_row(&aggregation, &status, "laptop", 101).unwrap();
         assert_eq!(row.state, crate::session_state::SessionState::Working);
         assert_eq!(row.activity, "stale live activity");

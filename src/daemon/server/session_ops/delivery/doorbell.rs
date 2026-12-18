@@ -57,7 +57,8 @@ async fn ring_doorbells_inner(state: &Arc<DaemonState>) -> Result<()> {
         pending_channels.sort();
         pending_channels.dedup();
 
-        let hosted = match state.with_store(|s| hosted_endpoint_for(s, &rec)) {
+        let hosted = match state.with_store(|s| hosted_endpoint_for(s, &rec, state.rpc_registry()))
+        {
             Ok(hosted) => hosted,
             Err(e) => {
                 tracing::error!(%pubkey, error = %e, "ring_doorbells: locator lookup failed — cannot resolve endpoint this tick");

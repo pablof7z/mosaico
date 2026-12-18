@@ -19,8 +19,9 @@ pub(super) async fn terminate_automatic_if_unattached(
     state: &Arc<DaemonState>,
     session: &Session,
 ) -> Result<AutomaticTerminationOutcome> {
-    let endpoint = state
-        .with_store(|store| crate::session_host::transport::hosted_endpoint_for(store, session))?;
+    let endpoint = state.with_store(|store| {
+        crate::session_host::transport::hosted_endpoint_for(store, session, state.rpc_registry())
+    })?;
     match endpoint {
         HostedEndpoint::Resolved {
             endpoint,
@@ -80,9 +81,9 @@ pub(super) async fn terminate_explicit(
     if session.runtime_state == RuntimeState::Stopped {
         return Ok("runtime already stopped".into());
     }
-    match state
-        .with_store(|store| crate::session_host::transport::hosted_endpoint_for(store, session))?
-    {
+    match state.with_store(|store| {
+        crate::session_host::transport::hosted_endpoint_for(store, session, state.rpc_registry())
+    })? {
         HostedEndpoint::Resolved {
             transport,
             endpoint,
@@ -123,7 +124,7 @@ pub(super) async fn terminate_explicit_unbound_pty(endpoint_id: &str) -> Result<
     {
         return Ok(None);
     }
-    let transport = crate::session_host::transport::transport_for_kind(TransportKind::Pty);
+    let transport = crate::session_host::transport::pty_transport();
     let endpoint = crate::session_host::transport::EndpointRef {
         kind: TransportKind::Pty,
         endpoint_id: endpoint_id.to_string(),

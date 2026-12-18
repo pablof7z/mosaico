@@ -29,6 +29,7 @@ fn load_live_generation_context(
             store,
             &session,
             extension_delivery_live,
+            state.rpc_registry(),
         )
     });
     let keys = match state.session_signing_keys(pubkey) {

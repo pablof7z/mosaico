@@ -72,6 +72,8 @@ pub(crate) struct FabricContextInput<'a> {
     /// A native extension's active daemon delivery lease is a real return path
     /// even though it is not a process-hosting transport locator.
     pub(crate) extension_delivery_live: bool,
+    /// Owned handle to daemon-managed stdio RPC child liveness.
+    pub(crate) liveness: crate::session_presence::DeliveryLiveness,
     pub(crate) force: bool,
 }
 
@@ -149,8 +151,17 @@ pub(crate) fn render_fabric_all_workspaces(
     backend_pubkey: &str,
 ) -> String {
     let scope = roots.first().map(String::as_str).unwrap_or_default();
-    let view = derive_view(store, root_input(scope, now, local_host, backend_pubkey))
-        .expect("fabric test fixtures have valid channel ancestry");
+    let view = derive_view(
+        store,
+        root_input(
+            scope,
+            now,
+            local_host,
+            backend_pubkey,
+            &crate::session_presence::DeliveryLiveness::default(),
+        ),
+    )
+    .expect("fabric test fixtures have valid channel ancestry");
     render_view(&view)
 }
 
@@ -161,10 +172,14 @@ pub(crate) fn render_fabric_all_workspaces_human(
     now: u64,
     local_host: &str,
     backend_pubkey: &str,
+    liveness: &crate::session_presence::DeliveryLiveness,
     colors: NameColors,
 ) -> anyhow::Result<String> {
     let scope = roots.first().map(String::as_str).unwrap_or_default();
-    let view = derive_view(store, root_input(scope, now, local_host, backend_pubkey))?;
+    let view = derive_view(
+        store,
+        root_input(scope, now, local_host, backend_pubkey, liveness),
+    )?;
     Ok(render_human_view(store, &view, colors))
 }
 
@@ -173,6 +188,7 @@ fn root_input<'a>(
     now: u64,
     local_host: &'a str,
     backend_pubkey: &'a str,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> FabricContextInput<'a> {
     FabricContextInput {
         session: None,
@@ -187,6 +203,7 @@ fn root_input<'a>(
         warnings: &[],
         headless: false,
         extension_delivery_live: false,
+        liveness: liveness.clone(),
         force: true,
     }
 }
@@ -202,6 +219,7 @@ pub(crate) fn render_full_session_state(
     now: u64,
     headless: bool,
     extension_delivery_live: bool,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> anyhow::Result<String> {
     let (view, _) = derive_view_with_inputs(
         store,
@@ -218,6 +236,7 @@ pub(crate) fn render_full_session_state(
             warnings: &[],
             headless,
             extension_delivery_live,
+            liveness: liveness.clone(),
             force: true,
         },
     )?;

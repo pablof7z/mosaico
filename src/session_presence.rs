@@ -4,6 +4,11 @@ use crate::session_state::SessionState;
 use crate::state::{Session, Status, Store};
 use std::collections::BTreeSet;
 
+/// Owned handle to daemon-managed stdio RPC child liveness. Pure projection
+/// modules (`fabric_context`, `who_aggregation`, `who_snapshot`) pass this
+/// through without importing `session_host`.
+pub(crate) type DeliveryLiveness = crate::session_host::transport::AcpRegistry;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicPresence {
     pub(crate) state: SessionState,
@@ -30,8 +35,9 @@ pub(crate) fn local(
     store: &Store,
     session: &Session,
     published: Option<&Status>,
+    liveness: &DeliveryLiveness,
 ) -> PublicPresence {
-    local_with_extension(store, session, published, false)
+    local_with_extension(store, session, published, false, liveness)
 }
 
 /// Project local state with a live native-extension inbox path. This is not a
@@ -42,10 +48,11 @@ pub(crate) fn local_with_extension(
     session: &Session,
     published: Option<&Status>,
     extension_delivery_live: bool,
+    liveness: &DeliveryLiveness,
 ) -> PublicPresence {
     let has_delivery_path = session.is_running()
         && (extension_delivery_live
-            || crate::session_host::session_has_live_delivery_path(store, session));
+            || crate::session_host::session_has_live_delivery_path(store, session, liveness));
     let state = SessionState::classify(
         session.is_running(),
         session.is_working(),
@@ -76,6 +83,7 @@ pub(crate) fn publication_with_extension(
     store: &Store,
     session: &Session,
     extension_delivery_live: bool,
+    liveness: &DeliveryLiveness,
 ) -> crate::reconcile::PresenceProjection {
     let route_rows = store
         .list_session_routes(&session.pubkey)
@@ -83,8 +91,13 @@ pub(crate) fn publication_with_extension(
     let published = route_rows
         .iter()
         .find_map(|(channel, _)| store.get_status(&session.pubkey, channel).ok().flatten());
-    let presence =
-        local_with_extension(store, session, published.as_ref(), extension_delivery_live);
+    let presence = local_with_extension(
+        store,
+        session,
+        published.as_ref(),
+        extension_delivery_live,
+        liveness,
+    );
     let channels = route_rows
         .into_iter()
         .map(|(channel, _)| channel)
@@ -166,9 +179,11 @@ mod tests {
         let session = store.get_session("pk").unwrap().unwrap();
 
         assert!(store.has_session_route("pk", "room").unwrap());
-        assert!(publication_with_extension(&store, &session, false)
-            .channels
-            .is_empty());
+        assert!(
+            publication_with_extension(&store, &session, false, &DeliveryLiveness::default())
+                .channels
+                .is_empty()
+        );
 
         store
             .commit_confirmed_session_admission(
@@ -180,7 +195,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            publication_with_extension(&store, &session, false).channels,
+            publication_with_extension(&store, &session, false, &DeliveryLiveness::default())
+                .channels,
             BTreeSet::from(["room".to_string()])
         );
     }

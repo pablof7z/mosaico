@@ -117,6 +117,7 @@ pub(super) fn resolve_agent_source(
         native_profile: native_profile.as_ref(),
         identity,
         selector,
+        rpc_registry: state.rpc_registry(),
     })
 }
 
@@ -129,8 +130,18 @@ pub(super) fn resolve_harness_source(
     slug: &str,
     admitted_transport: Option<&str>,
     intent: LaunchIntent,
+    rpc_registry: &crate::session_host::transport::AcpRegistry,
 ) -> Result<ResolvedSource> {
-    resolve_harness_source_with_catalog(harness, slug, admitted_transport, intent, None, None, None)
+    resolve_harness_source_with_catalog(
+        harness,
+        slug,
+        admitted_transport,
+        intent,
+        None,
+        None,
+        None,
+        rpc_registry,
+    )
 }
 
 struct SourceSpec<'a> {
@@ -142,6 +153,7 @@ struct SourceSpec<'a> {
     native_profile: Option<&'a crate::agent_catalog::NativeAgentProfile>,
     identity: crate::identity::AgentIdentity,
     selector: &'a str,
+    rpc_registry: &'a crate::session_host::transport::AcpRegistry,
 }
 
 fn finish_source(spec: SourceSpec<'_>) -> Result<ResolvedSource> {
@@ -154,6 +166,7 @@ fn finish_source(spec: SourceSpec<'_>) -> Result<ResolvedSource> {
         native_profile,
         identity,
         selector,
+        rpc_registry,
     } = spec;
     let native_agent = native_profile
         .map(|native| native.activation())
@@ -179,7 +192,8 @@ fn finish_source(spec: SourceSpec<'_>) -> Result<ResolvedSource> {
         crate::harness::apply_native_agent(&mut resolved, native_agent, &scratch)
             .with_context(|| format!("applying native agent {selector:?}"))?;
     }
-    let transport = crate::session_host::transport::select_transport(selected_transport);
+    let transport =
+        crate::session_host::transport::select_transport(selected_transport, rpc_registry);
     let prepared_launch = transport.prepare_launch(&mut resolved, id)?;
     Ok(ResolvedSource {
         transport,

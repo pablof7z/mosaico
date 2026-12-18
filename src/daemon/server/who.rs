@@ -67,8 +67,13 @@ pub(in crate::daemon::server) fn rpc_who(
     // so identity — not profile-row availability — is the reliable signal).
     let backend_pk = state.backend_pubkey();
     let (snapshot, human) = state.with_store(|s| -> Result<_> {
-        let mut snapshot =
-            crate::who_snapshot::load_who_snapshot(s, current_root.as_deref(), now, &host)?;
+        let mut snapshot = crate::who_snapshot::load_who_snapshot(
+            s,
+            state.rpc_registry(),
+            current_root.as_deref(),
+            now,
+            &host,
+        )?;
         publicize_snapshot(s, &mut snapshot);
         let human = if let Some(scope) = current_root.as_deref() {
             crate::fabric_context::render_fabric_context_human_scoped(
@@ -86,6 +91,7 @@ pub(in crate::daemon::server) fn rpc_who(
                     warnings: &[],
                     headless: false,
                     extension_delivery_live: false,
+                    liveness: state.rpc_registry().clone(),
                     force: true,
                 },
                 p.human_color,
@@ -102,6 +108,7 @@ pub(in crate::daemon::server) fn rpc_who(
                 now,
                 &host,
                 &backend_pk,
+                state.rpc_registry(),
                 p.human_color,
             )?)
         } else {

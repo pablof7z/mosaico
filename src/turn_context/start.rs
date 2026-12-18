@@ -57,11 +57,13 @@ pub(crate) fn render_turn_start_text_with_extension_for_test(
         prev_turn_started_at,
         &hook_contexts,
         extension_delivery_live,
+        &crate::session_presence::DeliveryLiveness::default(),
     )
     .unwrap()
     .text
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_start(
     store: &std::sync::Mutex<Store>,
     rec: &Session,
@@ -70,6 +72,7 @@ pub(crate) fn assemble_turn_start(
     _prev_turn_started_at: u64,
     hook_contexts: &super::HookContextStates,
     extension_delivery_live: bool,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<TurnContext> {
     let first_turn = rec.seen_cursor == 0;
     // A session has no mutable current channel. The renderer reads the complete
@@ -243,6 +246,7 @@ pub(crate) fn assemble_turn_start(
                 warnings: &warnings,
                 headless,
                 extension_delivery_live,
+                liveness: liveness.clone(),
                 force: false,
             },
         )

@@ -19,7 +19,13 @@ fn a_leaving_route_drops_from_presence_but_stays_due_for_relay_removal() {
     );
     let presence = |store: &Store| {
         let session = store.get_session("pk").unwrap().unwrap();
-        crate::session_presence::publication_with_extension(store, &session, false).channels
+        crate::session_presence::publication_with_extension(
+            store,
+            &session,
+            false,
+            &Default::default(),
+        )
+        .channels
     };
     assert!(presence(&store).contains("room"));
     let joined = store.list_session_routes("pk").unwrap();

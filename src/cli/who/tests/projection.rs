@@ -16,7 +16,14 @@ fn who_snapshot_exposes_work_root_for_session_room_rows() {
         1_000,
     );
 
-    let snapshot = load_who_snapshot(&store, Some("session-room"), 1_000, "laptop").unwrap();
+    let snapshot = load_who_snapshot(
+        &store,
+        &Default::default(),
+        Some("session-room"),
+        1_000,
+        "laptop",
+    )
+    .unwrap();
     let row = snapshot.rows.first().expect("session-room row");
     assert_eq!(row.channel, "session-room");
     assert_eq!(row.work_root, "proj");
@@ -32,7 +39,8 @@ fn who_root_snapshot_includes_nested_channel_sessions() {
     ]));
     register_local_in(&store, "coder", "pk-coder", "leaf", "sid-coder", 1_000);
 
-    let snapshot = load_who_snapshot(&store, Some("root"), 1_000, "laptop").unwrap();
+    let snapshot =
+        load_who_snapshot(&store, &Default::default(), Some("root"), 1_000, "laptop").unwrap();
     let row = snapshot.rows.first().expect("nested channel row");
     assert_eq!(row.channel, "leaf");
     assert_eq!(row.work_root, "root");
