@@ -146,10 +146,15 @@ impl DaemonState {
         &self,
         active_pubkeys: &std::collections::HashSet<String>,
         now: u64,
+        scan_started_at: u64,
         window_secs: u64,
     ) {
-        self.runtime
-            .prune_message_injection_debounce(active_pubkeys, now, window_secs);
+        self.runtime.prune_message_injection_debounce(
+            active_pubkeys,
+            now,
+            scan_started_at,
+            window_secs,
+        );
     }
     pub(crate) fn fabric_provider(&self) -> Arc<Nip29Provider> {
         self.provider()

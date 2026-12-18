@@ -5,17 +5,82 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-const CLIENT_CHANNEL_CAPACITY: usize = 1024;
+/// Maximum queued unread bytes per attached client before it is treated as
+/// stalled and evicted. Bounded in bytes (not chunk count) so bursts of tiny
+/// PTY reads or initial 256 KiB backlog flushes never evict a healthy client.
+const CLIENT_BUFFER_LIMIT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ClientId(u64);
 
+struct ClientQueueState {
+    buf: Vec<u8>,
+    closed: bool,
+}
+
+struct ClientQueue {
+    state: Mutex<ClientQueueState>,
+    ready: Condvar,
+}
+
+impl ClientQueue {
+    fn new(initial: Vec<u8>) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(ClientQueueState {
+                buf: initial,
+                closed: false,
+            }),
+            ready: Condvar::new(),
+        })
+    }
+
+    fn try_push(&self, bytes: &[u8]) -> bool {
+        let mut q = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if q.closed || q.buf.len().saturating_add(bytes.len()) > CLIENT_BUFFER_LIMIT_BYTES {
+            return false;
+        }
+        q.buf.extend_from_slice(bytes);
+        self.ready.notify_one();
+        true
+    }
+
+    fn close(&self) {
+        let mut q = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        q.closed = true;
+        self.ready.notify_one();
+    }
+
+    fn pop_chunk(&self) -> Option<Vec<u8>> {
+        let mut q = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        while q.buf.is_empty() && !q.closed {
+            q = self
+                .ready
+                .wait(q)
+                .unwrap_or_else(|poison| poison.into_inner());
+        }
+        if q.buf.is_empty() {
+            None
+        } else {
+            Some(std::mem::take(&mut q.buf))
+        }
+    }
+}
+
 struct ClientEntry {
-    tx: SyncSender<Arc<[u8]>>,
+    queue: Arc<ClientQueue>,
+    shutdown_handle: UnixStream,
 }
 
 type ChangeCallback = Arc<dyn Fn(PresentationSnapshot) + Send + Sync>;
@@ -69,13 +134,14 @@ pub(super) fn attach_client(
     backlog: &Arc<Mutex<VecDeque<u8>>>,
 ) -> Result<()> {
     let output = reader.get_ref().try_clone()?;
+    let shutdown_handle = output.try_clone()?;
     let remembered = backlog
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .iter()
         .copied()
         .collect::<Vec<_>>();
-    let (tx, rx) = mpsc::sync_channel::<Arc<[u8]>>(CLIENT_CHANNEL_CAPACITY);
+    let queue = ClientQueue::new(remembered);
     let (client_id, on_change, presentation) = {
         let mut state = lock_state(clients);
         let id = ClientId(state.next_id);
@@ -83,7 +149,13 @@ pub(super) fn attach_client(
             .next_id
             .checked_add(1)
             .expect("PTY client id exhausted");
-        state.entries.insert(id, ClientEntry { tx });
+        state.entries.insert(
+            id,
+            ClientEntry {
+                queue: queue.clone(),
+                shutdown_handle,
+            },
+        );
         state.active_writers += 1;
         advance_epoch(&mut state, 1);
         (id, state.on_change.clone(), snapshot_locked(&state))
@@ -92,7 +164,7 @@ pub(super) fn attach_client(
 
     let clients_for_writer = clients.clone();
     std::thread::spawn(move || {
-        run_client_writer(clients_for_writer, client_id, output, remembered, rx);
+        run_client_writer(clients_for_writer, client_id, output, queue);
     });
 
     let clients_for_reader = clients.clone();
@@ -128,39 +200,40 @@ pub(super) fn fanout(clients: &Clients, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
-    let chunk: Arc<[u8]> = Arc::from(bytes);
-    let (dropped_entries, changed) = {
+    let (evicted, changed) = {
         let mut state = lock_state(clients);
         let failed: Vec<ClientId> = state
             .entries
             .iter()
-            .filter_map(|(&id, entry)| match entry.tx.try_send(chunk.clone()) {
-                Ok(()) => None,
-                Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => Some(id),
-            })
+            .filter_map(|(&id, entry)| (!entry.queue.try_push(bytes)).then_some(id))
             .collect();
-        let mut dropped = Vec::with_capacity(failed.len());
+        let mut evicted = Vec::with_capacity(failed.len());
         for id in failed {
             if let Some(entry) = state.entries.remove(&id) {
-                dropped.push(entry);
+                evicted.push(entry);
             }
         }
-        let removed = dropped.len();
+        let removed = evicted.len();
         let changed = if removed > 0 {
             advance_epoch(&mut state, removed);
             Some((state.on_change.clone(), snapshot_locked(&state)))
         } else {
             None
         };
-        (dropped, changed)
+        (evicted, changed)
     };
-    drop(dropped_entries);
+    // Immediately close both queue and socket for evicted clients so any
+    // writer blocked in write(2) AND its companion reader thread unblock now.
+    for entry in evicted {
+        entry.queue.close();
+        let _ = entry.shutdown_handle.shutdown(Shutdown::Both);
+    }
     if let Some((on_change, presentation)) = changed {
         on_change(presentation);
     }
 }
 
-/// Closes all client output channels without mutating the recorded presentation
+/// Closes all client output queues without mutating the recorded presentation
 /// snapshot, then waits up to `timeout` for writer threads to flush queued bytes
 /// (such as trailing child output and failure footers) before process exit.
 pub(super) fn close_and_drain(clients: &Clients, timeout: Duration) {
@@ -168,9 +241,11 @@ pub(super) fn close_and_drain(clients: &Clients, timeout: Duration) {
         let mut state = lock_state(clients);
         state.entries.drain().map(|(_, entry)| entry).collect()
     };
-    // Dropping senders signals every writer thread to flush remaining queued
-    // chunks and exit.
-    drop(drained_entries);
+    // Closing the queue without shutting down the socket lets every writer
+    // flush all remaining queued bytes before closing its own socket.
+    for entry in &drained_entries {
+        entry.queue.close();
+    }
 
     let deadline = Instant::now() + timeout;
     let mut state = lock_state(clients);
@@ -190,6 +265,8 @@ pub(super) fn close_and_drain(clients: &Clients, timeout: Duration) {
             break;
         }
     }
+    drop(state);
+    drop(drained_entries);
 }
 
 struct ActiveWriterGuard {
@@ -210,31 +287,20 @@ fn run_client_writer(
     clients: Clients,
     client_id: ClientId,
     mut output: UnixStream,
-    remembered: Vec<u8>,
-    rx: mpsc::Receiver<Arc<[u8]>>,
+    queue: Arc<ClientQueue>,
 ) {
     let _writer_guard = ActiveWriterGuard {
         clients: clients.clone(),
     };
     let mut write_failed = false;
-    if !remembered.is_empty()
-        && output
-            .write_all(&remembered)
+    while let Some(chunk) = queue.pop_chunk() {
+        if output
+            .write_all(&chunk)
             .and_then(|_| output.flush())
             .is_err()
-    {
-        write_failed = true;
-    }
-    if !write_failed {
-        for chunk in rx {
-            if output
-                .write_all(&chunk)
-                .and_then(|_| output.flush())
-                .is_err()
-            {
-                write_failed = true;
-                break;
-            }
+        {
+            write_failed = true;
+            break;
         }
     }
     // Shut down both halves so the companion reader thread unblocks immediately
@@ -255,7 +321,10 @@ fn detach_client(clients: &Clients, client_id: ClientId) {
         });
         (entry, changed)
     };
-    drop(dropped_entry);
+    if let Some(entry) = dropped_entry {
+        entry.queue.close();
+        let _ = entry.shutdown_handle.shutdown(Shutdown::Both);
+    }
     if let Some((on_change, presentation)) = changed {
         on_change(presentation);
     }

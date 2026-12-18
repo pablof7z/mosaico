@@ -59,10 +59,11 @@ fn record_message_injection(state: &DaemonState, pubkey: &str) {
     state.record_message_injection(pubkey, now_secs());
 }
 
-fn prune_debounce(state: &DaemonState, active_pubkeys: &HashSet<String>) {
+fn prune_debounce(state: &DaemonState, active_pubkeys: &HashSet<String>, scan_started_at: u64) {
     state.prune_message_injection_debounce(
         active_pubkeys,
         now_secs(),
+        scan_started_at,
         MESSAGE_INJECT_DEBOUNCE_SECS,
     );
 }

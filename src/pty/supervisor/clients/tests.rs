@@ -153,32 +153,58 @@ fn stalled_client_does_not_block_healthy_client_fanout() {
     let _stalled = attach(&clients);
     let mut healthy = attach(&clients);
     healthy
-        .set_read_timeout(Some(Duration::from_secs(2)))
+        .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
 
-    // Drain the healthy client concurrently while the stalled peer never reads.
+    // Drain the healthy client concurrently and track its progress so we pace
+    // to the healthy reader deterministically without flaky sleeps.
+    let healthy_bytes = Arc::new(AtomicUsize::new(0));
+    let healthy_bytes_reader = healthy_bytes.clone();
     let healthy_reader = std::thread::spawn(move || {
         let mut received = Vec::new();
-        healthy.read_to_end(&mut received).unwrap();
+        let mut buf = [0_u8; 32 * 1024];
+        loop {
+            match healthy.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    received.extend_from_slice(&buf[..n]);
+                    healthy_bytes_reader.fetch_add(n, Ordering::Release);
+                }
+                Err(err) => panic!("healthy reader failed: {err}"),
+            }
+        }
         received
     });
 
-    // Flood enough chunks to fill the stalled peer's kernel buffer + bounded
-    // channel while giving the healthy reader thread time to drain.
-    let big = vec![b'x'; 8192];
+    // Push past the stalled peer's kernel buffer + 4 MiB queue limit while
+    // keeping the healthy reader comfortably within its buffer.
+    let chunk = vec![b'x'; 64 * 1024];
+    let mut sent = 0usize;
     let start = Instant::now();
-    for i in 0..1200 {
-        fanout(&clients, &big);
-        if i % 16 == 0 {
-            std::thread::sleep(Duration::from_millis(1));
+    while snapshot(&clients).attached_clients > 1 {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "stalled client was not evicted in time"
+        );
+        fanout(&clients, &chunk);
+        sent += chunk.len();
+        // Wait until healthy has drained within 1 MiB of sent so it is never
+        // evicted regardless of CPU scheduling load.
+        let pace_deadline = Instant::now() + Duration::from_secs(2);
+        while sent.saturating_sub(healthy_bytes.load(Ordering::Acquire)) > 1024 * 1024 {
+            assert!(Instant::now() < pace_deadline, "healthy reader stalled");
+            std::thread::yield_now();
         }
     }
-    assert!(
-        start.elapsed() < Duration::from_secs(3),
-        "fanout should not block on a stalled peer"
-    );
+    assert_eq!(snapshot(&clients).attached_clients, 1);
+
     fanout(&clients, b"SENTINEL");
-    close_and_drain(&clients, Duration::from_secs(1));
+    let drain_start = Instant::now();
+    close_and_drain(&clients, Duration::from_secs(2));
+    assert!(
+        drain_start.elapsed() < Duration::from_millis(500),
+        "evicted stalled client's writer thread should unblock promptly on shutdown"
+    );
 
     let received = healthy_reader.join().unwrap();
     assert!(

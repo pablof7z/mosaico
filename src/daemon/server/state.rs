@@ -134,13 +134,15 @@ impl SessionRuntimeState {
         &self,
         active_pubkeys: &std::collections::HashSet<String>,
         now: u64,
+        scan_started_at: u64,
         window_secs: u64,
     ) {
         self.delivery_debounce
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .retain(|pubkey, last| {
-                active_pubkeys.contains(pubkey) && now.saturating_sub(*last) < window_secs
+                now.saturating_sub(*last) < window_secs
+                    && (active_pubkeys.contains(pubkey) || *last >= scan_started_at)
             });
     }
 

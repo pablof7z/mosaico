@@ -13,15 +13,18 @@ pub fn ring_doorbells(state: Arc<DaemonState>) {
 }
 
 async fn ring_doorbells_inner(state: &Arc<DaemonState>) -> Result<()> {
-    let sessions: Vec<crate::state::Session> = state.with_store(|s| match s.list_running_sessions() {
-        Ok(v) => v,
+    let scan_started_at = now_secs();
+    let Some(sessions) = state.with_store(|s| match s.list_running_sessions() {
+        Ok(v) => Some(v),
         Err(e) => {
             tracing::error!(error = %e, "ring_doorbells: list_running_sessions failed — skipping doorbell scan this tick");
-            Vec::new()
+            None
         }
-    });
+    }) else {
+        return Ok(());
+    };
     let active_pubkeys: HashSet<String> = sessions.iter().map(|rec| rec.pubkey.clone()).collect();
-    prune_debounce(state, &active_pubkeys);
+    prune_debounce(state, &active_pubkeys, scan_started_at);
 
     for rec in sessions {
         // A native extension is the ingress authority while its renewable
