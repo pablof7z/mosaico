@@ -125,8 +125,8 @@ async fn execute(state: &Arc<DaemonState>, params: &Value) -> Result<String> {
             let v = super::rpc_channel_create(state, &Value::Object(call)).await?;
             Ok(crate::channel_render::format_channel_create_result(&v))
         }
-        "mosaico_channel_join" => channel_mutation(state, caller, &args, true).await,
-        "mosaico_channel_leave" => channel_mutation(state, caller, &args, false).await,
+        "mosaico_channel_join" => join_channel(state, caller, &args).await,
+        "mosaico_channel_leave" => leave_channel(state, caller, &args).await,
         "mosaico_dispatch" => {
             allow_only(&args, &["target", "workspace", "channels", "message"])?;
             let mut call = caller;
@@ -199,21 +199,26 @@ async fn reply(
     crate::channel_render::format_reply_result(&v)
 }
 
-async fn channel_mutation(
+async fn join_channel(
     state: &Arc<DaemonState>,
     mut caller: Map<String, Value>,
     args: &Value,
-    join: bool,
 ) -> Result<String> {
     allow_only(args, &["channel"])?;
     insert(&mut caller, "channel", required(args, "channel")?);
-    if join {
-        let v = super::rpc_channel_join(state, &Value::Object(caller)).await?;
-        Ok(crate::channel_render::format_channel_join_result(&v))
-    } else {
-        let v = super::rpc_channel_leave(state, &Value::Object(caller)).await?;
-        Ok(crate::channel_render::format_channel_leave_result(&v))
-    }
+    let v = super::rpc_channel_join(state, &Value::Object(caller)).await?;
+    Ok(crate::channel_render::format_channel_join_result(&v))
+}
+
+async fn leave_channel(
+    state: &Arc<DaemonState>,
+    mut caller: Map<String, Value>,
+    args: &Value,
+) -> Result<String> {
+    allow_only(args, &["channel"])?;
+    insert(&mut caller, "channel", required(args, "channel")?);
+    let v = super::rpc_channel_leave(state, &Value::Object(caller)).await?;
+    Ok(crate::channel_render::format_channel_leave_result(&v))
 }
 
 fn tool_ok(text: String) -> Value {

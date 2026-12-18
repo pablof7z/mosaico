@@ -140,27 +140,21 @@ pub(super) async fn run_pre_invocation(
     let mut degraded_notice: Option<String> = None;
     if !managed && !sid.is_empty() {
         if let Some(observed_harness) = observed_harness {
-            if let Err(e) = report_observation(
+            if let Err(e) = report_observation(super::observation::SessionObservation {
                 host,
                 observed_harness,
                 agent_slug,
                 cwd,
-                Some(sid.to_string()),
+                harness_session_id: Some(sid.to_string()),
                 resume_id,
                 watch_pid,
                 profile,
-            )
+            })
             .await
             {
                 let detail = format!("{e:#}");
                 eprintln!("[mosaico] agy pre-invocation reassert skipped: {detail}");
-                degraded_notice = Some(
-                    "<mosaico>\n⚠ Fabric temporarily unavailable — this session could not be \
-                     reasserted with the daemon, so your inbox and channel awareness for this \
-                     turn may be incomplete. Do NOT assume the channel is quiet or that you have \
-                     no mentions.\n</mosaico>"
-                        .to_string(),
-                );
+                degraded_notice = Some(super::observation::FABRIC_UNAVAILABLE_NOTICE.to_string());
             }
         }
     }
