@@ -106,11 +106,6 @@ impl Store {
         Ok(self.view().groups().list_root_channels())
     }
 
-    /// Read-model metadata for a workspace/channel.
-    pub fn channel_meta_read_model(&self, channel_h: &str) -> Result<Option<Channel>> {
-        self.get_channel(channel_h)
-    }
-
     /// The `parent` h-tag of a channel (`""` for a top-level root channel),
     /// or `None` if the channel is unknown.
     pub fn channel_parent(&self, channel_h: &str) -> Result<Option<String>> {

@@ -190,14 +190,14 @@ async fn resume_target(
             return false;
         }
     };
-    match crate::session_host::resume_agent_in_channel(
+    match crate::daemon::server::session_ops::resume_agent_in_channel(
         state,
         &rec,
         &work_root,
         &op.child_h,
         &resume_id,
-        crate::session_host::ResumeRequest::without_args(
-            crate::session_host::LaunchIntent::Managed,
+        crate::daemon::server::session_ops::ResumeRequest::without_args(
+            crate::daemon::server::session_ops::LaunchIntent::Managed,
         ),
     )
     .await
@@ -238,7 +238,7 @@ async fn spawn_target(
             return ClaimOutcome::Retry("orchestration workspace lookup failed");
         }
     };
-    match crate::session_host::spawn_ephemeral_agent(
+    match crate::daemon::server::session_ops::spawn_ephemeral_agent(
         state,
         slug,
         &work_root,
@@ -253,7 +253,7 @@ async fn spawn_target(
         }
         Err(e) => {
             tracing::error!(slug = %slug, child = %op.child_h, error = %e, "orchestration: agent spawn failed");
-            if crate::session_host::UnknownAgent::is_cause_of(&e) {
+            if crate::daemon::server::session_ops::UnknownAgent::is_cause_of(&e) {
                 ClaimOutcome::Failed("unknown agent slug")
             } else {
                 ClaimOutcome::Retry("agent spawn failed")

@@ -44,6 +44,7 @@ mod rpc;
 pub(crate) mod session_delivery;
 mod session_dispatch;
 mod session_dispatch_handler;
+pub(crate) mod session_ops;
 mod session_records;
 mod state;
 use background::spawn_pruner;

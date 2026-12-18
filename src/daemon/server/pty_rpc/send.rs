@@ -30,7 +30,9 @@ pub(in crate::daemon::server) async fn rpc_pty_send(
         }));
     }
 
-    let injected = crate::session_host::inject_pending_messages_pty(state, &rec, &pty_id).await?;
+    let injected =
+        crate::daemon::server::session_ops::inject_pending_messages_pty(state, &rec, &pty_id)
+            .await?;
     if injected {
         Ok(serde_json::json!({ "injected": true, "pty_id": pty_id }))
     } else {

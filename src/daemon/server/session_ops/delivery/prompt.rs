@@ -190,7 +190,7 @@ fn schedule_submitted_reenqueue(state: Arc<DaemonState>, pubkey: String) {
                 count = requeued.len(),
                 "requeued unconfirmed PTY submissions after timeout"
             );
-            crate::session_host::ring_doorbells(state);
+            crate::daemon::server::session_ops::ring_doorbells(state);
         }
     });
 }

@@ -4,14 +4,14 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
-hosted="src/session_host/launch/hosted.rs"
+hosted="src/daemon/server/session_ops/launch/hosted.rs"
 
 assert_single_site() {
     local label=$1
     local pattern=$2
     local sites=()
     mapfile -t sites < <(
-        grep -R -n -E --include='*.rs' "$pattern" src/session_host/launch || true
+        grep -R -n -E --include='*.rs' "$pattern" src/daemon/server/session_ops/launch || true
     )
     if [[ ${#sites[@]} -ne 1 || ${sites[0]%%:*} != "$hosted" ]]; then
         echo "hosted-open seam drift: expected one $label site in $hosted" >&2

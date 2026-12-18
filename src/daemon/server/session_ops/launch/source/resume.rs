@@ -1,12 +1,12 @@
 use super::{desired_transport, finish_source, transport_from_str, ResolvedSource};
-use crate::session_host::launch::LaunchIntent;
+use crate::daemon::server::session_ops::launch::LaunchIntent;
 use anyhow::Result;
 
 /// Resolve only the harness-owned resume policy. A resumed session's logical
 /// agent and signer come from its persisted session row, not from the current
 /// agent inventory, so stale or removed profile bindings cannot silently change
 /// its identity.
-pub(in crate::session_host::launch) fn resolve_harness_source_with_catalog(
+pub(in crate::daemon::server::session_ops::launch) fn resolve_harness_source_with_catalog(
     harness: crate::session::Harness,
     slug: &str,
     admitted_transport: Option<&str>,

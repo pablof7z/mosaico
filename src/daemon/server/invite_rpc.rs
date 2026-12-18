@@ -165,16 +165,16 @@ pub(super) async fn invite_agent(
 
     let before = live_session_ids(state);
     super::pty_rpc::provision_before_spawn(state, &target.slug, work_root, Some(channel_h)).await?;
-    let spawn = crate::session_host::spawn_agent(
+    let spawn = crate::daemon::server::session_ops::spawn_agent(
         state,
         &target.slug,
         work_root,
-        crate::session_host::SpawnRequest {
+        crate::daemon::server::session_ops::SpawnRequest {
             group: Some(channel_h),
             client_cwd: cwd.map(std::path::Path::new),
             session_name: None,
             extra_args: &[],
-            intent: crate::session_host::LaunchIntent::Managed,
+            intent: crate::daemon::server::session_ops::LaunchIntent::Managed,
         },
     )
     .await?;

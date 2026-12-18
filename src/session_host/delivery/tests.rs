@@ -6,6 +6,7 @@
 //! off the session's transport kind.
 
 use super::*;
+use crate::session_host::transport::{transport_for_kind, EndpointRef, TransportKind};
 
 fn endpoint_is_live(kind: TransportKind, endpoint_id: &str) -> bool {
     let transport = transport_for_kind(kind);

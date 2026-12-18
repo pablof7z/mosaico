@@ -140,7 +140,7 @@ async fn run_with_lock(
         // restart. Session start rings these rows, but reconciliation does not;
         // ring once here so a restart cannot leave messages pending until an
         // unrelated later relay event arrives.
-        crate::session_host::ring_doorbells(relay_state.clone());
+        crate::daemon::server::session_ops::ring_doorbells(relay_state.clone());
     });
 
     shutdown::wait_for_termination(&state).await;

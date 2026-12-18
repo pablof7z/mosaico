@@ -115,7 +115,7 @@ async fn spawn_dispatched(
     op: &SessionDispatchOp,
 ) -> ClaimOutcome {
     let slug = &op.target.slug;
-    match crate::session_host::spawn_dispatched_ephemeral_agent(
+    match crate::daemon::server::session_ops::spawn_dispatched_ephemeral_agent(
         state,
         slug,
         &op.target.workspace,
@@ -136,7 +136,7 @@ async fn spawn_dispatched(
         }
         Err(e) => {
             tracing::error!(slug = %slug, workspace = %op.target.workspace, error = %e, "session dispatch: spawn failed");
-            if crate::session_host::UnknownAgent::is_cause_of(&e) {
+            if crate::daemon::server::session_ops::UnknownAgent::is_cause_of(&e) {
                 ClaimOutcome::Failed("unknown agent slug")
             } else {
                 ClaimOutcome::Retry("agent spawn failed")

@@ -39,25 +39,25 @@ pub(in crate::daemon::server) async fn rpc_pty_spawn(
         state.with_store(|s| s.ensure_custom_handle_available(&p.agent, name))?;
     }
     super::provision_before_spawn(state, &p.agent, &p.root, group).await?;
-    let spawn = crate::session_host::spawn_agent(
+    let spawn = crate::daemon::server::session_ops::spawn_agent(
         state,
         &p.agent,
         &p.root,
-        crate::session_host::SpawnRequest {
+        crate::daemon::server::session_ops::SpawnRequest {
             group,
             client_cwd,
             session_name: p.session_name.as_deref(),
             extra_args: &p.extra_args,
             intent: if p.managed {
-                crate::session_host::LaunchIntent::Managed
+                crate::daemon::server::session_ops::LaunchIntent::Managed
             } else {
-                crate::session_host::LaunchIntent::Interactive
+                crate::daemon::server::session_ops::LaunchIntent::Interactive
             },
         },
     )
     .await?;
     if let Some(prompt) = p.prompt.as_deref().filter(|prompt| !prompt.is_empty()) {
-        crate::session_host::deliver_spawn_prompt(
+        crate::daemon::server::session_ops::deliver_spawn_prompt(
             state,
             &spawn.pubkey,
             &spawn.endpoint.endpoint_ref(),

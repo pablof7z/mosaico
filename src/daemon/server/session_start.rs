@@ -179,7 +179,7 @@ pub(in crate::daemon::server) async fn rpc_session_start(
     let joined = joined_channels::record(state, &pubkey, channel.clone(), p.channels, now)?;
 
     if p.pty_session.is_some() {
-        crate::session_host::ring_doorbells(state.clone());
+        crate::daemon::server::session_ops::ring_doorbells(state.clone());
     }
     if already_running {
         if let Some(guard) = reservation.as_mut() {

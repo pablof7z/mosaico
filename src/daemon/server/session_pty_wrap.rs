@@ -147,12 +147,12 @@ pub(in crate::daemon::server) async fn rpc_session_pty_wrap(
         ));
     }
 
-    match crate::session_host::resume_agent(
+    match crate::daemon::server::session_ops::resume_agent(
         state,
         &rec,
         &resume_id,
-        crate::session_host::ResumeRequest::without_args(
-            crate::session_host::LaunchIntent::Interactive,
+        crate::daemon::server::session_ops::ResumeRequest::without_args(
+            crate::daemon::server::session_ops::LaunchIntent::Interactive,
         ),
     )
     .await

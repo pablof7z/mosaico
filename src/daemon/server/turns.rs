@@ -244,7 +244,7 @@ pub(in crate::daemon::server) async fn rpc_turn_end(
                 emit_turn_for_routes(state, rec, now, &agent_label, "idle", elapsed_s);
             }
         }
-        crate::session_host::ring_doorbells(state.clone());
+        crate::daemon::server::session_ops::ring_doorbells(state.clone());
     }
     Ok(serde_json::json!({ "ok": true }))
 }

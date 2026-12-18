@@ -72,14 +72,14 @@ async fn resume_local_session(
         Some(channel_h),
     )
     .await?;
-    let pty_id = crate::session_host::resume_agent_in_channel(
+    let pty_id = crate::daemon::server::session_ops::resume_agent_in_channel(
         state,
         rec,
         work_root,
         channel_h,
         &resume_id,
-        crate::session_host::ResumeRequest::without_args(
-            crate::session_host::LaunchIntent::Managed,
+        crate::daemon::server::session_ops::ResumeRequest::without_args(
+            crate::daemon::server::session_ops::LaunchIntent::Managed,
         ),
     )
     .await?;

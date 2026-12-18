@@ -180,7 +180,7 @@ async fn finish_lifecycle(state: Arc<DaemonState>, pubkey: String, generation: u
                 None,
             )
             .await;
-            crate::session_host::ring_doorbells(state)
+            crate::daemon::server::session_ops::ring_doorbells(state)
         }
         Ok(false) => tracing::debug!(
             session = %pubkey, generation,

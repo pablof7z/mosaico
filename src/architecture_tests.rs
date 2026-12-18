@@ -46,6 +46,7 @@ const FORBIDDEN_EDGES: &[(&str, &[&str])] = &[
         ],
     ),
     ("pty", &["daemon", "session_host", "cli"]),
+    ("session_host", &["daemon", "cli"]),
     ("profile", &["daemon", "session_host", "cli"]),
     (
         "fabric_context",

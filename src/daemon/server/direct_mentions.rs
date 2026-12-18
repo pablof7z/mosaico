@@ -54,7 +54,7 @@ pub(super) fn route(state: &Arc<DaemonState>, mention: DirectMention<'_>) -> Res
     }
 
     if newly_parked {
-        crate::session_host::ring_doorbells(state.clone());
+        crate::daemon::server::session_ops::ring_doorbells(state.clone());
     }
     if !targets.is_empty() {
         let chat = ChatMessage::plain(
