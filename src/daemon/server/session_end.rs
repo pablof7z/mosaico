@@ -250,15 +250,13 @@ async fn revoke_operator_session(
     let mut failures = Vec::new();
     match signing_keys {
         Ok(keys) => {
-            crate::presence_publisher::drive(
-                &state.reconcilers.status,
-                &state.reconcilers.presence_publisher,
+            super::presence::revoke_generation(
+                state,
+                &session.pubkey,
+                session.runtime_generation,
+                now,
                 &keys,
-                crate::presence_publisher::DriveMeta {
-                    trigger: "operator_session_revoke",
-                    confirmed_scope: None,
-                },
-                |status| status.revoke(&session.pubkey, session.runtime_generation, now),
+                "operator_session_revoke",
             );
         }
         Err(error) => failures.push(format!("status expiration: {error:#}")),

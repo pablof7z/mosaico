@@ -71,6 +71,11 @@ pub(in crate::daemon::server) async fn spawn_session(
     let store = state.store.clone();
     let status = state.reconcilers.status.clone();
     let presence_publisher = state.reconcilers.presence_publisher.clone();
+    let ext_state = state.clone();
+    let extension_delivery_live: Arc<dyn Fn(&crate::state::Session) -> bool + Send + Sync> =
+        Arc::new(move |session| {
+            super::session_delivery::extension_delivery_live(&ext_state, session)
+        });
     tokio::spawn(async move {
         let res = runtime::run_session_in_daemon(
             params,
@@ -79,6 +84,7 @@ pub(in crate::daemon::server) async fn spawn_session(
             cancel,
             status,
             presence_publisher,
+            extension_delivery_live,
         )
         .await;
         if let Err(e) = res {

@@ -60,6 +60,7 @@ pub(crate) async fn run_session_in_daemon(
     cancel: std::sync::Arc<tokio::sync::Notify>,
     status: std::sync::Arc<Mutex<crate::reconcile::StatusReconciler>>,
     presence_publisher: crate::presence_publisher::PresencePublisher,
+    extension_delivery_live: std::sync::Arc<dyn Fn(&Session) -> bool + Send + Sync>,
 ) -> Result<()> {
     let owners = p.owners.clone();
     let signing_keys = p.signing_keys();
@@ -125,7 +126,10 @@ pub(crate) async fn run_session_in_daemon(
     }
     if let Some(session) = load_session("startup-status") {
         let now = now_secs();
-        let projection = st!(|s: &Store| crate::session_presence::publication(s, &session));
+        let ext_live = extension_delivery_live(&session);
+        let projection = st!(|s: &Store| {
+            crate::session_presence::publication_with_extension(s, &session, ext_live)
+        });
         drive_status!("session_started", |r| {
             r.open(
                 &aref.pubkey,

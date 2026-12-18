@@ -72,13 +72,6 @@ pub(crate) fn local_with_extension(
     }
 }
 
-pub(crate) fn publication(
-    store: &Store,
-    session: &Session,
-) -> crate::reconcile::PresenceProjection {
-    publication_with_extension(store, session, false)
-}
-
 pub(crate) fn publication_with_extension(
     store: &Store,
     session: &Session,
@@ -173,7 +166,9 @@ mod tests {
         let session = store.get_session("pk").unwrap().unwrap();
 
         assert!(store.has_session_route("pk", "room").unwrap());
-        assert!(publication(&store, &session).channels.is_empty());
+        assert!(publication_with_extension(&store, &session, false)
+            .channels
+            .is_empty());
 
         store
             .commit_confirmed_session_admission(
@@ -185,7 +180,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            publication(&store, &session).channels,
+            publication_with_extension(&store, &session, false).channels,
             BTreeSet::from(["room".to_string()])
         );
     }

@@ -100,7 +100,7 @@ fn idle_eviction_and_exact_resume_reopen_presence_under_the_new_generation() {
         slug: session.agent_slug.clone(),
         rel_cwd: ".".into(),
         dispatch_event: None,
-        projection: crate::session_presence::publication(&store, session),
+        projection: crate::session_presence::publication_with_extension(&store, session, false),
     };
 
     let first = store
@@ -134,11 +134,12 @@ fn idle_eviction_and_exact_resume_reopen_presence_under_the_new_generation() {
             31,
         )
         .unwrap();
-    let expected = crate::session_presence::publication(&store, &resumed).state;
+    let expected =
+        crate::session_presence::publication_with_extension(&store, &resumed, false).state;
     let admitted = presence.reassert(
         "pk-resume",
         second,
-        crate::session_presence::publication(&store, &resumed),
+        crate::session_presence::publication_with_extension(&store, &resumed, false),
         31,
     );
     let published = admitted.effects.iter().find_map(|effect| match effect {
