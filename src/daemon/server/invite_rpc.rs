@@ -202,14 +202,17 @@ pub(super) async fn ensure_backend_admin(
     }
     let management = state.backend_keys();
     let management_pubkey = management.public_key().to_hex();
-    let parent = state
-        .with_store(|store| store.channel_parent(channel_h).unwrap_or(None))
-        .filter(|parent| !parent.is_empty());
+    let parent = state.with_store(|store| {
+        store
+            .channel_parent(channel_h)
+            .ok()
+            .and_then(crate::domain::ObservedParent::into_child)
+    });
     let provider = state.provider();
     let ready = provider.ensure_channel_ready(
         crate::fabric::nip29::readiness::ChannelCtx {
             channel: channel_h,
-            expect_member: &management_pubkey,
+            expect_member: Some(&management_pubkey),
             parent_hint: parent.as_deref(),
             name: None,
         },

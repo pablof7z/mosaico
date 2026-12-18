@@ -57,7 +57,7 @@ mod tests {
                     slug: "reviewer".into(),
                     agent_slug: "reviewer".into(),
                     host: "laptop".into(),
-                    is_backend: false,
+                    kind: crate::domain::ProfileKind::Agent,
                     agents: Vec::new(),
                     workspaces: Vec::new(),
                     updated_at: 1,

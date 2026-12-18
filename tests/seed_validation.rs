@@ -148,7 +148,7 @@ async fn seed_session_with_thread_root_link() {
             host: "seed-host".into(),
             workspace: channel.clone(),
             owners: vec![user_pk.clone()],
-            is_backend: false,
+            kind: mosaico::domain::ProfileKind::Agent,
             agents: Vec::new(),
             workspaces: Vec::new(),
         }),

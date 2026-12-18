@@ -47,7 +47,7 @@ pub(super) fn install_relay_delivery(
                 slug: "coder".into(),
                 agent_slug: "coder".into(),
                 host: "laptop".into(),
-                is_backend: false,
+                kind: crate::domain::ProfileKind::Agent,
                 agents: Vec::new(),
                 workspaces: Vec::new(),
                 updated_at: 1,

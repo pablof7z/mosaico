@@ -121,7 +121,7 @@ pub(in crate::daemon::server) async fn rpc_channel_create(
     let ready = provider.ensure_channel_ready(
         crate::fabric::nip29::readiness::ChannelCtx {
             channel: &child_h,
-            expect_member,
+            expect_member: Some(expect_member),
             parent_hint: Some(&parent),
             // Operator-chosen name rides on the create publish; the relay's
             // kind:39000 echo reaches the current decoded view (no local fabrication).

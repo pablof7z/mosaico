@@ -36,7 +36,7 @@ pub(in crate::daemon::server) async fn rpc_channel_init(
     let readiness = provider.ensure_channel_ready(
         crate::fabric::nip29::readiness::ChannelCtx {
             channel: &channel,
-            expect_member: &management_pubkey,
+            expect_member: Some(&management_pubkey),
             parent_hint: None,
             name: None,
         },

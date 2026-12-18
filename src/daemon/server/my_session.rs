@@ -63,7 +63,7 @@ mod tests {
             slug: "codex".into(),
             agent_slug: String::new(),
             host: "test-host".into(),
-            is_backend: false,
+            kind: crate::domain::ProfileKind::Agent,
             agents: Vec::new(),
             workspaces: Vec::new(),
             updated_at: 1,

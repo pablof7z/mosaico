@@ -15,7 +15,8 @@ pub struct ChannelCtx<'a> {
     /// NIP-29 group h-tag the publish targets.
     pub channel: &'a str,
     /// Pubkey (hex) that must be at least a member before the publish proceeds.
-    pub expect_member: &'a str,
+    /// `None` checks/repairs group manageability without requiring a member grant.
+    pub expect_member: Option<&'a str>,
     /// Soft parent hint: the h-tag of the parent group to ensure first when
     /// `channel` doesn't yet exist on the relay. Ignored when the channel is
     /// already present (the relay's stored hierarchy wins). `None` creates the
@@ -108,16 +109,17 @@ impl ChannelGate {
 }
 
 /// Resolve a soft host-local parent hint without overriding relay truth.
-/// `Some("")` is an observed root channel and therefore suppresses fallback;
-/// only absent relay metadata may use the pending host context.
+/// `ObservedParent::Root` suppresses fallback; only `ObservedParent::Unknown`
+/// may use the pending host context.
 pub(crate) fn effective_parent_hint(
-    relay_parent: Option<String>,
+    relay_parent: crate::domain::ObservedParent,
     pending_parent: Option<&str>,
     channel: &str,
 ) -> Option<String> {
     match relay_parent {
-        Some(parent) => (!parent.is_empty()).then_some(parent),
-        None => pending_parent
+        crate::domain::ObservedParent::Child(parent) => Some(parent),
+        crate::domain::ObservedParent::Root => None,
+        crate::domain::ObservedParent::Unknown => pending_parent
             .filter(|parent| !parent.is_empty() && *parent != channel)
             .map(str::to_string),
     }

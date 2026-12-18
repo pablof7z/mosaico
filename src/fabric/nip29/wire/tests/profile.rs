@@ -10,7 +10,7 @@ fn profile_roundtrip() {
         host: "pablos' laptop".into(),
         workspace: "29er-next".into(),
         owners: vec!["09d4".repeat(16)],
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
     });
@@ -124,7 +124,7 @@ fn retired_profile_roundtrip_keeps_npub_as_the_name() {
         host: "remoteBackend".into(),
         workspace: String::new(),
         owners: Vec::new(),
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
     });

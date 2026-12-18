@@ -24,7 +24,7 @@ pub(super) fn advertise_host(
         slug: host.into(),
         agent_slug: String::new(),
         host: host.into(),
-        is_backend: true,
+        kind: crate::domain::ProfileKind::Backend,
         agents: agents.clone(),
         workspaces: workspaces.clone(),
         updated_at,

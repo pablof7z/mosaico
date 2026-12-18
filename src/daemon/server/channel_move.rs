@@ -109,7 +109,10 @@ pub(super) fn current_evidence(
                 continue;
             }
             let profile = store.get_profile(&session.pubkey)?;
-            if profile.as_ref().is_some_and(|profile| profile.is_backend) {
+            if profile
+                .as_ref()
+                .is_some_and(|profile| profile.kind.is_backend())
+            {
                 continue;
             }
             let label = profile
@@ -141,7 +144,7 @@ pub(super) fn current_evidence(
             let Some(profile) = store.get_profile(&status.pubkey)? else {
                 continue;
             };
-            if profile.is_backend || profile.agent_slug.trim().is_empty() {
+            if profile.kind.is_backend() || profile.agent_slug.trim().is_empty() {
                 continue;
             }
             let observed = crate::session_presence::remote(&status).state;

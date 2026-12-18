@@ -158,7 +158,9 @@ fn record_interaction(
             .get_profile(pubkey)
             .ok()
             .flatten()
-            .is_some_and(|profile| !profile.is_backend && !profile.agent_slug.trim().is_empty());
+            .is_some_and(|profile| {
+                !profile.kind.is_backend() && !profile.agent_slug.trim().is_empty()
+            });
     let Some(channel) = channel_paths.get(&message.channel_h) else {
         return;
     };

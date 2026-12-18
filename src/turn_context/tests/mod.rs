@@ -43,7 +43,7 @@ fn materialize_channel(store: &Store, channel: &str) {
         slug: "test-agent".into(),
         agent_slug: String::new(),
         host: String::new(),
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 1,

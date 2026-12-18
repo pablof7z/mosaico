@@ -24,7 +24,11 @@ fn profile(pubkey: &str, name: &str, slug: &str, host: &str, is_backend: bool) -
         slug: slug.into(),
         agent_slug: String::new(),
         host: host.into(),
-        is_backend,
+        kind: if is_backend {
+            crate::domain::ProfileKind::Backend
+        } else {
+            crate::domain::ProfileKind::Agent
+        },
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 1,

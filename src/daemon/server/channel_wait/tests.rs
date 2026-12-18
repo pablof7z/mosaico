@@ -213,7 +213,7 @@ async fn from_filter_resolves_a_human_member_across_the_channel_union() {
                 slug: "pablo".into(),
                 agent_slug: String::new(),
                 host: String::new(),
-                is_backend: false,
+                kind: crate::domain::ProfileKind::Agent,
                 agents: Vec::new(),
                 workspaces: Vec::new(),
                 updated_at: 1,

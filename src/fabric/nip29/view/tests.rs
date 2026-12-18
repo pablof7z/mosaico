@@ -196,7 +196,7 @@ fn decode_derives_every_read_model_from_signed_events() {
         host: "laptop".into(),
         workspace: "alpha".into(),
         owners: Vec::new(),
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
     }));

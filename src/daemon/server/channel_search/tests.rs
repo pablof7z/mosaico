@@ -82,7 +82,7 @@ fn profile(pubkey: &str, name: &str, agent_slug: &str, host: &str) -> Profile {
         slug: name.into(),
         agent_slug: agent_slug.into(),
         host: host.into(),
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 1,

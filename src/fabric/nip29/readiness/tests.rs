@@ -16,17 +16,23 @@ fn channel_invalidation_clears_all_members_for_that_channel_only() {
 
 #[test]
 fn relay_parent_state_precedes_pending_host_context() {
+    use crate::domain::ObservedParent;
+
     assert_eq!(
-        effective_parent_hint(Some("relay-parent".into()), Some("host-parent"), "room"),
+        effective_parent_hint(
+            ObservedParent::Child("relay-parent".into()),
+            Some("host-parent"),
+            "room",
+        ),
         Some("relay-parent".into())
     );
     assert_eq!(
-        effective_parent_hint(Some(String::new()), Some("host-parent"), "room"),
+        effective_parent_hint(ObservedParent::Root, Some("host-parent"), "room"),
         None,
         "an observed relay root must suppress the fallback"
     );
     assert_eq!(
-        effective_parent_hint(None, Some("host-parent"), "room"),
+        effective_parent_hint(ObservedParent::Unknown, Some("host-parent"), "room"),
         Some("host-parent".into())
     );
 }

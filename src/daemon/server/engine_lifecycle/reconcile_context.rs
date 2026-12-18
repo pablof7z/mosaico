@@ -5,7 +5,11 @@ use anyhow::Result;
 use std::sync::Arc;
 
 pub(super) fn parent_hint(state: &DaemonState, session: &Session, channel: &str) -> Option<String> {
-    let relay_parent = state.with_store(|store| store.channel_parent(channel).ok().flatten());
+    let relay_parent = state.with_store(|store| {
+        store
+            .channel_parent(channel)
+            .unwrap_or(crate::domain::ObservedParent::Unknown)
+    });
     crate::fabric::nip29::readiness::effective_parent_hint(
         relay_parent,
         Some(&session.readiness_parent),
@@ -47,7 +51,7 @@ pub(super) async fn restore_routes(state: &Arc<DaemonState>, session: &Session, 
             .ensure_channel_ready(
                 ChannelCtx {
                     channel,
-                    expect_member: &session.pubkey,
+                    expect_member: Some(&session.pubkey),
                     parent_hint: parent_hint.as_deref(),
                     name: None,
                 },

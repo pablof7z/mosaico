@@ -1,11 +1,12 @@
-use crate::domain::{AgentRef, DomainEvent, Profile};
+use crate::domain::{AgentRef, DomainEvent, Profile, ProfileKind};
 use anyhow::Result;
 use nostr::event::{Event, EventBuilder};
 
 use super::{all_tag_values, first_tag, has_bare_tag, kind, tag, KIND_PROFILE};
 
 pub(super) fn encode(pf: &Profile) -> Result<EventBuilder> {
-    let name = if pf.is_backend {
+    let is_backend = pf.kind.is_backend();
+    let name = if is_backend {
         pf.agent.slug.clone()
     } else {
         crate::idref::session_handle_from_profile_name(&pf.agent.slug, &pf.agent_slug)
@@ -15,13 +16,13 @@ pub(super) fn encode(pf: &Profile) -> Result<EventBuilder> {
     if !pf.agent_slug.is_empty() {
         tags.push(tag(&["agent-slug", &pf.agent_slug])?);
     }
-    if !pf.is_backend && !pf.workspace.is_empty() {
+    if !is_backend && !pf.workspace.is_empty() {
         tags.push(tag(&["workspace", &pf.workspace])?);
     }
     for owner in &pf.owners {
         tags.push(tag(&["p", owner])?);
     }
-    if pf.is_backend {
+    if is_backend {
         tags.push(tag(&["backend"])?);
         // Advertise the managed-agent inventory so clients (e.g. 29er iOS) can offer
         // an add-agent picker: on tap they send `add <slug>`, so slug stays
@@ -38,7 +39,12 @@ pub(super) fn encode(pf: &Profile) -> Result<EventBuilder> {
 
 pub(super) fn decode(event: &Event, pubkey: String) -> Option<DomainEvent> {
     let host = first_tag(event, "host").unwrap_or_default().to_string();
-    let is_backend = has_bare_tag(event, "backend");
+    let kind = if has_bare_tag(event, "backend") {
+        ProfileKind::Backend
+    } else {
+        ProfileKind::Agent
+    };
+    let is_backend = kind.is_backend();
     let name = name_from_metadata(&event.content);
     let agent_slug = agent_slug(event);
     let slug = if is_backend {
@@ -58,7 +64,7 @@ pub(super) fn decode(event: &Event, pubkey: String) -> Option<DomainEvent> {
                 .to_string()
         },
         owners: all_tag_values(event, "p"),
-        is_backend,
+        kind,
         agents: if is_backend {
             managed_agents(event)
         } else {

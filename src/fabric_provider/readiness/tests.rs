@@ -34,7 +34,7 @@ fn ready_snapshot(
 fn context<'a>(expect_member: &'a str, parent_hint: Option<&'a str>) -> ChannelCtx<'a> {
     ChannelCtx {
         channel: "room",
-        expect_member,
+        expect_member: (!expect_member.is_empty()).then_some(expect_member),
         parent_hint,
         name: None,
     }
@@ -133,16 +133,33 @@ fn cold_nested_resolution_intents_preserve_every_ancestor() {
         .unwrap();
 
     assert_eq!(
-        ancestry::resolved_parent_hint_with_observed_parent(&store, "leaf-h", None, None).unwrap(),
+        ancestry::resolved_parent_hint_with_observed_parent(
+            &store,
+            "leaf-h",
+            None,
+            crate::domain::ObservedParent::Unknown,
+        )
+        .unwrap(),
         Some("middle-h".into())
     );
     assert_eq!(
-        ancestry::resolved_parent_hint_with_observed_parent(&store, "middle-h", None, None)
-            .unwrap(),
+        ancestry::resolved_parent_hint_with_observed_parent(
+            &store,
+            "middle-h",
+            None,
+            crate::domain::ObservedParent::Unknown,
+        )
+        .unwrap(),
         Some("root".into())
     );
     assert_eq!(
-        ancestry::resolved_parent_hint_with_observed_parent(&store, "root", None, None).unwrap(),
+        ancestry::resolved_parent_hint_with_observed_parent(
+            &store,
+            "root",
+            None,
+            crate::domain::ObservedParent::Unknown,
+        )
+        .unwrap(),
         None
     );
 
@@ -151,7 +168,7 @@ fn cold_nested_resolution_intents_preserve_every_ancestor() {
             &store,
             "middle-h",
             None,
-            Some(String::new()),
+            crate::domain::ObservedParent::Root,
         )
         .unwrap(),
         None,
@@ -167,7 +184,7 @@ fn execution_time_relay_metadata_overrides_captured_parent_hint() {
             &store,
             "room",
             Some("captured-parent"),
-            None,
+            crate::domain::ObservedParent::Unknown,
         )
         .unwrap(),
         Some("captured-parent".into())
@@ -178,7 +195,7 @@ fn execution_time_relay_metadata_overrides_captured_parent_hint() {
             &store,
             "room",
             Some("captured-parent"),
-            Some(String::new()),
+            crate::domain::ObservedParent::Root,
         )
         .unwrap(),
         None,
@@ -190,7 +207,7 @@ fn execution_time_relay_metadata_overrides_captured_parent_hint() {
             &store,
             "room",
             Some("captured-parent"),
-            Some("relay-parent".into()),
+            crate::domain::ObservedParent::Child("relay-parent".into()),
         )
         .unwrap(),
         Some("relay-parent".into())

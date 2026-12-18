@@ -14,10 +14,10 @@ pub(super) async fn resolved_parent_hint(
     channel: &str,
     caller_hint: Option<&str>,
 ) -> anyhow::Result<Option<String>> {
-    let relay_parent = provider
-        .fetch_channel(channel)
-        .await?
-        .map(|observed| observed.parent);
+    let relay_parent = match provider.fetch_channel(channel).await? {
+        None => crate::domain::ObservedParent::Unknown,
+        Some(observed) => crate::domain::ObservedParent::from_parent_field(observed.parent),
+    };
     provider.with_store(|store| {
         resolved_parent_hint_with_observed_parent(store, channel, caller_hint, relay_parent)
     })
@@ -27,7 +27,7 @@ pub(super) fn resolved_parent_hint_with_observed_parent(
     store: &crate::state::Store,
     channel: &str,
     caller_hint: Option<&str>,
-    observed_parent: Option<String>,
+    observed_parent: crate::domain::ObservedParent,
 ) -> anyhow::Result<Option<String>> {
     let pending_parent = store
         .channel_resolution_parent(channel)?
@@ -55,7 +55,7 @@ pub(super) async fn ensure_parent(
         })?;
     let parent_ctx = ChannelCtx {
         channel: parent,
-        expect_member: management_pubkey,
+        expect_member: Some(management_pubkey),
         parent_hint: grandparent.as_deref(),
         name: None,
     };

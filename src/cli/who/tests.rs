@@ -71,7 +71,7 @@ fn peer(
             slug: slug.to_string(),
             agent_slug: String::new(),
             host: host.to_string(),
-            is_backend: false,
+            kind: crate::domain::ProfileKind::Agent,
             agents: Vec::new(),
             workspaces: Vec::new(),
             updated_at: 1,

@@ -136,11 +136,17 @@ mod group_hierarchy_tests {
     fn parent_children_and_named_lookup_reflect_projection() {
         let store = hierarchy_store();
         assert_eq!(
-            store.channel_parent("root/task").unwrap().as_deref(),
-            Some("root")
+            store.channel_parent("root/task").unwrap(),
+            crate::domain::ObservedParent::Child("root".to_string())
         );
-        assert_eq!(store.channel_parent("root").unwrap().as_deref(), Some(""));
-        assert_eq!(store.channel_parent("never").unwrap(), None);
+        assert_eq!(
+            store.channel_parent("root").unwrap(),
+            crate::domain::ObservedParent::Root
+        );
+        assert_eq!(
+            store.channel_parent("never").unwrap(),
+            crate::domain::ObservedParent::Unknown
+        );
 
         let roots: Vec<_> = store
             .list_root_channels()

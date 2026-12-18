@@ -287,7 +287,7 @@ pub(super) fn resolve_pubkey(
                 .agent_slugs
                 .insert(pubkey.to_string(), profile.agent_slug);
         }
-        if profile.is_backend {
+        if profile.kind.is_backend() {
             identities.backend.insert(pubkey.to_string());
         }
     }

@@ -1,6 +1,7 @@
 //! Process-global ACP child registry and exit reaper.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tokio::sync::mpsc;
@@ -11,6 +12,7 @@ use crate::session_host::transport::TransportKind;
 
 /// A live ACP/app-server child plus its native session token.
 pub(super) struct AcpChild {
+    pub(super) generation: u64,
     pub(super) handle: RpcHandle,
     /// ACP `sessionId` or app-server `threadId`.
     pub(super) native_id: String,
@@ -18,9 +20,15 @@ pub(super) struct AcpChild {
     pub(super) runtime: Arc<Mutex<AcpRuntime>>,
 }
 
+static CHILD_GEN: AtomicU64 = AtomicU64::new(1);
+
 pub(super) fn registry() -> &'static Mutex<HashMap<String, AcpChild>> {
     static REG: OnceLock<Mutex<HashMap<String, AcpChild>>> = OnceLock::new();
     REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn lock_registry() -> std::sync::MutexGuard<'static, HashMap<String, AcpChild>> {
+    registry().lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Commit registry removal only after the transport has confirmed process
@@ -28,10 +36,16 @@ pub(super) fn registry() -> &'static Mutex<HashMap<String, AcpChild>> {
 /// orphan a still-owned child merely because teardown was requested.
 pub(super) fn remove_after_exit_confirmation(
     endpoint_id: &str,
+    expected_generation: Option<u64>,
     confirmation: std::io::Result<()>,
 ) -> std::io::Result<()> {
     confirmation?;
-    registry().lock().unwrap().remove(endpoint_id);
+    let mut reg = lock_registry();
+    let matches = expected_generation
+        .is_none_or(|gen| reg.get(endpoint_id).is_some_and(|c| c.generation == gen));
+    if matches {
+        reg.remove(endpoint_id);
+    }
     Ok(())
 }
 
@@ -44,6 +58,7 @@ pub(super) fn register_child(
     _cwd: std::path::PathBuf,
     mut updates: mpsc::UnboundedReceiver<SessionUpdate>,
 ) {
+    let generation = CHILD_GEN.fetch_add(1, Ordering::Relaxed);
     let runtime = Arc::new(Mutex::new(AcpRuntime::default()));
     let rt_updates = runtime.clone();
     tokio::spawn(async move {
@@ -56,28 +71,33 @@ pub(super) fn register_child(
 
     let reaper_handle = handle.clone();
     let reaper_id = endpoint_id.to_string();
-    tokio::spawn(async move {
-        reaper_handle.wait_exit().await;
-        registry().lock().unwrap().remove(&reaper_id);
-        tracing::debug!(endpoint = %reaper_id, "acp child exited; registry entry reaped");
-    });
-    registry().lock().unwrap().insert(
+    lock_registry().insert(
         endpoint_id.to_string(),
         AcpChild {
+            generation,
             handle,
             native_id,
             runtime,
         },
     );
+    tokio::spawn(async move {
+        reaper_handle.wait_exit().await;
+        let mut reg = lock_registry();
+        if reg
+            .get(&reaper_id)
+            .is_some_and(|c| c.generation == generation)
+        {
+            reg.remove(&reaper_id);
+            tracing::debug!(endpoint = %reaper_id, "acp child exited; registry entry reaped");
+        }
+    });
 }
 
 /// Explicitly terminate every RPC process group before the daemon releases its
 /// in-memory registry. Stdio RPC sessions cannot be re-adopted by a replacement
 /// daemon, so orderly shutdown must never abandon them as unowned processes.
 pub(super) async fn shutdown_all() -> Vec<(TransportKind, String, std::io::Result<()>)> {
-    let owned = registry()
-        .lock()
-        .unwrap()
+    let owned = lock_registry()
         .iter()
         .map(|(endpoint, child)| {
             let kind = match child.handle.dialect {
@@ -85,16 +105,21 @@ pub(super) async fn shutdown_all() -> Vec<(TransportKind, String, std::io::Resul
                 crate::rpc_harness::Dialect::AppServer => TransportKind::AppServer,
                 crate::rpc_harness::Dialect::PiRpc => TransportKind::PiRpc,
             };
-            (kind, endpoint.clone(), child.handle.clone())
+            (
+                kind,
+                endpoint.clone(),
+                child.handle.clone(),
+                child.generation,
+            )
         })
         .collect::<Vec<_>>();
     let mut kills = tokio::task::JoinSet::new();
-    for (kind, endpoint, handle) in owned {
-        kills.spawn(async move { (kind, endpoint, handle.kill().await) });
+    for (kind, endpoint, handle, generation) in owned {
+        kills.spawn(async move { (kind, endpoint, generation, handle.kill().await) });
     }
     let mut results = Vec::with_capacity(kills.len());
     while let Some(joined) = kills.join_next().await {
-        let (kind, endpoint, confirmation) = match joined {
+        let (kind, endpoint, generation, confirmation) = match joined {
             Ok(result) => result,
             Err(error) => {
                 tracing::error!(%error, "RPC shutdown task failed");
@@ -102,7 +127,13 @@ pub(super) async fn shutdown_all() -> Vec<(TransportKind, String, std::io::Resul
             }
         };
         if confirmation.is_ok() {
-            registry().lock().unwrap().remove(&endpoint);
+            let mut reg = lock_registry();
+            if reg
+                .get(&endpoint)
+                .is_some_and(|c| c.generation == generation)
+            {
+                reg.remove(&endpoint);
+            }
         }
         results.push((kind, endpoint, confirmation));
     }

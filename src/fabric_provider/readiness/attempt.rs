@@ -42,7 +42,7 @@ pub(super) fn record(
     provider.with_store(|s| {
         let _ = s.record_channel_readiness_attempt(&crate::state::NewChannelReadinessAttempt {
             channel_h: ctx.channel.to_string(),
-            expect_member: ctx.expect_member.to_string(),
+            expect_member: ctx.expect_member.unwrap_or_default().to_string(),
             parent_hint: ctx.parent_hint.map(str::to_string),
             name: ctx.name.map(str::to_string),
             source: "provider.ensure_channel_ready".to_string(),

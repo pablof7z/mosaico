@@ -234,7 +234,10 @@ fn participant_candidates(
             continue;
         }
         let profile = store.get_profile(&member.pubkey)?;
-        if profile.as_ref().is_some_and(|profile| profile.is_backend) {
+        if profile
+            .as_ref()
+            .is_some_and(|profile| profile.kind.is_backend())
+        {
             continue;
         }
         let session = store.get_session(&member.pubkey)?;
@@ -243,9 +246,9 @@ fn participant_candidates(
             continue;
         }
         if session.is_none()
-            && profile
-                .as_ref()
-                .is_some_and(|profile| profile.agent_slug.trim().is_empty() && !profile.is_backend)
+            && profile.as_ref().is_some_and(|profile| {
+                profile.agent_slug.trim().is_empty() && !profile.kind.is_backend()
+            })
         {
             continue;
         }

@@ -106,9 +106,9 @@ impl Store {
         Ok(self.view().groups().list_root_channels())
     }
 
-    /// The `parent` h-tag of a channel (`""` for a top-level root channel),
-    /// or `None` if the channel is unknown.
-    pub fn channel_parent(&self, channel_h: &str) -> Result<Option<String>> {
+    /// Relay-observed parent relationship for a channel: unknown, observed
+    /// root, or observed child of a parent h-tag.
+    pub fn channel_parent(&self, channel_h: &str) -> Result<crate::domain::ObservedParent> {
         Ok(self.view().groups().channel_parent(channel_h))
     }
 

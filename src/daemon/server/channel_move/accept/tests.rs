@@ -53,7 +53,7 @@ fn profile(pubkey: &str, slug: &str, at: u64) -> Profile {
         slug: slug.into(),
         agent_slug: String::new(),
         host: "test-host".into(),
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: at,

@@ -117,7 +117,7 @@ async fn failed_exit_confirmation_preserves_registry_ownership() {
     let transport = RpcTransport::new(TransportKind::Acp);
 
     let forced = std::io::Error::other("forced kill confirmation failure");
-    assert!(remove_after_exit_confirmation(&endpoint_id, Err(forced)).is_err());
+    assert!(remove_after_exit_confirmation(&endpoint_id, None, Err(forced)).is_err());
     assert!(
         transport.is_live(&endpoint),
         "failed exit confirmation must retain registry ownership"

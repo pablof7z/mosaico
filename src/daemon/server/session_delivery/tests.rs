@@ -29,7 +29,7 @@ async fn seeded_state_with_transport(transport: &str) -> (Arc<DaemonState>, crat
                 slug: "peer".into(),
                 agent_slug: String::new(),
                 host: String::new(),
-                is_backend: false,
+                kind: crate::domain::ProfileKind::Agent,
                 agents: Vec::new(),
                 workspaces: Vec::new(),
                 updated_at: 1,

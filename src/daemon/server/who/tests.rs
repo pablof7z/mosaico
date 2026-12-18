@@ -75,7 +75,7 @@ async fn raw_who_json_uses_public_channel_paths() {
                 slug: "reviewer".into(),
                 agent_slug: "reviewer".into(),
                 host: "test-host".into(),
-                is_backend: false,
+                kind: crate::domain::ProfileKind::Agent,
                 agents: Vec::new(),
                 workspaces: Vec::new(),
                 updated_at: 3,

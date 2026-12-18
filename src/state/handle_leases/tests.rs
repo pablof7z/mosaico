@@ -8,7 +8,7 @@ fn remote_profile(name: &str) -> Profile {
         slug: name.into(),
         agent_slug: "codex".into(),
         host: "remote-backend".into(),
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 10,

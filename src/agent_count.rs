@@ -81,7 +81,9 @@ impl MemberFactIndex {
         Ok(MemberFacts {
             is_admin: member.role == "admin",
             is_backend: self.backend.contains(&member.pubkey)
-                || profile.as_ref().is_some_and(|profile| profile.is_backend),
+                || profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.kind.is_backend()),
             has_profile: profile.is_some(),
             is_named_agent: self.named.contains(&member.pubkey)
                 || profile

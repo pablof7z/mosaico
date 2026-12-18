@@ -22,22 +22,21 @@ pub(super) fn snapshot_ready(
     {
         return false;
     }
-    let observed_parent = groups
-        .channel_parent(ctx.channel)
-        .filter(|parent| !parent.is_empty());
+    let observed_parent = groups.channel_parent(ctx.channel);
     if ctx
         .parent_hint
         .filter(|parent| !parent.is_empty())
         .is_some()
-        || observed_parent.is_some()
+        || observed_parent.as_child().is_some()
     {
         return false;
     }
     if !groups.group_state_available(ctx.channel) {
         return false;
     }
-    let member_ready =
-        ctx.expect_member.is_empty() || groups.is_channel_member(ctx.channel, ctx.expect_member);
+    let member_ready = ctx
+        .expect_member
+        .is_none_or(|member| groups.is_channel_member(ctx.channel, member));
     member_ready
         && required_admins
             .iter()

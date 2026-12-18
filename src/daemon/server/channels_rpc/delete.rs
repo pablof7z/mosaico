@@ -103,7 +103,7 @@ fn online_agents_in_channel(state: &Arc<DaemonState>, channel: &str) -> Result<V
             }
             if store
                 .get_profile(&status.pubkey)?
-                .is_some_and(|p| p.is_backend)
+                .is_some_and(|p| p.kind.is_backend())
             {
                 continue;
             }

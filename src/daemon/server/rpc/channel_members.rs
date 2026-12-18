@@ -113,9 +113,11 @@ pub async fn rpc_channel_add_member(
         "rpc_channel_add_member manual add via published provider mutation",
     );
 
-    let parent_hint = state
-        .with_store(|s| s.channel_parent(&channel_h).unwrap_or(None))
-        .filter(|parent| !parent.is_empty());
+    let parent_hint = state.with_store(|s| {
+        s.channel_parent(&channel_h)
+            .ok()
+            .and_then(crate::domain::ObservedParent::into_child)
+    });
     let provider = state.provider();
     let management = state.backend_keys();
     let ready = provider.ensure_channel_ready(
@@ -123,7 +125,7 @@ pub async fn rpc_channel_add_member(
             channel: &channel_h,
             // This readiness pass establishes only group manageability. The one
             // explicit role mutation below owns the requested user addition.
-            expect_member: "",
+            expect_member: None,
             parent_hint: parent_hint.as_deref(),
             name: None,
         },

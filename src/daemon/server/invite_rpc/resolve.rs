@@ -22,7 +22,7 @@ fn remote_sessions(store: &crate::state::Store, selector: &str) -> Result<Vec<Re
         let Some(profile) = store.get_profile(&pubkey)? else {
             return Ok(Vec::new());
         };
-        if profile.is_backend
+        if profile.kind.is_backend()
             || profile.agent_slug.is_empty()
             || profile.name == profile.agent_slug
             || profile.slug == profile.agent_slug
@@ -78,7 +78,7 @@ mod tests {
             slug: handle.into(),
             agent_slug: "codex".into(),
             host: "remote".into(),
-            is_backend: false,
+            kind: crate::domain::ProfileKind::Agent,
             agents: Vec::new(),
             workspaces: Vec::new(),
             updated_at: 1,
@@ -134,7 +134,7 @@ mod tests {
         let pubkey = Keys::generate().public_key();
         let mut profile = profile(&pubkey.to_hex(), "remote");
         profile.agent_slug = "remote".into();
-        profile.is_backend = true;
+        profile.kind = crate::domain::ProfileKind::Backend;
         store.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile]));
 
         assert!(remote_sessions(&store, &pubkey.to_bech32().unwrap())

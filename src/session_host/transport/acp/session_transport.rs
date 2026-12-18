@@ -259,7 +259,11 @@ impl SessionTransport for RpcTransport {
                     child.handle.dialect
                 );
             }
-            (child.handle.clone(), child.native_id.clone())
+            (
+                child.handle.clone(),
+                child.native_id.clone(),
+                child.generation,
+            )
         };
         if child.0.dialect == Dialect::Acp {
             AcpClient::new(child.0.clone())
@@ -269,7 +273,7 @@ impl SessionTransport for RpcTransport {
             PiRpcClient::new(child.0.clone()).abort().await;
         }
         let confirmation = child.0.kill().await;
-        remove_after_exit_confirmation(&ep.endpoint_id, confirmation)
+        remove_after_exit_confirmation(&ep.endpoint_id, Some(child.2), confirmation)
             .with_context(|| format!("killing RPC endpoint {:?}", ep.endpoint_id))?;
         Ok(())
     }

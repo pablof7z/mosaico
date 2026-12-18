@@ -51,7 +51,7 @@ impl Store {
         let backend_pubkeys = view
             .profiles()
             .iter()
-            .filter(|profile| profile.is_backend)
+            .filter(|profile| profile.kind.is_backend())
             .map(|profile| profile.pubkey.clone())
             .chain(
                 query

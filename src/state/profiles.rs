@@ -18,7 +18,7 @@ impl Store {
             .view()
             .profiles()
             .iter()
-            .filter(|profile| profile.is_backend)
+            .filter(|profile| profile.kind.is_backend())
             .cloned()
             .collect::<Vec<_>>();
         profiles
@@ -33,7 +33,7 @@ impl Store {
             .profiles()
             .iter()
             .filter(|profile| {
-                !profile.is_backend
+                !profile.kind.is_backend()
                     && profile.agent_slug.is_empty()
                     && profile.host == host
                     && (profile.slug == slug || profile.name == name)
@@ -51,7 +51,7 @@ impl Store {
             .profiles()
             .iter()
             .filter(|profile| {
-                !profile.is_backend
+                !profile.kind.is_backend()
                     && !profile.agent_slug.is_empty()
                     && (profile.name == handle || profile.slug == handle)
             })
@@ -71,7 +71,7 @@ impl Store {
             .view()
             .profiles()
             .iter()
-            .filter(|profile| profile.is_backend && profile.host == label)
+            .filter(|profile| profile.kind.is_backend() && profile.host == label)
             .map(|profile| profile.pubkey.clone())
             .collect::<Vec<_>>();
         matches.sort();

@@ -53,6 +53,6 @@ fn is_backend(store: &Store, pubkey: &str) -> bool {
         .get_profile(pubkey)
         .ok()
         .flatten()
-        .map(|p| p.is_backend)
+        .map(|p| p.kind.is_backend())
         .unwrap_or(false)
 }

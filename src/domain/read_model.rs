@@ -3,6 +3,8 @@
 //! These structs carry relay-owned data only (never SQLite persistence), so
 //! `fabric::nip29::view` can build them without depending on `state`.
 
+use crate::domain::ProfileKind;
+
 /// kind:0 metadata for any pubkey.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -11,7 +13,7 @@ pub struct Profile {
     pub slug: String,
     pub agent_slug: String,
     pub host: String,
-    pub is_backend: bool,
+    pub kind: ProfileKind,
     pub agents: Vec<(String, String)>,
     pub workspaces: Vec<String>,
     pub updated_at: u64,

@@ -191,7 +191,7 @@ pub(super) fn profile_from_event(event: &Event) -> Option<Profile> {
         slug: profile.agent.slug,
         agent_slug: profile.agent_slug,
         host: profile.host,
-        is_backend: profile.is_backend,
+        kind: profile.kind,
         agents: profile.agents,
         workspaces: profile.workspaces,
         updated_at: event.created_at.as_secs(),

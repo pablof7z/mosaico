@@ -113,7 +113,7 @@ pub(in crate::daemon::server) async fn provision_before_spawn(
     );
     let ctx = crate::fabric::nip29::readiness::ChannelCtx {
         channel: scope,
-        expect_member: &expect_member,
+        expect_member: Some(&expect_member),
         parent_hint,
         name: None,
     };

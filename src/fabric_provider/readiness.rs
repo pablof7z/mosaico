@@ -41,7 +41,7 @@ impl Nip29Provider {
             };
         let normalized = ChannelCtx {
             channel: ctx.channel,
-            expect_member: ctx.expect_member,
+            expect_member: ctx.expect_member.filter(|m| !m.is_empty()),
             parent_hint: parent_hint.as_deref(),
             name: ctx.name,
         };
@@ -80,26 +80,23 @@ fn ensure_channel_ready_inner<'a>(
             );
         }
 
-        // Normalize: Some("") is the DB's sentinel for "known root channel" but
-        // is meaningless as a provisioning parent. Treat it as None (no parent)
-        // so callers that read channel_parent() without filtering cannot feed an
-        // empty h into group creation, even on the recursive path.
         let parent_hint = ctx.parent_hint.filter(|h| !h.is_empty());
+        let expect_member_key = ctx.expect_member.unwrap_or_default();
 
-        let (is_ready, inflight) = provider.readiness.check(ctx.channel, ctx.expect_member);
+        let (is_ready, inflight) = provider.readiness.check(ctx.channel, expect_member_key);
         if is_ready {
             return ChannelGate::Ready;
         }
 
         let _guard = inflight.lock().await;
-        let (is_ready, _) = provider.readiness.check(ctx.channel, ctx.expect_member);
+        let (is_ready, _) = provider.readiness.check(ctx.channel, expect_member_key);
         if is_ready {
             return ChannelGate::Ready;
         }
         if local::is_ready(provider, &ctx) {
             provider
                 .readiness
-                .mark_ready(ctx.channel, ctx.expect_member);
+                .mark_ready(ctx.channel, expect_member_key);
             return attempt::finish(
                 provider,
                 &ctx,
@@ -167,7 +164,7 @@ fn ensure_channel_ready_inner<'a>(
                     }
                     provider
                         .readiness
-                        .mark_ready(ctx.channel, ctx.expect_member);
+                        .mark_ready(ctx.channel, expect_member_key);
                     return attempt::finish(
                         provider,
                         &ctx,
@@ -310,7 +307,7 @@ fn ensure_channel_ready_inner<'a>(
 
         provider
             .readiness
-            .mark_ready(ctx.channel, ctx.expect_member);
+            .mark_ready(ctx.channel, expect_member_key);
         if repaired {
             attempt::finish(
                 provider,

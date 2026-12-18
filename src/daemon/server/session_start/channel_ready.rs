@@ -117,7 +117,7 @@ async fn ensure_existing_channel_ready(
     let open = async {
         let ctx = crate::fabric::nip29::readiness::ChannelCtx {
             channel,
-            expect_member: agent_pubkey,
+            expect_member: Some(agent_pubkey),
             parent_hint: readiness_parent,
             name,
         };

@@ -19,7 +19,7 @@ fn multiple_whitelisted_humans_render_as_distinct_named_senders() {
             slug: (*name).into(),
             agent_slug: String::new(),
             host: String::new(),
-            is_backend: false,
+            kind: crate::domain::ProfileKind::Agent,
             agents: Vec::new(),
             workspaces: Vec::new(),
             updated_at: 100,

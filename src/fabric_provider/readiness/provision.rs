@@ -80,7 +80,7 @@ mod tests {
         );
         let ctx = ChannelCtx {
             channel: "open-room",
-            expect_member: "",
+            expect_member: None,
             parent_hint: None,
             name: None,
         };

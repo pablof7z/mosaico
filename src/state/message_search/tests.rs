@@ -79,7 +79,7 @@ fn profile(pubkey: &str, name: &str, agent_slug: &str, host: &str) -> Profile {
         slug: name.into(),
         agent_slug: agent_slug.into(),
         host: host.into(),
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 1,
@@ -174,7 +174,7 @@ fn backend_traffic_is_excluded_before_paging() {
     let mut f = Fixture::new();
     let backend = Keys::generate().public_key().to_hex();
     let mut backend_profile = profile(&backend, "backend", "", "remote");
-    backend_profile.is_backend = true;
+    backend_profile.kind = crate::domain::ProfileKind::Backend;
     f.profiles.push(backend_profile);
     f.message("ordinary", "root", &f.alice, "one", 10);
     f.message("hidden", "root", &backend, "hidden", 20);

@@ -76,7 +76,7 @@ pub(in crate::daemon::server) async fn resolve_channel(
         .ensure_channel_ready(
             crate::fabric::nip29::readiness::ChannelCtx {
                 channel: &child_h,
-                expect_member: &member,
+                expect_member: Some(&member),
                 parent_hint: Some(parent),
                 // Operator-chosen name rides on the create publish; the relay's
                 // kind:39000 echo reaches Nostr runtime's group observation.
