@@ -21,6 +21,38 @@ pub(crate) struct SpawnRequest<'a> {
     pub(crate) intent: LaunchIntent,
 }
 
+struct SpawnSpec<'a> {
+    slug: &'a str,
+    root: &'a str,
+    group: Option<&'a str>,
+    joined_channels: &'a [String],
+    dispatch_event: Option<&'a str>,
+    client_cwd: Option<&'a std::path::Path>,
+    session_name: Option<&'a str>,
+    extra_args: &'a [String],
+    ephemeral: bool,
+    intent: LaunchIntent,
+    expected_pubkey: Option<&'a str>,
+}
+
+impl<'a> SpawnSpec<'a> {
+    fn ephemeral(slug: &'a str, root: &'a str) -> Self {
+        Self {
+            slug,
+            root,
+            group: None,
+            joined_channels: &[],
+            dispatch_event: None,
+            client_cwd: None,
+            session_name: None,
+            extra_args: &[],
+            ephemeral: true,
+            intent: LaunchIntent::Managed,
+            expected_pubkey: None,
+        }
+    }
+}
+
 /// Spawn and register a hosted harness in `root`'s directory. Returns the
 /// transport metadata the caller needs to attach or report the endpoint.
 pub(crate) async fn spawn_agent(
@@ -29,19 +61,23 @@ pub(crate) async fn spawn_agent(
     root: &str,
     request: SpawnRequest<'_>,
 ) -> Result<HostedSpawn> {
-    let (endpoint, pubkey) = spawn_agent_inner(
+    spawn_agent_inner(
         state,
-        slug,
-        root,
-        request.group,
-        request.client_cwd,
-        request.session_name,
-        request.extra_args,
-        false,
-        request.intent,
+        SpawnSpec {
+            slug,
+            root,
+            group: request.group,
+            joined_channels: &[],
+            dispatch_event: None,
+            client_cwd: request.client_cwd,
+            session_name: request.session_name,
+            extra_args: request.extra_args,
+            ephemeral: false,
+            intent: request.intent,
+            expected_pubkey: None,
+        },
     )
-    .await?;
-    Ok(HostedSpawn { endpoint, pubkey })
+    .await
 }
 
 pub async fn spawn_ephemeral_agent(
@@ -53,17 +89,14 @@ pub async fn spawn_ephemeral_agent(
 ) -> Result<crate::session_host::transport::EndpointRef> {
     Ok(spawn_agent_inner(
         state,
-        slug,
-        root,
-        group,
-        client_cwd,
-        None,
-        &[],
-        true,
-        LaunchIntent::Managed,
+        SpawnSpec {
+            group,
+            client_cwd,
+            ..SpawnSpec::ephemeral(slug, root)
+        },
     )
     .await?
-    .0
+    .endpoint
     .endpoint_ref())
 }
 
@@ -75,22 +108,17 @@ pub(crate) async fn spawn_ephemeral_agent_for_pubkey(
     client_cwd: Option<&std::path::Path>,
     expected_pubkey: &str,
 ) -> Result<crate::session_host::transport::EndpointRef> {
-    Ok(spawn_agent_inner_full(
+    Ok(spawn_agent_inner(
         state,
-        slug,
-        root,
-        group,
-        None,
-        None,
-        client_cwd,
-        None,
-        &[],
-        true,
-        LaunchIntent::Managed,
-        Some(expected_pubkey),
+        SpawnSpec {
+            group,
+            client_cwd,
+            expected_pubkey: Some(expected_pubkey),
+            ..SpawnSpec::ephemeral(slug, root)
+        },
     )
     .await?
-    .0
+    .endpoint
     .endpoint_ref())
 }
 
@@ -104,71 +132,36 @@ pub async fn spawn_dispatched_ephemeral_agent(
     let group = channels
         .first()
         .context("dispatch spawn requires at least one channel")?;
-    let (endpoint, pubkey) = spawn_agent_inner_full(
+    let spawned = spawn_agent_inner(
         state,
-        slug,
-        root,
-        Some(group),
-        Some(channels),
-        Some(dispatch_event),
-        None,
-        None,
-        &[],
-        true,
-        LaunchIntent::Managed,
-        None,
+        SpawnSpec {
+            group: Some(group),
+            joined_channels: channels,
+            dispatch_event: Some(dispatch_event),
+            ..SpawnSpec::ephemeral(slug, root)
+        },
     )
     .await?;
     Ok(DispatchedSpawn {
-        endpoint: endpoint.endpoint_ref(),
-        pubkey,
+        endpoint: spawned.endpoint.endpoint_ref(),
+        pubkey: spawned.pubkey,
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn spawn_agent_inner(
-    state: &Arc<DaemonState>,
-    slug: &str,
-    root: &str,
-    group: Option<&str>,
-    client_cwd: Option<&std::path::Path>,
-    session_name: Option<&str>,
-    extra_args: &[String],
-    ephemeral: bool,
-    intent: LaunchIntent,
-) -> Result<(crate::session_host::transport::SessionEndpoint, String)> {
-    spawn_agent_inner_full(
-        state,
+async fn spawn_agent_inner(state: &Arc<DaemonState>, spec: SpawnSpec<'_>) -> Result<HostedSpawn> {
+    let SpawnSpec {
         slug,
         root,
         group,
-        None,
-        None,
+        joined_channels,
+        dispatch_event,
         client_cwd,
         session_name,
         extra_args,
         ephemeral,
         intent,
-        None,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn spawn_agent_inner_full(
-    state: &Arc<DaemonState>,
-    slug: &str,
-    root: &str,
-    group: Option<&str>,
-    joined_channels: Option<&[String]>,
-    dispatch_event: Option<&str>,
-    client_cwd: Option<&std::path::Path>,
-    session_name: Option<&str>,
-    extra_args: &[String],
-    ephemeral: bool,
-    intent: LaunchIntent,
-    expected_pubkey: Option<&str>,
-) -> Result<(crate::session_host::transport::SessionEndpoint, String)> {
+        expected_pubkey,
+    } = spec;
     let abs_path = workspace_abs_path(state, root, client_cwd)?;
     let admitted_transport = expected_pubkey
         .map(|pubkey| state.with_store(|store| store.get_session(pubkey)))
@@ -197,7 +190,6 @@ async fn spawn_agent_inner_full(
         }
         None => admission::reserve_fresh(state, &resolved.identity, target, session_name)?,
     };
-    let channels = joined_channels.unwrap_or(&[]);
     let opened = super::hosted::open(
         state,
         HostedOpenRequest {
@@ -208,7 +200,7 @@ async fn spawn_agent_inner_full(
                 root,
                 abs_path: &abs_path,
                 group,
-                channels,
+                channels: joined_channels,
             },
             presentation: HostedPresentation {
                 ephemeral,
@@ -220,5 +212,8 @@ async fn spawn_agent_inner_full(
     )
     .await?;
     state.schedule_backend_profile_refresh();
-    Ok((opened.endpoint, opened.pubkey))
+    Ok(HostedSpawn {
+        endpoint: opened.endpoint,
+        pubkey: opened.pubkey,
+    })
 }

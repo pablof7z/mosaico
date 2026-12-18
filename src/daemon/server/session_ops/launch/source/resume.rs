@@ -1,4 +1,4 @@
-use super::{desired_transport, finish_source, transport_from_str, ResolvedSource};
+use super::{desired_transport, finish_source, transport_from_str, ResolvedSource, SourceSpec};
 use crate::daemon::server::session_ops::launch::LaunchIntent;
 use anyhow::Result;
 
@@ -53,14 +53,14 @@ pub(in crate::daemon::server::session_ops::launch) fn resolve_harness_source_wit
             })?,
     };
     let identity = crate::identity::AgentIdentity::per_session(slug, harness.as_str());
-    finish_source(
-        &home,
+    finish_source(SourceSpec {
+        home: &home,
         harness,
-        transport,
-        profile.as_deref(),
-        preset.as_deref(),
-        native_profile.as_ref(),
+        selected_transport: transport,
+        profile: profile.as_deref(),
+        preset: preset.as_deref(),
+        native_profile: native_profile.as_ref(),
         identity,
-        slug,
-    )
+        selector: slug,
+    })
 }

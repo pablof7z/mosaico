@@ -108,16 +108,16 @@ pub(super) fn resolve_agent_source(
             )
         })?;
 
-    finish_source(
-        &home,
-        selected.harness,
-        transport,
-        profile.as_deref(),
-        preset.as_deref(),
-        native_profile.as_ref(),
+    finish_source(SourceSpec {
+        home: &home,
+        harness: selected.harness,
+        selected_transport: transport,
+        profile: profile.as_deref(),
+        preset: preset.as_deref(),
+        native_profile: native_profile.as_ref(),
         identity,
         selector,
-    )
+    })
 }
 
 #[path = "source/resume.rs"]
@@ -133,17 +133,28 @@ pub(super) fn resolve_harness_source(
     resolve_harness_source_with_catalog(harness, slug, admitted_transport, intent, None, None, None)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn finish_source(
-    home: &std::path::Path,
+struct SourceSpec<'a> {
+    home: &'a std::path::Path,
     harness: crate::session::Harness,
     selected_transport: Transport,
-    profile: Option<&str>,
-    preset: Option<&str>,
-    native_profile: Option<&crate::agent_catalog::NativeAgentProfile>,
+    profile: Option<&'a str>,
+    preset: Option<&'a str>,
+    native_profile: Option<&'a crate::agent_catalog::NativeAgentProfile>,
     identity: crate::identity::AgentIdentity,
-    selector: &str,
-) -> Result<ResolvedSource> {
+    selector: &'a str,
+}
+
+fn finish_source(spec: SourceSpec<'_>) -> Result<ResolvedSource> {
+    let SourceSpec {
+        home,
+        harness,
+        selected_transport,
+        profile,
+        preset,
+        native_profile,
+        identity,
+        selector,
+    } = spec;
     let native_agent = native_profile
         .map(|native| native.activation())
         .transpose()?;
