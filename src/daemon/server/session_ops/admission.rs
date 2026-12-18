@@ -11,15 +11,25 @@ pub(super) struct Reservation {
     pub(super) reclaimed_pubkey: Option<String>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct AdmissionTarget<'a> {
+    pub(super) harness: &'a str,
+    pub(super) preset: Option<&'a str>,
+    pub(super) transport: &'a str,
+    pub(super) root: &'a str,
+    pub(super) group: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+enum ChannelAdmissionPolicy {
+    AssignFresh,
+    PreserveExisting,
+}
+
 pub(super) fn reserve_fresh(
     state: &Arc<DaemonState>,
     agent: &crate::identity::AgentIdentity,
-    harness: &str,
-    preset: Option<&str>,
-    transport: &str,
-    root: &str,
-    group: Option<&str>,
+    target: AdmissionTarget<'_>,
     session_name: Option<&str>,
 ) -> Result<Reservation> {
     let prepared =
@@ -28,24 +38,15 @@ pub(super) fn reserve_fresh(
         state,
         prepared,
         &agent.slug,
-        harness,
-        preset,
-        transport,
-        root,
-        group,
-        false,
+        target,
+        ChannelAdmissionPolicy::AssignFresh,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reserve_fresh_for_pubkey(
     state: &Arc<DaemonState>,
     agent: &crate::identity::AgentIdentity,
-    harness: &str,
-    preset: Option<&str>,
-    transport: &str,
-    root: &str,
-    group: Option<&str>,
+    target: AdmissionTarget<'_>,
     expected_pubkey: &str,
 ) -> Result<Reservation> {
     if agent.per_session_key {
@@ -54,16 +55,17 @@ pub(super) fn reserve_fresh_for_pubkey(
             .with_context(|| {
                 format!("cannot fresh-relaunch unknown per-session pubkey {expected_pubkey}")
             })?;
-        if existing.agent_slug != agent.slug || existing.observed_harness != harness {
+        if existing.agent_slug != agent.slug || existing.observed_harness != target.harness {
             anyhow::bail!(
-                "cannot fresh-relaunch per-session pubkey {expected_pubkey}: persisted agent/harness ({}/{}) does not match requested ({}/{harness})",
+                "cannot fresh-relaunch per-session pubkey {expected_pubkey}: persisted agent/harness ({}/{}) does not match requested ({}/{})",
                 existing.agent_slug,
                 existing.observed_harness,
                 agent.slug,
+                target.harness,
             );
         }
         if state
-            .with_store(|store| store.native_resume_locator(expected_pubkey, harness))?
+            .with_store(|store| store.native_resume_locator(expected_pubkey, target.harness))?
             .is_some()
         {
             anyhow::bail!(
@@ -80,12 +82,8 @@ pub(super) fn reserve_fresh_for_pubkey(
             state,
             prepared,
             &agent.slug,
-            harness,
-            preset,
-            transport,
-            root,
-            group,
-            true,
+            target,
+            ChannelAdmissionPolicy::PreserveExisting,
         );
     }
     let configured_pubkey = agent
@@ -101,52 +99,34 @@ pub(super) fn reserve_fresh_for_pubkey(
         state,
         prepared,
         &agent.slug,
-        harness,
-        preset,
-        transport,
-        root,
-        group,
-        true,
+        target,
+        ChannelAdmissionPolicy::PreserveExisting,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reserve_resume_exact(
     state: &Arc<DaemonState>,
     agent: &crate::identity::AgentIdentity,
     pubkey: &str,
     slug: &str,
-    harness: &str,
-    preset: Option<&str>,
-    transport: &str,
-    root: &str,
-    group: &str,
+    target: AdmissionTarget<'_>,
 ) -> Result<Reservation> {
     let prepared = crate::daemon::server::load_session_identity(state, pubkey, agent)?;
     reserve_prepared(
         state,
         prepared,
         slug,
-        harness,
-        preset,
-        transport,
-        root,
-        Some(group),
-        true,
+        target,
+        ChannelAdmissionPolicy::PreserveExisting,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn reserve_prepared(
     state: &Arc<DaemonState>,
     prepared: crate::daemon::server::PreparedIdentity,
     slug: &str,
-    harness: &str,
-    preset: Option<&str>,
-    transport: &str,
-    root: &str,
-    group: Option<&str>,
-    preserve_memberships: bool,
+    target: AdmissionTarget<'_>,
+    policy: ChannelAdmissionPolicy,
 ) -> Result<Reservation> {
     let agent_nsec = prepared
         .keys
@@ -154,30 +134,34 @@ fn reserve_prepared(
         .to_bech32()
         .context("encoding the assigned agent session signer")?;
     let pubkey = prepared.identity.pubkey;
-    let channel = match (preserve_memberships, group) {
-        (true, group) => group.unwrap_or_default().to_string(),
-        (false, Some(group)) if !group.is_empty() => group.to_string(),
-        (false, _) if state.per_session_rooms() && !root.is_empty() => {
+    let channel = match (policy, target.group) {
+        (ChannelAdmissionPolicy::PreserveExisting, group) => group.unwrap_or_default().to_string(),
+        (ChannelAdmissionPolicy::AssignFresh, Some(group)) if !group.is_empty() => {
+            group.to_string()
+        }
+        (ChannelAdmissionPolicy::AssignFresh, _)
+            if state.per_session_rooms() && !target.root.is_empty() =>
+        {
             crate::util::session_room_id(&pubkey)
         }
-        (false, _) => root.to_string(),
+        (ChannelAdmissionPolicy::AssignFresh, _) => target.root.to_string(),
     };
     let runtime_generation = state.with_store(|store| {
         store.reserve_session_with_facts(
             &crate::state::RegisterSession {
                 pubkey: pubkey.clone(),
-                observed_harness: harness.to_string(),
+                observed_harness: target.harness.to_string(),
                 agent_slug: slug.to_string(),
                 launch_channel_h: channel,
-                work_root: root.to_string(),
+                work_root: target.root.to_string(),
                 child_pid: None,
                 now: crate::util::now_secs(),
             },
             &crate::state::AdmittedRuntimeFacts {
-                observed_harness: harness.to_string(),
+                observed_harness: target.harness.to_string(),
                 claimed_harness: String::new(),
-                preset: preset.unwrap_or_default().to_string(),
-                transport: transport.to_string(),
+                preset: target.preset.unwrap_or_default().to_string(),
+                transport: target.transport.to_string(),
                 endpoint_provenance: "launch".to_string(),
             },
         )

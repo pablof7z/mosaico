@@ -184,27 +184,18 @@ async fn spawn_agent_inner_full(
     )?;
     let harness = resolved.harness;
     let preset = resolved.preset.clone();
+    let target = admission::AdmissionTarget {
+        harness: harness.as_str(),
+        preset: preset.as_deref(),
+        transport: resolved.transport.kind().as_str(),
+        root,
+        group,
+    };
     let reservation = match expected_pubkey {
-        Some(pubkey) => admission::reserve_fresh_for_pubkey(
-            state,
-            &resolved.identity,
-            harness.as_str(),
-            preset.as_deref(),
-            resolved.transport.kind().as_str(),
-            root,
-            group,
-            pubkey,
-        )?,
-        None => admission::reserve_fresh(
-            state,
-            &resolved.identity,
-            harness.as_str(),
-            preset.as_deref(),
-            resolved.transport.kind().as_str(),
-            root,
-            group,
-            session_name,
-        )?,
+        Some(pubkey) => {
+            admission::reserve_fresh_for_pubkey(state, &resolved.identity, target, pubkey)?
+        }
+        None => admission::reserve_fresh(state, &resolved.identity, target, session_name)?,
     };
     let channels = joined_channels.unwrap_or(&[]);
     let opened = super::hosted::open(

@@ -30,16 +30,16 @@ use crate::state::Store;
 
 /// NIP-29 product semantics. Transport remains in [`NostrRuntime`].
 pub struct Nip29Provider {
-    pub wire: Nip29WireCodec,
-    pub store: Arc<Mutex<Store>>,
-    pub(crate) runtime: Arc<NostrRuntime>,
-    pub(crate) view: Arc<Nip29ViewStore>,
+    wire: Nip29WireCodec,
+    store: Arc<Mutex<Store>>,
+    runtime: Arc<NostrRuntime>,
+    view: Arc<Nip29ViewStore>,
     management_pubkey: PublicKey,
     group_read: tokio::sync::Mutex<()>,
     profile_read: tokio::sync::Mutex<()>,
-    pub user_nsec: Option<String>,
-    pub whitelisted_pubkeys: Vec<String>,
-    pub readiness: Arc<ChannelReadiness>,
+    user_nsec: Option<String>,
+    whitelisted_pubkeys: Vec<String>,
+    readiness: Arc<ChannelReadiness>,
     rebuilder: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
@@ -82,6 +82,10 @@ impl Nip29Provider {
 
     pub fn decode(&self, event: &nostr::event::Event) -> Option<DomainEvent> {
         self.wire.decode_event(event)
+    }
+
+    pub(crate) fn prune_expired_readiness(&self) {
+        self.readiness.prune_expired();
     }
 
     /// Wakes when the decoded relay-signed group state changes.

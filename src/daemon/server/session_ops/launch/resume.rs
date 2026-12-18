@@ -87,11 +87,13 @@ async fn resume_session_record(
         &identity,
         &rec.pubkey,
         &rec.agent_slug,
-        harness.as_str(),
-        preset.as_deref(),
-        source.transport.kind().as_str(),
-        root,
-        group,
+        admission::AdmissionTarget {
+            harness: harness.as_str(),
+            preset: preset.as_deref(),
+            transport: source.transport.kind().as_str(),
+            root,
+            group: Some(group),
+        },
     )?;
     let opened = super::hosted::open(
         state,
@@ -139,11 +141,13 @@ pub(crate) async fn adopt_native_session(
     let reservation = admission::reserve_fresh(
         state,
         &source.identity,
-        harness.as_str(),
-        preset.as_deref(),
-        source.transport.kind().as_str(),
-        root,
-        Some(root),
+        admission::AdmissionTarget {
+            harness: harness.as_str(),
+            preset: preset.as_deref(),
+            transport: source.transport.kind().as_str(),
+            root,
+            group: Some(root),
+        },
         None,
     )?;
     let owner = state.with_store(|store| {

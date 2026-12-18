@@ -211,8 +211,11 @@ impl WhoAggregation {
         )
     }
 
-    pub(crate) fn session_routes(&self, pubkey: &str) -> Vec<String> {
-        self.session_routes.get(pubkey).cloned().unwrap_or_default()
+    pub(crate) fn session_routes(&self, pubkey: &str) -> &[String] {
+        self.session_routes
+            .get(pubkey)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     pub(crate) fn backend_profiles_for_root(&self, root: Option<&str>) -> Vec<&Profile> {

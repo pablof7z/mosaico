@@ -12,6 +12,21 @@ fn agent() -> crate::identity::AgentIdentity {
     }
 }
 
+fn target<'a>(
+    harness: &'a str,
+    preset: Option<&'a str>,
+    root: &'a str,
+    group: Option<&'a str>,
+) -> AdmissionTarget<'a> {
+    AdmissionTarget {
+        harness,
+        preset,
+        transport: "pty",
+        root,
+        group,
+    }
+}
+
 #[tokio::test]
 async fn fresh_and_resumed_reservations_expose_the_same_assigned_signer() {
     let state = DaemonState::new_for_test().await;
@@ -19,11 +34,7 @@ async fn fresh_and_resumed_reservations_expose_the_same_assigned_signer() {
     let fresh = reserve_fresh(
         &state,
         &agent,
-        "codex",
-        Some("unrestricted"),
-        "pty",
-        "root",
-        None,
+        target("codex", Some("unrestricted"), "root", None),
         None,
     )
     .unwrap();
@@ -37,11 +48,7 @@ async fn fresh_and_resumed_reservations_expose_the_same_assigned_signer() {
         &agent,
         &fresh.pubkey,
         "codex",
-        "codex",
-        Some("unrestricted"),
-        "pty",
-        "root",
-        "root",
+        target("codex", Some("unrestricted"), "root", Some("root")),
     )
     .unwrap();
 
@@ -60,7 +67,7 @@ async fn fresh_and_resumed_reservations_expose_the_same_assigned_signer() {
 async fn unscoped_reservation_has_no_channel_route() {
     let state = DaemonState::new_for_test().await;
     let reservation =
-        reserve_fresh(&state, &agent(), "codex", None, "pty", "", None, None).unwrap();
+        reserve_fresh(&state, &agent(), target("codex", None, "", None), None).unwrap();
     let session = state
         .with_store(|store| store.get_session(&reservation.pubkey))
         .unwrap()
@@ -80,11 +87,7 @@ async fn exact_resume_keeps_the_persisted_agent_slug() {
     let fresh = reserve_fresh(
         &state,
         &developer,
-        "claude-code",
-        None,
-        "pty",
-        "mosaico",
-        Some("mosaico"),
+        target("claude-code", None, "mosaico", Some("mosaico")),
         None,
     )
     .unwrap();
@@ -95,11 +98,7 @@ async fn exact_resume_keeps_the_persisted_agent_slug() {
         &developer,
         &fresh.pubkey,
         "developer",
-        "claude-code",
-        None,
-        "pty",
-        "mosaico",
-        "mosaico",
+        target("claude-code", None, "mosaico", Some("mosaico")),
     )
     .unwrap();
     let session = state
@@ -119,11 +118,7 @@ async fn exact_fresh_launch_requires_a_matching_durable_pubkey() {
     let error = match reserve_fresh_for_pubkey(
         &state,
         &per_session,
-        "codex",
-        None,
-        "pty",
-        "root",
-        Some("root"),
+        target("codex", None, "root", Some("root")),
         "addressed",
     ) {
         Ok(_) => panic!("per-session identity unexpectedly fresh-launched for an old pubkey"),
@@ -148,11 +143,7 @@ async fn exact_fresh_launch_requires_a_matching_durable_pubkey() {
     let reservation = reserve_fresh_for_pubkey(
         &state,
         &durable,
-        "codex",
-        None,
-        "pty",
-        "root",
-        Some("root"),
+        target("codex", None, "root", Some("root")),
         &pubkey,
     )
     .unwrap();
@@ -167,11 +158,7 @@ async fn stopped_zero_turn_session_can_fresh_relaunch_with_exact_signer() {
     let first = reserve_fresh(
         &state,
         &agent,
-        "codex",
-        None,
-        "pty",
-        "root",
-        Some("root"),
+        target("codex", None, "root", Some("root")),
         None,
     )
     .unwrap();
@@ -180,11 +167,7 @@ async fn stopped_zero_turn_session_can_fresh_relaunch_with_exact_signer() {
     let relaunched = reserve_fresh_for_pubkey(
         &state,
         &agent,
-        "codex",
-        None,
-        "pty",
-        "root",
-        Some("root"),
+        target("codex", None, "root", Some("root")),
         &first.pubkey,
     )
     .unwrap();

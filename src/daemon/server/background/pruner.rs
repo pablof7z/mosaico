@@ -20,7 +20,7 @@ pub fn spawn_pruner(state: Arc<DaemonState>) {
             tick_count = tick_count.wrapping_add(1);
             let now = now_secs();
 
-            state.provider().readiness.prune_expired();
+            state.provider().prune_expired_readiness();
             state.runtime.prune_expired(now);
             state
                 .reconcilers

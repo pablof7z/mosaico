@@ -202,11 +202,13 @@ async fn bootstrap_failure_kills_the_endpoint_and_releases_the_reservation() {
     let reservation = admission::reserve_fresh(
         &state,
         &identity,
-        "codex",
-        None,
-        "pty",
-        "root",
-        Some("root"),
+        admission::AdmissionTarget {
+            harness: "codex",
+            preset: None,
+            transport: "pty",
+            root: "root",
+            group: Some("root"),
+        },
         None,
     )
     .unwrap();
