@@ -151,6 +151,18 @@ const FORBIDDEN_EDGES: &[(&str, &[&str])] = &[
             "pty",
         ],
     ),
+    (
+        "client_ops",
+        &[
+            "state",
+            "fabric_provider",
+            "nostr_runtime",
+            "daemon",
+            "session_host",
+            "cli",
+            "pty",
+        ],
+    ),
 ];
 
 #[test]

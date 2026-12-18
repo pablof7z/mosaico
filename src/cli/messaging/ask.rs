@@ -21,20 +21,19 @@ pub(in crate::cli) struct ChannelAskRequest {
 
 pub(in crate::cli) async fn channel_ask(req: ChannelAskRequest) -> Result<()> {
     let (message, questions) = resolve_ask_payload(&req)?;
-    let wait_intent = req.wait.is_some();
-    let params = crate::cli::rpc_params(serde_json::json!({
-        "message": message,
-        "attachments": [],
-        "tags": req.tags,
-        "force": req.force,
-        "channel": req.channel,
-        "wait_intent": wait_intent,
-        "questions": questions,
-    }));
-    let v = daemon_call_async("channel_send", params).await?;
+    let transport = crate::cli::context::CliRpcTransport::current_process();
+    let cmd = crate::client_ops::AskCommand::new(
+        message,
+        questions,
+        req.tags,
+        req.force,
+        req.channel,
+        req.wait,
+    )?;
+    let v = crate::client_ops::ask_only(&transport, &cmd).await?;
     super::notices::print_send_notices(&v)?;
-    if let Some(timeout_secs) = req.wait {
-        return super::wait::wait_for_reply(&v, timeout_secs).await;
+    if let Some(timeout_secs) = cmd.wait_seconds {
+        return super::wait::wait_for_reply(&transport, &v, timeout_secs).await;
     }
     let id = v["id"].as_str().unwrap_or("?");
     println!("sent question {id}");
@@ -56,11 +55,7 @@ pub(crate) fn resolve_ask_payload(req: &ChannelAskRequest) -> Result<(String, Ve
         (Some(_), Some(_)) => bail!("pass either --questions-json or --title, not both"),
         (None, None) => bail!("pass either --questions-json or --title"),
     };
-    let validated = nip29_questions::validate_questions(&questions)
-        .map_err(|e| anyhow::anyhow!("invalid questions: {e}"))?;
-    if validated.is_empty() {
-        bail!("at least one question is required");
-    }
+    let validated = crate::client_ops::validate_questions(&questions)?;
     let message = match &req.message {
         Some(raw) if !raw.trim().is_empty() => expand_message_argument_newlines(raw.clone()),
         _ => validated[0].title.clone(),

@@ -12,20 +12,17 @@ pub(in crate::cli) struct ChannelAnswerRequest {
 
 pub(in crate::cli) async fn channel_answer(req: ChannelAnswerRequest) -> Result<()> {
     let parsed = resolve_answers(&req.answers, req.answers_json.as_deref())?;
-    let mut payload = serde_json::json!({
-        "id": req.id,
-        "answers": parsed,
-    });
-    if let Some(content) = req.content.filter(|s| !s.trim().is_empty()) {
-        payload["content"] = serde_json::Value::String(expand_message_argument_newlines(content));
-    }
-    let params = crate::cli::rpc_params(payload);
-    let v = daemon_call_async("channel_answer", params).await?;
+    let content = req
+        .content
+        .filter(|s| !s.trim().is_empty())
+        .map(expand_message_argument_newlines);
+    let cmd = crate::client_ops::AnswerCommand::new(req.id, parsed, content)?;
+    let transport = crate::cli::context::CliRpcTransport::current_process();
+    let v = crate::client_ops::answer(&transport, cmd).await?;
     if req.json {
         println!("{}", serde_json::to_string_pretty(&v)?);
     } else {
-        let id = v["id"].as_str().unwrap_or("?");
-        println!("sent answer {id}");
+        println!("{}", crate::channel_render::format_answer_result(&v));
     }
     Ok(())
 }

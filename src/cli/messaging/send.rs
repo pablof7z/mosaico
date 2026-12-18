@@ -1,4 +1,6 @@
 use super::*;
+use crate::cli::context::CliRpcTransport;
+use crate::client_ops;
 
 pub(in crate::cli) struct ChannelSendRequest {
     pub message: String,
@@ -10,29 +12,19 @@ pub(in crate::cli) struct ChannelSendRequest {
 }
 
 pub(in crate::cli) async fn channel_send(req: ChannelSendRequest) -> Result<()> {
-    let ChannelSendRequest {
-        message,
-        attachments,
-        tags,
-        force,
-        channel,
-        wait,
-    } = req;
-    let wait_intent = wait.is_some();
-    let params = crate::cli::rpc_params(serde_json::json!({
-        "message": message,
-        "attachments": attachments,
-        "tags": tags,
-        "force": force,
-        // Explicit `--channel` is destination targeting only. Caller identity
-        // still comes from the session anchors added by `rpc_params`.
-        "channel": channel,
-        "wait_intent": wait_intent,
-    }));
-    let v = daemon_call_async("channel_send", params).await?;
+    let transport = CliRpcTransport::current_process();
+    let cmd = client_ops::SendCommand {
+        message: req.message,
+        attachments: req.attachments,
+        tags: req.tags,
+        force: req.force,
+        channel: req.channel,
+        wait_seconds: req.wait,
+    };
+    let v = client_ops::send_only(&transport, &cmd).await?;
     super::notices::print_send_notices(&v)?;
-    if let Some(timeout_secs) = wait {
-        return super::wait::wait_for_reply(&v, timeout_secs).await;
+    if let Some(timeout_secs) = cmd.wait_seconds {
+        return super::wait::wait_for_reply(&transport, &v, timeout_secs).await;
     }
     let id = v["id"].as_str().unwrap_or("?");
     println!("sent chat {id}");

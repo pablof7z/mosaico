@@ -1,5 +1,6 @@
 use super::*;
-use anyhow::Context;
+use crate::cli::context::CliRpcTransport;
+use crate::client_ops::{self, RpcTransport};
 use clap::Args;
 
 #[derive(Args)]
@@ -26,34 +27,25 @@ pub(in crate::cli) fn parse_wait_seconds(raw: &str) -> std::result::Result<u64, 
 }
 
 pub(in crate::cli) async fn wait(args: WaitArgs) -> Result<()> {
-    let params = crate::cli::rpc_params(serde_json::json!({
-        "timeout_secs": args.timeout_secs,
-        "channels": args.channels,
-        "from_labels": args.from,
-    }));
-    let result = daemon_call_async("channel_wait", params).await?;
-    print_result(&result)
+    let transport = CliRpcTransport::current_process();
+    let cmd = client_ops::WaitCommand {
+        timeout_secs: args.timeout_secs,
+        channels: args.channels,
+        from_labels: args.from,
+    };
+    println!("{}", client_ops::wait_text(&transport, cmd).await?);
+    Ok(())
 }
 
 pub(super) async fn wait_for_reply(
+    transport: &impl RpcTransport,
     send_result: &serde_json::Value,
     timeout_secs: u64,
 ) -> Result<()> {
-    let event_id = send_result["id"]
-        .as_str()
-        .context("channel send returned no id")?;
-    let params = crate::cli::rpc_params(serde_json::json!({
-        "timeout_secs": timeout_secs,
-        "reply_to": event_id,
-    }));
-    let result = daemon_call_async("channel_wait", params).await?;
-    print_result(&result)
-}
-
-fn print_result(result: &serde_json::Value) -> Result<()> {
+    let result = client_ops::wait_for_reply(transport, send_result, timeout_secs).await?;
     println!(
         "{}",
-        crate::channel_render::format_wait_result(result, crate::util::now_secs())?
+        crate::channel_render::format_wait_result(&result, crate::util::now_secs())?
     );
     Ok(())
 }

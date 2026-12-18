@@ -1,5 +1,6 @@
 use anyhow::Result;
 use clap::Args;
+#[cfg(test)]
 use serde_json::{json, Value};
 
 #[derive(Args)]
@@ -41,55 +42,28 @@ pub(in crate::cli) struct ChannelSearchArgs {
 }
 
 pub(in crate::cli) async fn channel_search(args: ChannelSearchArgs) -> Result<()> {
-    let response = daemon_search(search_params(
-        args.from,
-        args.to,
-        args.contains,
-        args.channel,
-        args.since,
-        args.until,
-        args.limit,
+    let cmd = crate::client_ops::SearchCommand::new(
+        crate::client_ops::SearchFilters {
+            from: args.from,
+            to: args.to,
+            contains: args.contains,
+            channels: args.channel,
+            since: args.since,
+            until: args.until,
+            limit: args.limit,
+        },
         args.cursor,
-    ))
-    .await?;
-    println!("{}", render_response(&response)?);
+    )?;
+    let transport = crate::cli::context::CliRpcTransport::current_process();
+    println!(
+        "{}",
+        crate::client_ops::channel_search_text(&transport, cmd).await?
+    );
     Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(in crate::cli) fn search_params(
-    from: Vec<String>,
-    to: Vec<String>,
-    contains: Vec<String>,
-    channels: Vec<String>,
-    since: Option<u64>,
-    until: Option<u64>,
-    limit: Option<u64>,
-    cursor: Option<String>,
-) -> Value {
-    json!({
-        "from": from,
-        "to": to,
-        "contains": contains,
-        "channels": channels,
-        "since": since,
-        "until": until,
-        "limit": limit,
-        "cursor": cursor,
-    })
-}
-
-pub(in crate::cli) async fn daemon_search(params: Value) -> Result<Value> {
-    let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
-    client.call("channel_search", params).await
 }
 
 pub(in crate::cli) fn parse_search_time(raw: &str) -> Result<u64, String> {
     crate::util::parse_time(raw).map_err(|error| error.to_string())
-}
-
-pub(in crate::cli) fn render_response(response: &Value) -> Result<String> {
-    crate::channel_render::format_search_response(response)
 }
 
 #[cfg(test)]
@@ -112,16 +86,20 @@ mod tests {
 
     #[test]
     fn search_params_are_query_only_without_caller_or_workspace_fields() {
-        let params = search_params(
-            vec!["@Pablo".into()],
-            Vec::new(),
-            vec!["commit".into()],
-            vec!["#".into()],
-            Some(10),
-            Some(20),
-            Some(5),
+        let params = crate::client_ops::SearchCommand::new(
+            crate::client_ops::SearchFilters {
+                from: vec!["@Pablo".into()],
+                to: Vec::new(),
+                contains: vec!["commit".into()],
+                channels: vec!["#".into()],
+                since: Some(10),
+                until: Some(20),
+                limit: Some(5),
+            },
             None,
-        );
+        )
+        .unwrap()
+        .to_rpc_params();
         assert_eq!(params["from"], json!(["@Pablo"]));
         assert!(params.get("session").is_none());
         assert!(params.get("cwd").is_none());

@@ -16,6 +16,7 @@ mod channel_name;
 mod channel_nudge;
 mod channel_ref;
 pub(crate) mod channel_render;
+pub(crate) mod client_ops;
 pub mod config;
 pub(crate) mod console_style;
 mod cross_project_boundary;

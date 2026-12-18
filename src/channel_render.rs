@@ -168,19 +168,6 @@ pub(crate) fn parse_agent_spec(raw: &str) -> Result<Value> {
     Ok(serde_json::json!({ "slug": parsed.slug, "backend": backend }))
 }
 
-/// Parse `["slug@backend", ...]` channel-create agent specs into RPC objects.
-pub(crate) fn parse_agent_specs(agents: &[Value]) -> Result<Vec<Value>> {
-    agents
-        .iter()
-        .map(|agent| {
-            let raw = agent
-                .as_str()
-                .context("agents entries must be strings like slug@backend")?;
-            parse_agent_spec(raw)
-        })
-        .collect()
-}
-
 // ── Wait result rendering ─────────────────────────────────────────────────────
 
 /// Render a `channel_wait` RPC result as the agent-native text string.

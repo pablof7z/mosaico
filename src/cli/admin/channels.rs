@@ -168,29 +168,18 @@ pub async fn channels(action: ChannelAction) -> Result<()> {
             list::run(workspace, all, recursive).await?;
         }
         ChannelAction::Join { channel } => {
-            let v = daemon_call_async(
-                "channel_join",
-                crate::cli::rpc_params(serde_json::json!({ "channel": channel.clone() })),
-            )
-            .await?;
+            let transport = crate::cli::context::CliRpcTransport::current_process();
             println!(
-                "joined channel {}",
-                v["channel"].as_str().unwrap_or(&channel)
+                "{}",
+                crate::client_ops::channel_join_text(&transport, channel).await?
             );
-            if let Some(notice) = v["history_notice"]
-                .as_str()
-                .filter(|notice| !notice.is_empty())
-            {
-                println!("{notice}");
-            }
         }
         ChannelAction::Leave { channel } => {
-            let v = daemon_call_async(
-                "channel_leave",
-                crate::cli::rpc_params(serde_json::json!({ "channel": channel.clone() })),
-            )
-            .await?;
-            println!("left channel {}", v["channel"].as_str().unwrap_or(&channel));
+            let transport = crate::cli::context::CliRpcTransport::current_process();
+            println!(
+                "{}",
+                crate::client_ops::channel_leave_text(&transport, channel).await?
+            );
         }
         ChannelAction::Archive { channel } => {
             let v = daemon_call_async(

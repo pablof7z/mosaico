@@ -16,15 +16,11 @@ mod envelope;
 pub(super) use envelope::{format_envelope, EnvelopeView};
 
 pub(super) async fn channel_react(id: String, emoji: String) -> Result<()> {
-    let params = crate::cli::rpc_params(serde_json::json!({
-        "id": id,
-        "emoji": emoji.clone(),
-    }));
-    let v = daemon_call_async("channel_react", params).await?;
-    let id = v["id"].as_str().unwrap_or("?");
-    let target = v["target"].as_str().unwrap_or("?");
-    let shown_emoji = v["emoji"].as_str().unwrap_or(&emoji);
-    println!("reacted {} {} to {}", shown_emoji, id, target);
+    let transport = crate::cli::context::CliRpcTransport::current_process();
+    let text =
+        crate::client_ops::react_text(&transport, crate::client_ops::ReactCommand { id, emoji })
+            .await?;
+    println!("{text}");
     Ok(())
 }
 
@@ -53,16 +49,17 @@ pub(super) async fn channel_read(req: ChannelReadRequest) -> Result<()> {
         }
     });
     let colors = crate::console_style::NameColors::for_stdout();
+    let cmd = crate::client_ops::ChannelReadCommand {
+        id: req.id,
+        channel: req.channel,
+        since: since_ts,
+        limit: effective_limit,
+        offset: req.offset.unwrap_or(0),
+        tail: effective_tail,
+        live: req.live,
+    };
 
-    let params = crate::cli::rpc_params(serde_json::json!({
-        "id": req.id,
-        "channel": req.channel,
-        "since": since_ts,
-        "limit": effective_limit,
-        "offset": req.offset.unwrap_or(0),
-        "tail": effective_tail,
-        "live": req.live,
-    }));
+    let params = crate::cli::rpc_params(cmd.to_rpc_params());
     let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
     client
         .stream("channel_read", params, move |item| {

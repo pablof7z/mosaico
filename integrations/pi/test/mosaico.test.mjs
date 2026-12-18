@@ -180,7 +180,8 @@ test("exposes agent-facing Mosaico tools and keeps calls structured", async () =
     assert.deepEqual([...pi.commands.keys()], ["mosaico"])
     assert.deepEqual([...pi.tools.keys()], [
       "mosaico_session", "mosaico_wait", "mosaico_channel_list", "mosaico_channel_read",
-      "mosaico_channel_search", "mosaico_send", "mosaico_reply", "mosaico_react",
+      "mosaico_channel_search", "mosaico_send", "mosaico_ask", "mosaico_answer",
+      "mosaico_reply", "mosaico_react",
       "mosaico_channel_create", "mosaico_channel_join", "mosaico_channel_leave", "mosaico_dispatch",
     ])
     const result = await pi.tools.get("mosaico_reply").execute(
