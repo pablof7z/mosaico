@@ -13,18 +13,15 @@ pub fn ring_doorbells(state: Arc<DaemonState>) {
 }
 
 async fn ring_doorbells_inner(state: &Arc<DaemonState>) -> Result<()> {
-    let sessions: Vec<crate::state::Session> = state.with_store(|s| {
-        let running = match s.list_running_sessions() {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::error!(error = %e, "ring_doorbells: list_running_sessions failed — skipping doorbell scan this tick");
-                return Vec::new();
-            }
-        };
-        let active_pubkeys = running.iter().map(|rec| rec.pubkey.clone()).collect();
-        prune_debounce(&active_pubkeys);
-        running
+    let sessions: Vec<crate::state::Session> = state.with_store(|s| match s.list_running_sessions() {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "ring_doorbells: list_running_sessions failed — skipping doorbell scan this tick");
+            Vec::new()
+        }
     });
+    let active_pubkeys: HashSet<String> = sessions.iter().map(|rec| rec.pubkey.clone()).collect();
+    prune_debounce(state, &active_pubkeys);
 
     for rec in sessions {
         // A native extension is the ingress authority while its renewable
@@ -84,6 +81,7 @@ async fn ring_doorbells_inner(state: &Arc<DaemonState>) -> Result<()> {
             | crate::session_host::transport::HostedEndpoint::Unavailable { .. } => (None, false),
         };
         let fact = delivery_scan_fact(
+            state,
             &rec,
             pending.into_iter().map(|row| row.event_id).collect(),
             endpoint_id,
@@ -128,7 +126,7 @@ async fn apply_delivery_effects(
                     inject_planned_messages(state, rec, transport, &endpoint_id, &event_ids).await;
                 match result {
                     Ok(true) => {
-                        record_message_injection(&pubkey);
+                        record_message_injection(state, &pubkey);
                         if std::env::var("MOSAICO_DEBUG").is_ok() {
                             eprintln!(
                                 "[{}] pending messages delivered to endpoint {endpoint_id} for {pubkey}",

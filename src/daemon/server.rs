@@ -136,6 +136,21 @@ impl DaemonState {
     ) -> Result<Vec<crate::reconcile::DeliveryEffect>> {
         crate::delivery_seam::drive(fact)
     }
+    pub(crate) fn last_message_injection(&self, pubkey: &str) -> Option<u64> {
+        self.runtime.last_message_injection(pubkey)
+    }
+    pub(crate) fn record_message_injection(&self, pubkey: &str, at: u64) {
+        self.runtime.record_message_injection(pubkey, at);
+    }
+    pub(crate) fn prune_message_injection_debounce(
+        &self,
+        active_pubkeys: &std::collections::HashSet<String>,
+        now: u64,
+        window_secs: u64,
+    ) {
+        self.runtime
+            .prune_message_injection_debounce(active_pubkeys, now, window_secs);
+    }
     pub(crate) fn fabric_provider(&self) -> Arc<Nip29Provider> {
         self.provider()
     }

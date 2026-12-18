@@ -91,6 +91,7 @@ pub(super) struct SessionRuntimeState {
     pub(super) extension_delivery:
         Arc<Mutex<super::session_delivery::ActiveExtensionDeliveryRegistry>>,
     pub(super) pty_probe_failures: Mutex<HashMap<(String, u64), u8>>,
+    delivery_debounce: Mutex<HashMap<String, u64>>,
     /// Per-pubkey lock serializing `session_start` reservation and engine spawn.
     start_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -109,8 +110,38 @@ impl SessionRuntimeState {
                 super::session_delivery::ActiveExtensionDeliveryRegistry::default(),
             )),
             pty_probe_failures: Mutex::new(HashMap::new()),
+            delivery_debounce: Mutex::new(HashMap::new()),
             start_locks: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn last_message_injection(&self, pubkey: &str) -> Option<u64> {
+        self.delivery_debounce
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(pubkey)
+            .copied()
+    }
+
+    pub(crate) fn record_message_injection(&self, pubkey: &str, at: u64) {
+        self.delivery_debounce
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(pubkey.to_string(), at);
+    }
+
+    pub(crate) fn prune_message_injection_debounce(
+        &self,
+        active_pubkeys: &std::collections::HashSet<String>,
+        now: u64,
+        window_secs: u64,
+    ) {
+        self.delivery_debounce
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .retain(|pubkey, last| {
+                active_pubkeys.contains(pubkey) && now.saturating_sub(*last) < window_secs
+            });
     }
 
     pub(super) fn start_lock_for(&self, pubkey: &str) -> Arc<tokio::sync::Mutex<()>> {

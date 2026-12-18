@@ -1,8 +1,8 @@
 use crate::daemon::server::DaemonState;
 use crate::util::now_secs;
 use anyhow::Result;
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[path = "delivery/doorbell.rs"]
@@ -51,27 +51,20 @@ pub(crate) fn session_has_live_delivery_path(
 /// Coalesces rapid doorbells / double parks; keep short so directed chat stays snappy.
 const MESSAGE_INJECT_DEBOUNCE_SECS: u64 = 2;
 
-static DEBOUNCE: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
-fn debounce() -> &'static Mutex<HashMap<String, u64>> {
-    DEBOUNCE.get_or_init(|| Mutex::new(HashMap::new()))
+fn last_message_injection(state: &DaemonState, pubkey: &str) -> Option<u64> {
+    state.last_message_injection(pubkey)
 }
 
-fn last_message_injection(pubkey: &str) -> Option<u64> {
-    debounce().lock().unwrap().get(pubkey).copied()
+fn record_message_injection(state: &DaemonState, pubkey: &str) {
+    state.record_message_injection(pubkey, now_secs());
 }
 
-fn record_message_injection(pubkey: &str) {
-    debounce()
-        .lock()
-        .unwrap()
-        .insert(pubkey.to_string(), now_secs());
-}
-
-fn prune_debounce(active_pubkeys: &HashSet<String>) {
-    let now = now_secs();
-    debounce().lock().unwrap().retain(|pubkey, last| {
-        active_pubkeys.contains(pubkey) && now.saturating_sub(*last) < MESSAGE_INJECT_DEBOUNCE_SECS
-    });
+fn prune_debounce(state: &DaemonState, active_pubkeys: &HashSet<String>) {
+    state.prune_message_injection_debounce(
+        active_pubkeys,
+        now_secs(),
+        MESSAGE_INJECT_DEBOUNCE_SECS,
+    );
 }
 
 /// Deliver a fresh session's opening prompt over whichever transport hosts it:
@@ -132,6 +125,7 @@ pub async fn inject_pending_messages_pty(
         endpoint_id: endpoint_id.to_string(),
     };
     let fact = delivery_scan_fact(
+        state,
         rec,
         pending.iter().map(|row| row.event_id.clone()).collect(),
         Some(endpoint_id.to_string()),
@@ -149,7 +143,7 @@ pub async fn inject_pending_messages_pty(
             let injected =
                 inject_planned_messages(state, rec, &transport, &endpoint_id, &event_ids).await?;
             if injected {
-                record_message_injection(&rec.pubkey);
+                record_message_injection(state, &rec.pubkey);
             }
             return Ok(injected);
         }
@@ -158,6 +152,7 @@ pub async fn inject_pending_messages_pty(
 }
 
 fn delivery_scan_fact(
+    state: &DaemonState,
     rec: &crate::state::Session,
     pending_event_ids: Vec<String>,
     endpoint_id: Option<String>,
@@ -169,7 +164,7 @@ fn delivery_scan_fact(
         pending_event_ids,
         endpoint_id,
         endpoint_live,
-        last_injected_at: last_message_injection(&rec.pubkey),
+        last_injected_at: last_message_injection(state, &rec.pubkey),
         debounce_secs: MESSAGE_INJECT_DEBOUNCE_SECS,
         force,
         at: now_secs(),
