@@ -99,12 +99,28 @@ fn default_empty_object() -> serde_json::Value {
     serde_json::Value::Object(serde_json::Map::new())
 }
 
+fn deserialize_params_object<'de, D>(
+    deserializer: D,
+) -> std::result::Result<serde_json::Value, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(deserializer)?;
+    Ok(match val {
+        serde_json::Value::Null => default_empty_object(),
+        other => other,
+    })
+}
+
 /// A single RPC request line: `{"id":1,"method":"who","params":{…}}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
     pub id: u64,
     pub method: String,
-    #[serde(default = "default_empty_object")]
+    #[serde(
+        default = "default_empty_object",
+        deserialize_with = "deserialize_params_object"
+    )]
     pub params: serde_json::Value,
 }
 
@@ -260,8 +276,11 @@ mod tests {
     }
 
     #[test]
-    fn omitted_request_params_default_to_empty_object() {
-        let req: Request = serde_json::from_str(r#"{"id":7,"method":"who"}"#).unwrap();
-        assert_eq!(req.params, serde_json::json!({}));
+    fn omitted_or_null_request_params_default_to_empty_object() {
+        let omitted: Request = serde_json::from_str(r#"{"id":7,"method":"who"}"#).unwrap();
+        assert_eq!(omitted.params, serde_json::json!({}));
+        let explicit_null: Request =
+            serde_json::from_str(r#"{"id":8,"method":"who","params":null}"#).unwrap();
+        assert_eq!(explicit_null.params, serde_json::json!({}));
     }
 }

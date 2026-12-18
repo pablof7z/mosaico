@@ -76,6 +76,17 @@ pub fn call_no_spawn(method: &str, params: serde_json::Value) -> Result<serde_js
     call_no_spawn_with_attempt(method, &params, |m, p| try_call(m, p, false))
 }
 
+/// Ask a running daemon to exit without spawning one. Unlike [`call_no_spawn`],
+/// this also sends `please_exit` to an older-protocol daemon so `daemon stop`,
+/// `restart`, and `reset-state` can cleanly stop an older running binary.
+pub fn request_shutdown_if_running() -> Result<bool> {
+    match try_call("shutdown", &serde_json::json!({}), true) {
+        Ok(Outcome::Ok(_) | Outcome::SkewExit) => Ok(true),
+        Ok(Outcome::Err(_, msg) | Outcome::DaemonTooNew(msg)) => bail!("{msg}"),
+        Err(_) => Ok(false),
+    }
+}
+
 fn call_no_spawn_with_attempt<F>(
     method: &str,
     params: &serde_json::Value,
