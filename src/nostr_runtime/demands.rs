@@ -20,10 +20,7 @@ impl NostrRuntime {
             .subscription_sequence
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let id = SubscriptionId::new(format!("{product_id}:{sequence}"));
-        self.opening
-            .lock()
-            .expect("opening subscriptions poisoned")
-            .insert(id.clone());
+        self.lock_ledger().opening.insert(id.clone());
         let opened = self
             .client
             .subscribe(nostr_sdk::client::ReqTarget::single(
@@ -39,10 +36,7 @@ impl NostrRuntime {
         if !accepted {
             // Keep the prior subscription, which still serves its demand, and
             // drop whatever part of the failed replacement the SDK registered.
-            self.opening
-                .lock()
-                .expect("opening subscriptions poisoned")
-                .remove(&id);
+            self.lock_ledger().opening.remove(&id);
             let _ = self.client.unsubscribe(&id).await;
             self.prune_completed();
             return match opened {
@@ -53,12 +47,11 @@ impl NostrRuntime {
             };
         }
         let prior = {
-            let mut demands = self.demands.lock().expect("demands poisoned");
-            self.opening
-                .lock()
-                .expect("opening subscriptions poisoned")
-                .remove(&id);
-            demands.insert(product_id.to_string(), Demand { id, filters })
+            let mut ledger = self.lock_ledger();
+            ledger.opening.remove(&id);
+            ledger
+                .demands
+                .insert(product_id.to_string(), Demand { id, filters })
         };
         if let Some(prior) = prior {
             // The replacement already serves the demand. A failed CLOSE of the
@@ -101,11 +94,7 @@ impl NostrRuntime {
     }
 
     pub(crate) async fn close_demand(&self, product_id: &str) -> Result<()> {
-        let prior = self
-            .demands
-            .lock()
-            .expect("demands poisoned")
-            .remove(product_id);
+        let prior = self.lock_ledger().demands.remove(product_id);
         if let Some(prior) = prior {
             self.close_subscription(product_id, &prior.id).await?;
             self.wake();
@@ -128,11 +117,13 @@ impl NostrRuntime {
     }
 
     fn prune_completed(&self) {
-        let demands = self.demands.lock().expect("demands poisoned");
-        let opening = self.opening.lock().expect("opening subscriptions poisoned");
-        self.completed
-            .lock()
-            .expect("completion state poisoned")
+        let mut ledger = self.lock_ledger();
+        let DemandLedger {
+            demands,
+            opening,
+            completed,
+        } = &mut *ledger;
+        completed
             .retain(|id| opening.contains(id) || demands.values().any(|demand| &demand.id == id));
     }
 
@@ -242,9 +233,8 @@ impl NostrRuntime {
 
     pub(crate) async fn snapshot(&self) -> Result<RawSnapshot> {
         let filters = self
+            .lock_ledger()
             .demands
-            .lock()
-            .expect("demands poisoned")
             .values()
             .flat_map(|demand| demand.filters.clone())
             .collect::<Vec<_>>();
@@ -276,21 +266,15 @@ impl NostrRuntime {
 
     pub(crate) async fn wait_for_eose(&self, product_id: &str, timeout: Duration) -> Result<()> {
         let id = self
+            .lock_ledger()
             .demands
-            .lock()
-            .expect("demands poisoned")
             .get(product_id)
             .map(|demand| demand.id.clone())
             .with_context(|| format!("Nostr demand {product_id} is not open"))?;
         let mut changes = self.subscribe_changes();
         tokio::time::timeout(timeout, async {
             loop {
-                if self
-                    .completed
-                    .lock()
-                    .expect("completion state poisoned")
-                    .contains(&id)
-                {
+                if self.lock_ledger().completed.contains(&id) {
                     return Ok(());
                 }
                 changes

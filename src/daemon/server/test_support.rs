@@ -63,7 +63,7 @@ impl DaemonState {
         let presence_publisher =
             crate::presence_publisher::PresencePublisher::spawn(provider.clone());
         let catalog = CatalogState::new();
-        *catalog.harnesses.lock().unwrap() = installed_harnesses;
+        catalog.set_harnesses_for_test(installed_harnesses);
         Arc::new(DaemonState {
             store,
             provider,
