@@ -130,13 +130,6 @@ impl DaemonState {
             detail,
         ));
     }
-    pub(crate) fn drive_delivery_scan(
-        &self,
-        _trigger: &str,
-        fact: crate::reconcile::DeliveryScanFact,
-    ) -> Result<Vec<crate::reconcile::DeliveryEffect>> {
-        crate::delivery_seam::drive(fact)
-    }
     pub(crate) fn last_message_injection(&self, pubkey: &str) -> Option<u64> {
         self.runtime.last_message_injection(pubkey)
     }
@@ -235,7 +228,7 @@ use channels_rpc::{
 use diagnostics::{log_nip29_role_decision, rpc_local_backend};
 use engine_lifecycle::{cancel_session, engine_params_for, reconcile_sessions, spawn_session};
 pub use lifecycle::run;
-use lifecycle::{write_json, ClientGuard, InitProgress};
+use lifecycle::{write_json, InitProgress};
 use my_session::{rpc_my_session, rpc_my_session_status};
 use profile_retirement::retire_reclaimed_profile;
 use profile_rpc::{resolve_backend_pubkey, resolve_channel_member_pubkey_hex, resolve_pubkey_hex};

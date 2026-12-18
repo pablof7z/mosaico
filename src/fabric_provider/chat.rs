@@ -6,7 +6,6 @@
 
 use super::Nip29Provider;
 use crate::domain::{ChatMessage, DomainEvent};
-use crate::fabric::NostrEventCodec;
 use anyhow::Result;
 use nostr::event::EventId;
 use nostr::key::Keys;
@@ -28,7 +27,8 @@ impl Nip29Provider {
     /// door, which appends it before the bytes are signed and refuses a draft
     /// that supplies its own.
     pub(crate) fn chat_draft(&self, chat: &ChatMessage) -> Result<nostr::event::EventBuilder> {
-        self.wire.encode(&DomainEvent::ChatMessage(chat.clone()))
+        self.wire
+            .encode_event(&DomainEvent::ChatMessage(chat.clone()))
     }
 
     pub(crate) async fn publish_chat_checked(

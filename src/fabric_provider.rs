@@ -25,7 +25,6 @@ use crate::domain::DomainEvent;
 use crate::fabric::nip29::readiness::ChannelReadiness;
 use crate::fabric::nip29::view::Nip29ViewStore;
 use crate::fabric::nip29::wire::Nip29WireCodec;
-use crate::fabric::NostrEventCodec;
 use crate::nostr_runtime::NostrRuntime;
 use crate::state::Store;
 
@@ -82,7 +81,7 @@ impl Nip29Provider {
     }
 
     pub fn decode(&self, event: &nostr::event::Event) -> Option<DomainEvent> {
-        self.wire.decode(event)
+        self.wire.decode_event(event)
     }
 
     /// Wakes when the decoded relay-signed group state changes.
@@ -243,7 +242,9 @@ impl Nip29Provider {
         status_requires_membership: Option<bool>,
     ) -> Result<EventId> {
         if matches!(event, DomainEvent::Profile(_)) {
-            return self.publish_built(self.wire.encode(event)?, keys).await;
+            return self
+                .publish_built(self.wire.encode_event(event)?, keys)
+                .await;
         }
         let signer = keys.public_key().to_hex();
         match event {
@@ -268,7 +269,7 @@ impl Nip29Provider {
             }
             DomainEvent::Profile(_) => unreachable!("profiles returned above"),
         }
-        let builder = self.wire.encode(event)?;
+        let builder = self.wire.encode_event(event)?;
         match event {
             DomainEvent::Status(status) => {
                 self.publish_groups(status.channels.iter().cloned(), builder, keys)

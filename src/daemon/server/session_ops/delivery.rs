@@ -103,7 +103,8 @@ pub(crate) async fn inject_pending_messages_pty(
         transport.is_live(&endpoint),
         true,
     );
-    let effects = state.drive_delivery_scan("pty_send", fact)?;
+    let decision = crate::reconcile::delivery::decide(&fact);
+    let effects = crate::reconcile::delivery::effects(decision.as_ref());
     for effect in effects {
         if let crate::reconcile::DeliveryEffect::Inject {
             endpoint_id,

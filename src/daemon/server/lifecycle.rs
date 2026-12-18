@@ -233,11 +233,6 @@ pub(in crate::daemon::server) async fn serve_connection(
         return Ok(());
     }
 
-    {
-        *state.connections.open_clients.lock().unwrap() += 1;
-    }
-    let _guard = ClientGuard(state.clone());
-
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).await? == 0 {
@@ -286,14 +281,6 @@ pub(in crate::daemon::server) async fn serve_connection(
         }
     }
     Ok(())
-}
-
-pub(in crate::daemon::server) struct ClientGuard(pub(in crate::daemon::server) Arc<DaemonState>);
-impl Drop for ClientGuard {
-    fn drop(&mut self) {
-        let mut n = self.0.connections.open_clients.lock().unwrap();
-        *n = n.saturating_sub(1);
-    }
 }
 
 pub(in crate::daemon::server) async fn write_json<T: serde::Serialize, W: AsyncWriteExt + Unpin>(

@@ -42,11 +42,6 @@ pub(in crate::daemon::server) async fn handle_tail<W: AsyncWriteExt + Unpin>(
     // Subscribe BEFORE backfill so we don't miss events that arrive during query.
     let mut rx = state.tail_subscribe();
 
-    {
-        *state.connections.open_clients.lock().unwrap() += 1;
-    }
-    let _guard = ClientGuard(state.clone());
-
     // ── Backfill ────────────────────────────────────────────────────────────
     if backfill_n > 0 {
         let backfill_events = build_backfill(state, channel.as_deref(), backfill_n, since);

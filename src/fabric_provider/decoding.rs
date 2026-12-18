@@ -2,7 +2,6 @@ use super::Nip29Provider;
 use crate::domain::DomainEvent;
 use crate::fabric::nip29::wire::Nip29WireCodec;
 use crate::fabric::nip29::{nostr_tag, wire};
-use crate::fabric::NostrEventCodec;
 use crate::state::Store;
 
 #[derive(Default)]
@@ -26,7 +25,7 @@ pub(crate) fn decode_product_event(event: &nostr::event::Event, store: &Store) -
     }
 
     let codec = Nip29WireCodec;
-    let Some(de) = codec.decode(event) else {
+    let Some(de) = codec.decode_event(event) else {
         return ProductDecode::default();
     };
 

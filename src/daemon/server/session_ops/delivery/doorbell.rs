@@ -91,20 +91,8 @@ async fn ring_doorbells_inner(state: &Arc<DaemonState>) -> Result<()> {
             endpoint_live,
             false,
         );
-        let effects = match state.drive_delivery_scan("doorbell", fact) {
-            Ok(effects) => effects,
-            Err(e) => {
-                for channel in &pending_channels {
-                    state.emit_delivery_failure(
-                        channel,
-                        &rec.agent_slug,
-                        &pubkey,
-                        format!("delivery reconciler failed: {e:#}"),
-                    );
-                }
-                continue;
-            }
-        };
+        let decision = crate::reconcile::delivery::decide(&fact);
+        let effects = crate::reconcile::delivery::effects(decision.as_ref());
         if let crate::session_host::transport::HostedEndpoint::Resolved { transport, .. } = hosted {
             apply_delivery_effects(state, &rec, &transport, effects).await;
         }
