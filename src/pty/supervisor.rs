@@ -59,6 +59,9 @@ pub struct SupervisorArgs {
 }
 
 pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
+    if args.command.is_empty() {
+        bail!("pty supervisor command must not be empty");
+    }
     let clients = clients::new(args.id.clone(), args.events.on_presentation_changed.clone());
     let backlog = Arc::new(Mutex::new(VecDeque::with_capacity(BACKLOG_LIMIT)));
     let mut session_exit_guard = session_exit::SessionExitGuard::new(
@@ -68,10 +71,51 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
         backlog.clone(),
         args.events.on_exit.clone(),
     );
-    if args.command.is_empty() {
-        bail!("pty supervisor command must not be empty");
+
+    prepare_socket_dir(&args.socket)?;
+    let pair = native_pty_system().openpty(PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    })?;
+    let cmd = build_child_command(&args);
+    let mut child = pair.slave.spawn_command(cmd)?;
+    drop(pair.slave);
+    if let Err(error) =
+        super::meta::record_child_pid(&args.id, &args.instance_token, child.process_id())
+    {
+        eprintln!("[mosaico pty supervisor] could not persist child identity: {error:#}");
     }
-    if let Some(parent) = args.socket.parent() {
+    let writer = Arc::new(Mutex::new(pair.master.take_writer()?));
+    let mut output_pump = Some(spawn_output_pump(
+        pair.master.try_clone_reader()?,
+        clients.clone(),
+        backlog.clone(),
+    ));
+
+    // Binding is the public readiness boundary. Do it only after the harness
+    // child exists and the output pump is installed; otherwise launchers can
+    // attach to a socket whose supervisor is already failing startup.
+    let listener = bind_supervisor_socket(&args.socket)?;
+    run_accept_loop(
+        &args.agent,
+        &listener,
+        pair.master.as_ref(),
+        &writer,
+        child.as_mut(),
+        &clients,
+        &backlog,
+        &mut output_pump,
+        &mut session_exit_guard,
+    )?;
+
+    cleanup_supervisor_files(&args.socket, &args.id);
+    Ok(())
+}
+
+fn prepare_socket_dir(socket: &std::path::Path) -> Result<()> {
+    if let Some(parent) = socket.parent() {
         std::fs::create_dir_all(parent)?;
         #[cfg(unix)]
         {
@@ -79,27 +123,22 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         }
     }
-    let pair = native_pty_system().openpty(PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    })?;
+    Ok(())
+}
+
+fn build_child_command(args: &SupervisorArgs) -> CommandBuilder {
     let mut cmd = CommandBuilder::from_argv(args.command.iter().map(OsString::from).collect());
     cmd.cwd(&args.cwd);
     cmd.env("MOSAICO_SPAWNED", "1");
     cmd.env("MOSAICO_AGENT", &args.agent);
     cmd.env("MOSAICO_PTY_SESSION", &args.id);
     cmd.env("MOSAICO_PTY_SOCKET", args.socket.as_os_str());
-    if let Ok(pubkey) = std::env::var("MOSAICO_PUBKEY") {
-        cmd.env("MOSAICO_PUBKEY", pubkey);
-    } else {
-        cmd.env_remove("MOSAICO_PUBKEY");
-    }
-    if let Ok(nsec) = std::env::var("AGENT_NSEC") {
-        cmd.env("AGENT_NSEC", nsec);
-    } else {
-        cmd.env_remove("AGENT_NSEC");
+    for key in ["MOSAICO_PUBKEY", "AGENT_NSEC"] {
+        if let Ok(value) = std::env::var(key) {
+            cmd.env(key, value);
+        } else {
+            cmd.env_remove(key);
+        }
     }
     if args.ephemeral {
         cmd.env("MOSAICO_EPHEMERAL", "1");
@@ -124,65 +163,67 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
     }
     cmd.env_remove("CLAUDE_CODE_SESSION_ID");
     cmd.env_remove("CLAUDE_CODE_CHILD_SESSION");
+    cmd
+}
 
-    let mut child = pair.slave.spawn_command(cmd)?;
-    drop(pair.slave);
-    if let Err(error) =
-        super::meta::record_child_pid(&args.id, &args.instance_token, child.process_id())
-    {
-        eprintln!("[mosaico pty supervisor] could not persist child identity: {error:#}");
-    }
-    let writer = Arc::new(Mutex::new(pair.master.take_writer()?));
-
-    let mut output_pump = Some({
-        let mut reader = pair.master.try_clone_reader()?;
-        let clients = clients.clone();
-        let backlog = backlog.clone();
-        std::thread::spawn(move || {
-            let mut buf = [0_u8; 8192];
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                remember(&backlog, &buf[..n]);
-                fanout(&clients, &buf[..n]);
+fn spawn_output_pump(
+    mut reader: Box<dyn Read + Send>,
+    clients: Clients,
+    backlog: Arc<Mutex<VecDeque<u8>>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = [0_u8; 8192];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
             }
-        })
-    });
+            remember(&backlog, &buf[..n]);
+            fanout(&clients, &buf[..n]);
+        }
+    })
+}
 
-    // Binding is the public readiness boundary. Do it only after the harness
-    // child exists and the output pump is installed; otherwise launchers can
-    // attach to a socket whose supervisor is already failing startup.
-    let _ = std::fs::remove_file(&args.socket);
-    let listener = UnixListener::bind(&args.socket)
-        .with_context(|| format!("binding {}", args.socket.display()))?;
+fn bind_supervisor_socket(socket: &std::path::Path) -> Result<UnixListener> {
+    if let Err(err) = std::fs::remove_file(socket) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "[mosaico pty supervisor] could not remove stale socket {}: {err}",
+                socket.display()
+            );
+        }
+    }
+    let listener =
+        UnixListener::bind(socket).with_context(|| format!("binding {}", socket.display()))?;
     listener.set_nonblocking(true)?;
+    Ok(listener)
+}
 
+#[allow(clippy::too_many_arguments)]
+fn run_accept_loop(
+    agent: &str,
+    listener: &UnixListener,
+    master: &(dyn portable_pty::MasterPty + Send),
+    writer: &Arc<Mutex<Box<dyn Write + Send>>>,
+    child: &mut (dyn portable_pty::Child + Send + Sync),
+    clients: &Clients,
+    backlog: &Arc<Mutex<VecDeque<u8>>>,
+    output_pump: &mut Option<std::thread::JoinHandle<()>>,
+    session_exit_guard: &mut session_exit::SessionExitGuard,
+) -> Result<()> {
     loop {
         if let Some(status) = child.try_wait()? {
-            session_exit_guard.record_child_exit(&args.agent, &status, &mut output_pump);
-            break;
+            session_exit_guard.record_child_exit(agent, &status, output_pump);
+            return Ok(());
         }
         match listener.accept() {
             Ok((stream, _)) => {
                 stream
                     .set_nonblocking(false)
                     .context("setting accepted pty client socket blocking")?;
-                match handle_client(
-                    stream,
-                    pair.master.as_ref(),
-                    &writer,
-                    child.as_mut(),
-                    &clients,
-                    &backlog,
-                ) {
+                match handle_client(stream, master, writer, child, clients, backlog) {
                     Ok(Some((status, _presentation))) => {
-                        session_exit_guard.record_child_exit(
-                            &args.agent,
-                            &status,
-                            &mut output_pump,
-                        );
-                        break;
+                        session_exit_guard.record_child_exit(agent, &status, output_pump);
+                        return Ok(());
                     }
                     Ok(None) => {}
                     Err(e) => eprintln!("[mosaico pty supervisor] client error: {e:#}"),
@@ -194,9 +235,20 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
             Err(e) => return Err(e).context("accepting pty client"),
         }
     }
-    let _ = std::fs::remove_file(&args.socket);
-    let _ = super::meta::remove_metadata(&args.id);
-    Ok(())
+}
+
+fn cleanup_supervisor_files(socket: &std::path::Path, pty_id: &str) {
+    if let Err(err) = std::fs::remove_file(socket) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "[mosaico pty supervisor] could not remove socket {}: {err}",
+                socket.display()
+            );
+        }
+    }
+    if let Err(err) = super::meta::remove_metadata(pty_id) {
+        eprintln!("[mosaico pty supervisor] could not remove metadata for {pty_id}: {err:#}");
+    }
 }
 
 const MAX_INJECT_BYTES: usize = 16 * 1024 * 1024;

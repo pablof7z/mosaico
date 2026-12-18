@@ -1,7 +1,10 @@
-use super::clients::{fanout, snapshot, Clients};
+use super::clients::{close_and_drain, fanout, snapshot, Clients};
 use crate::pty::PresentationSnapshot;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const EXIT_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub(super) struct SessionExitGuard {
     pty_id: String,
@@ -58,6 +61,7 @@ impl SessionExitGuard {
         self.child_exit_code = Some(status.exit_code());
         self.diagnostic_tail = Some(diagnostic_tail);
         self.presentation = Some(snapshot(&self.clients));
+        close_and_drain(&self.clients, EXIT_DRAIN_TIMEOUT);
     }
 }
 

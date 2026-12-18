@@ -129,3 +129,60 @@ fn conditional_kill_is_fenced_by_client_count_and_epoch() {
     assert!(matches!(current, ConditionalKillOutcome::Killed { .. }));
     assert_eq!(kills.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn close_and_drain_flushes_final_output_before_returning() {
+    let clients = clients();
+    let mut peer = attach(&clients);
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+
+    fanout(&clients, b"final failure footer\n");
+    let captured = snapshot(&clients);
+    assert_eq!(captured.attached_clients, 1);
+
+    close_and_drain(&clients, Duration::from_secs(1));
+
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).unwrap();
+    assert_eq!(received, b"final failure footer\n");
+}
+
+#[test]
+fn stalled_client_does_not_block_healthy_client_fanout() {
+    let clients = clients();
+    let _stalled = attach(&clients);
+    let mut healthy = attach(&clients);
+    healthy
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+
+    // Drain the healthy client concurrently while the stalled peer never reads.
+    let healthy_reader = std::thread::spawn(move || {
+        let mut received = Vec::new();
+        healthy.read_to_end(&mut received).unwrap();
+        received
+    });
+
+    // Flood enough chunks to fill the stalled peer's kernel buffer + bounded
+    // channel while giving the healthy reader thread time to drain.
+    let big = vec![b'x'; 8192];
+    let start = Instant::now();
+    for i in 0..1200 {
+        fanout(&clients, &big);
+        if i % 16 == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "fanout should not block on a stalled peer"
+    );
+    fanout(&clients, b"SENTINEL");
+    close_and_drain(&clients, Duration::from_secs(1));
+
+    let received = healthy_reader.join().unwrap();
+    assert!(
+        received.ends_with(b"SENTINEL"),
+        "healthy client should still receive final sentinel"
+    );
+}
