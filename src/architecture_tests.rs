@@ -194,7 +194,7 @@ fn pi_extension_protocol_constant_matches_daemon_protocol_version() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations/pi/daemon.ts");
     let source = std::fs::read_to_string(&path).expect("read integrations/pi/daemon.ts");
     let expected = format!(
-        "const PROTOCOL = {}",
+        "export const PROTOCOL = {}",
         crate::daemon::protocol::PROTOCOL_VERSION_BASE
     );
     assert!(

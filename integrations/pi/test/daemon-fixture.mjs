@@ -3,8 +3,9 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { once } from "node:events"
+import { PROTOCOL } from "../daemon.ts"
 
-export async function daemonFixture(handle, { protocol = 73 } = {}) {
+export async function daemonFixture(handle, { protocol = PROTOCOL } = {}) {
   const home = mkdtempSync(join(tmpdir(), "pi-mosaico-daemon-"))
   const socketPath = join(home, "daemon.sock")
   const sockets = new Set()
