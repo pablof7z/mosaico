@@ -419,3 +419,99 @@ async fn question_wait_accepts_plain_text_reply_fallback() {
     assert_eq!(matched.message_id, reply_id);
     assert!(matched.answer.is_none());
 }
+
+fn arrival_event(id: &str, tags_json: &str) -> RelayEvent {
+    RelayEvent {
+        id: id.to_string(),
+        kind: crate::fabric::nip29::wire::KIND_CHAT as u32,
+        pubkey: "author".to_string(),
+        created_at: 1,
+        channel_h: "channel".to_string(),
+        d_tag: String::new(),
+        content: id.to_string(),
+        tags_json: tags_json.to_string(),
+    }
+}
+
+fn install_arrival_delivery(
+    store: &Store,
+    view_store: &crate::fabric::nip29::view::Nip29ViewStore,
+    events: impl IntoIterator<Item = RelayEvent>,
+) {
+    let events: Vec<RelayEvent> = events.into_iter().collect();
+    for event in &events {
+        store.record_event_arrival(&event.id).unwrap();
+    }
+    view_store.install_test_relay_delivery(TestRelayDelivery::new().events(events));
+}
+
+#[test]
+fn wait_cursor_follows_relay_arrival_order() {
+    let store = Store::open_memory().unwrap();
+    let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
+    install_arrival_delivery(&store, &view_store, [arrival_event("first", "[]")]);
+    let cursor = store.latest_message_arrival_sequence().unwrap();
+    install_arrival_delivery(
+        &store,
+        &view_store,
+        [arrival_event("first", "[]"), arrival_event("second", "[]")],
+    );
+
+    let rows = messages_after_arrival_sequence(&store, &view_store.current(), cursor, 10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].message.message_id, "second");
+}
+
+#[test]
+fn reply_target_comes_from_the_observed_message_tags() {
+    let store = Store::open_memory().unwrap();
+    let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
+    install_arrival_delivery(
+        &store,
+        &view_store,
+        [arrival_event(
+            "reply",
+            r#"[["e","root","","root"],["e","parent","","reply"]]"#,
+        )],
+    );
+    let rows = messages_after_arrival_sequence(&store, &view_store.current(), 0, 10).unwrap();
+    assert_eq!(rows[0].reply_target.as_deref(), Some("parent"));
+}
+
+#[test]
+fn wait_cursor_returns_chat_in_arrival_order_and_stops_at_the_limit() {
+    let store = Store::open_memory().unwrap();
+    let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
+    install_arrival_delivery(&store, &view_store, [arrival_event("c", "[]")]);
+    store.record_event_arrival("ghost").unwrap();
+    let mut reaction = arrival_event("r", r#"[["e","c"]]"#);
+    reaction.kind = crate::fabric::nip29::wire::KIND_REACTION as u32;
+    reaction.content = "+".to_string();
+    install_arrival_delivery(
+        &store,
+        &view_store,
+        [
+            arrival_event("a", "[]"),
+            arrival_event("b", "[]"),
+            arrival_event("c", "[]"),
+            reaction,
+        ],
+    );
+
+    let view = view_store.current();
+    let ids = |limit| {
+        messages_after_arrival_sequence(&store, &view, 0, limit)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.message.message_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(10), ["c", "a", "b"]);
+    assert_eq!(
+        ids(2),
+        ["c", "a"],
+        "skipped arrivals do not count toward the limit"
+    );
+    assert_eq!(ids(1), ["c"]);
+    assert!(ids(0).is_empty());
+}

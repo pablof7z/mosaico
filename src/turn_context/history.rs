@@ -232,4 +232,53 @@ mod tests {
         );
         assert!(!notice.contains("mosaico://"), "{notice}");
     }
+
+    #[test]
+    fn prejoin_chat_for_session_returns_chat_up_to_join_sequence_newest_first() {
+        use crate::fabric::nip29::view::{Nip29ViewStore, TestRelayDelivery};
+
+        let store = Store::open_memory().unwrap();
+        let view_store = Nip29ViewStore::default();
+        assert_eq!(store.record_event_arrival("m1").unwrap(), 1);
+        assert_eq!(store.record_event_arrival("m2").unwrap(), 2);
+        let mut non_chat = event("x1", 25);
+        non_chat.kind = crate::fabric::nip29::wire::KIND_REACTION as u32;
+        non_chat.channel_h = "h1".into();
+        assert_eq!(store.record_event_arrival("x1").unwrap(), 3);
+        store.grant_session_route("pk-sess", "h1", 1).unwrap();
+        assert_eq!(store.record_event_arrival("m3").unwrap(), 4);
+
+        let chat = |id: &str, at: u64| RelayEvent {
+            id: id.into(),
+            kind: crate::fabric::nip29::wire::KIND_CHAT as u32,
+            pubkey: "pk".into(),
+            created_at: at,
+            channel_h: "h1".into(),
+            d_tag: String::new(),
+            content: String::new(),
+            tags_json: "[]".into(),
+        };
+        view_store.install_test_relay_delivery(TestRelayDelivery::new().events([
+            chat("m1", 10),
+            chat("m2", 20),
+            chat("m3", 30),
+            non_chat,
+        ]));
+        let view = view_store.current();
+
+        let ids = |events: Vec<RelayEvent>| events.into_iter().map(|e| e.id).collect::<Vec<_>>();
+        let prejoin = prejoin_chat_for_session(&store, &view, "pk-sess", "h1", 100).unwrap();
+        assert_eq!(
+            ids(prejoin),
+            vec!["m2", "m1"],
+            "newest-first, fenced by join sequence, excluding non-chat"
+        );
+        assert_eq!(
+            ids(prejoin_chat_for_session(&store, &view, "pk-sess", "h1", 1).unwrap()),
+            vec!["m2"]
+        );
+        assert!(prejoin_chat_for_session(&store, &view, "nobody", "h1", 100)
+            .unwrap()
+            .is_empty());
+    }
 }
