@@ -90,7 +90,7 @@ fn public_tail_event(state: &Arc<DaemonState>, mut event: TailEvent) -> Option<T
     let Some(channel) = event.channel_mut() else {
         return Some(event);
     };
-    let path = state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel));
+    let path = crate::channel_ref::full_channel_ref(&state.view(), channel);
     if path.is_empty() {
         tracing::debug!(
             channel = %channel,
@@ -139,23 +139,20 @@ pub(in crate::daemon::server) fn build_backfill(
     let mut events: Vec<TailEvent> = Vec::new();
     let cap = limit.min(u32::MAX as u64) as u32;
 
+    let view = state.view();
     // ── Recent chat lines from Nostr runtime rows ──────────────────────────────────────
-    let chat_rows: Vec<Message> = state.with_store(|s| match channel {
-        Some(pr) => s
-            .chat_messages_for_channel(pr, since, cap)
-            .unwrap_or_default(),
-        None => s.recent_chat_messages(since, cap).unwrap_or_default(),
-    });
+    let chat_rows: Vec<Message> = match channel {
+        Some(pr) => view.chat_messages_for_channel(pr, since, cap),
+        None => view.recent_chat_messages(since, cap),
+    };
     for row in chat_rows {
         let (from_slug, _) = chat_row_refs(state, &row);
-        let to = state.with_store(|s| {
-            s.message_recipients(&row.message_id)
-                .unwrap_or_default()
-                .into_iter()
-                .next()
-                .map(|r| pubkey_short(&r.recipient_pubkey))
-                .unwrap_or_else(|| "channel-chat".to_string())
-        });
+        let to = view
+            .message_recipients(&row.message_id)
+            .into_iter()
+            .next()
+            .map(|r| pubkey_short(&r.recipient_pubkey))
+            .unwrap_or_else(|| "channel-chat".to_string());
         events.push(TailEvent::Msg {
             ts: row.created_at,
             channel: row.channel_h.clone(),
@@ -167,12 +164,10 @@ pub(in crate::daemon::server) fn build_backfill(
 
     // ── Roster snapshot: live status rows (peers + local agents) ─────────────
     if let Some(pr) = channel {
-        let statuses = state.with_store(|s| s.statuses_in_channel(pr).unwrap_or_default());
+        let statuses = view.statuses_in_channel(pr);
         for st in statuses {
-            let host = state
-                .with_store(|s| s.get_profile(&st.pubkey))
-                .ok()
-                .flatten()
+            let host = view
+                .get_profile(&st.pubkey)
                 .map(|p| p.host)
                 .unwrap_or_default();
             events.push(TailEvent::Join {
@@ -234,17 +229,15 @@ pub(in crate::daemon::server) fn build_backfill(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{TestGroup, TestGroupDelivery};
+    use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery};
 
     #[tokio::test]
     async fn public_tail_events_replace_internal_channel_ids_with_full_paths() {
         let state = DaemonState::new_for_test().await;
-        state.with_store(|store| {
-            store.install_test_group_delivery(TestGroupDelivery::new([
-                TestGroup::new("root-h").metadata("root", "", "", 1),
-                TestGroup::new("child-h").metadata("review", "", "root-h", 2),
-            ]));
-        });
+        state.install_test_group_delivery(TestGroupDelivery::new([
+            TestGroup::new("root-h").metadata("root", "", "", 1),
+            TestGroup::new("child-h").metadata("review", "", "root-h", 2),
+        ]));
         let event = TailEvent::Msg {
             ts: 3,
             channel: "child-h".into(),

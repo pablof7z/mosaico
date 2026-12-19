@@ -1,23 +1,69 @@
 use super::*;
-use crate::state::{
-    Profile, RegisterSession, Status, TestGroup, TestGroupDelivery, TestRelayDelivery,
-};
-use crate::who_snapshot::{load_who_snapshot, WhoSource};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RegisterSession, Status};
+use crate::who_snapshot::WhoSource;
+use std::ops::Deref;
+
+struct WhoFixture {
+    store: Store,
+    view: Nip29ViewStore,
+}
+
+impl Deref for WhoFixture {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl WhoFixture {
+    fn new() -> Self {
+        Self {
+            store: Store::open_memory().unwrap(),
+            view: Nip29ViewStore::default(),
+        }
+    }
+
+    fn install_test_group_delivery(&self, delivery: TestGroupDelivery) {
+        self.view.install_test_group_delivery(delivery);
+    }
+
+    fn install_test_relay_delivery(&self, delivery: TestRelayDelivery) {
+        self.view.install_test_relay_delivery(delivery);
+    }
+}
+
+fn load_who_snapshot(
+    fixture: &WhoFixture,
+    liveness: &crate::session_presence::DeliveryLiveness,
+    current_root: Option<&str>,
+    now: u64,
+    daemon_host: &str,
+) -> anyhow::Result<crate::who_snapshot::WhoSnapshot> {
+    crate::who_snapshot::load_who_snapshot(
+        &fixture.store,
+        &fixture.view.current(),
+        liveness,
+        current_root,
+        now,
+        daemon_host,
+    )
+}
 
 /// Register a local pubkey-owned session.
-fn register_local(store: &Store, slug: &str, pubkey: &str, ext_id: &str, ts: u64) -> String {
+fn register_local(store: &WhoFixture, slug: &str, pubkey: &str, ext_id: &str, ts: u64) -> String {
     register_local_in(store, slug, pubkey, "proj", ext_id, ts)
 }
 
 fn register_local_in(
-    store: &Store,
+    store: &WhoFixture,
     slug: &str,
     pubkey: &str,
     channel: &str,
     ext_id: &str,
     ts: u64,
 ) -> String {
-    if store.get_channel(channel).unwrap().is_none() {
+    if store.view.current().get_channel(channel).is_none() {
         store.install_test_group_delivery(TestGroupDelivery::new([
             TestGroup::new(channel).metadata(channel, "", "", ts)
         ]));
@@ -29,7 +75,8 @@ fn register_local_in(
             agent_slug: slug.to_string(),
             launch_channel_h: channel.to_string(),
             work_root: store
-                .view()
+                .view
+                .current()
                 .groups()
                 .root_channel_of(channel)
                 .unwrap()
@@ -99,7 +146,7 @@ fn peer(
     )
 }
 
-fn install_peers(store: &Store, peers: impl IntoIterator<Item = (Profile, Status)>) {
+fn install_peers(store: &WhoFixture, peers: impl IntoIterator<Item = (Profile, Status)>) {
     let (profiles, statuses): (Vec<_>, Vec<_>) = peers.into_iter().unzip();
     store.install_test_relay_delivery(
         TestRelayDelivery::new()
@@ -117,7 +164,7 @@ fn own_identity(store: &Store, pubkey: &str, slug: &str) {
 
 #[test]
 fn who_snapshot_merges_local_and_peer_sessions() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     // Local coder is a hosted session; pk-coder is one of our signing keys.
     own_identity(&store, "pk-coder", "coder");
     let _coder_sid = register_local(&store, "coder", "pk-coder", "sid-coder", 1_000);
@@ -168,7 +215,7 @@ fn who_snapshot_merges_local_and_peer_sessions() {
 
 #[test]
 fn who_snapshot_uses_session_draft_title_for_sibling_sessions() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     // Two sibling sessions for the same agent, each with its own canonical id and
     // its own local draft title (no kind:30315 published yet).
     let id_a = register_local(&store, "claude", "pk-claude-a", "sid-a", 1_000);
@@ -194,7 +241,7 @@ fn who_snapshot_uses_session_draft_title_for_sibling_sessions() {
 
 #[test]
 fn who_snapshot_ignores_relay_echo_for_known_local_agent() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1_000)
     ]));
@@ -216,7 +263,7 @@ fn who_snapshot_ignores_relay_echo_for_known_local_agent() {
 
 #[test]
 fn who_snapshot_hides_archived_channel_presence() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1),
         TestGroup::new("archived").metadata("archived", "[ARCHIVED] done", "proj", 1),
@@ -251,7 +298,7 @@ mod summary;
 fn same_host_peer_is_not_remote() {
     // A sibling agent (e.g. codex@) on the SAME laptop arrives as a peer row; it
     // must NOT be tagged remote (the bug being fixed).
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1_000)
     ]));
@@ -272,7 +319,7 @@ fn same_host_peer_is_not_remote() {
 
 #[test]
 fn remote_peer_shows_host_and_flag() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1_000)
     ]));

@@ -1,8 +1,132 @@
 use super::*;
-use crate::state::{
-    Profile, RegisterSession, RelayEvent, Session, Status, Store, TestGroup, TestGroupDelivery,
-    TestRelayDelivery,
+use crate::fabric::nip29::view::{
+    Nip29View, Nip29ViewStore, TestGroup, TestGroupDelivery, TestRelayDelivery,
 };
+use crate::state::{Profile, RegisterSession, RelayEvent, Session, Status, Store};
+use std::ops::Deref;
+use std::sync::Arc;
+
+struct TestFixture {
+    store: Store,
+    view: Nip29ViewStore,
+}
+
+impl Deref for TestFixture {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl TestFixture {
+    fn new() -> Self {
+        Self {
+            store: Store::open_memory().unwrap(),
+            view: Nip29ViewStore::default(),
+        }
+    }
+
+    fn install_test_group_delivery(&self, delivery: TestGroupDelivery) {
+        self.view.install_test_group_delivery(delivery);
+    }
+
+    fn install_test_relay_delivery(&self, delivery: TestRelayDelivery) {
+        for event_id in delivery.event_ids() {
+            self.store
+                .record_event_arrival(event_id)
+                .expect("recording test event arrival");
+        }
+        self.view.install_test_relay_delivery(delivery);
+    }
+
+    fn current_view(&self) -> Arc<Nip29View> {
+        self.view.current()
+    }
+}
+
+fn render_fabric_context(fixture: &TestFixture, input: FabricContextInput<'_>) -> Option<String> {
+    super::render_fabric_context(&fixture.store, &fixture.current_view(), input)
+}
+
+fn render_fabric_context_human(
+    fixture: &TestFixture,
+    input: FabricContextInput<'_>,
+    colors: NameColors,
+) -> anyhow::Result<Option<String>> {
+    super::render_fabric_context_human(&fixture.store, &fixture.current_view(), input, colors)
+}
+
+fn render_fabric_all_workspaces(
+    fixture: &TestFixture,
+    roots: &[String],
+    now: u64,
+    local_host: &str,
+    backend_pubkey: &str,
+) -> String {
+    super::render_fabric_all_workspaces(
+        &fixture.store,
+        &fixture.current_view(),
+        roots,
+        now,
+        local_host,
+        backend_pubkey,
+    )
+}
+
+fn capture_inputs(
+    fixture: &TestFixture,
+    input: &FabricContextInput<'_>,
+) -> anyhow::Result<ViewInputs> {
+    super::capture_inputs(&fixture.store, &fixture.current_view(), input)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_fabric_all_workspaces_human(
+    fixture: &TestFixture,
+    roots: &[String],
+    now: u64,
+    local_host: &str,
+    backend_pubkey: &str,
+    liveness: &crate::session_presence::DeliveryLiveness,
+    colors: NameColors,
+) -> anyhow::Result<String> {
+    super::render_fabric_all_workspaces_human(
+        &fixture.store,
+        &fixture.current_view(),
+        roots,
+        now,
+        local_host,
+        backend_pubkey,
+        liveness,
+        colors,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_full_session_state(
+    fixture: &TestFixture,
+    session: &Session,
+    self_slug: &str,
+    backend_pubkey: &str,
+    local_host: &str,
+    now: u64,
+    headless: bool,
+    extension_delivery_live: bool,
+    liveness: &crate::session_presence::DeliveryLiveness,
+) -> anyhow::Result<String> {
+    super::render_full_session_state(
+        &fixture.store,
+        &fixture.current_view(),
+        session,
+        self_slug,
+        backend_pubkey,
+        local_host,
+        now,
+        headless,
+        extension_delivery_live,
+        liveness,
+    )
+}
 mod agent_about;
 mod backend_traffic;
 mod channel_tree;
@@ -20,11 +144,11 @@ const SELF_PK: &str = "self-pubkey";
 const OTHER_PK: &str = "other-pubkey";
 const TASK_H: &str = "task-h";
 
-fn seed_store() -> Store {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(TestGroupDelivery::new([root_group(), task_group()]));
-    store.install_test_relay_delivery(TestRelayDelivery::new().profiles(seed_profiles()));
-    store
+fn seed_store() -> TestFixture {
+    let fixture = TestFixture::new();
+    fixture.install_test_group_delivery(TestGroupDelivery::new([root_group(), task_group()]));
+    fixture.install_test_relay_delivery(TestRelayDelivery::new().profiles(seed_profiles()));
+    fixture
 }
 
 fn seed_profiles() -> Vec<Profile> {
@@ -231,7 +355,7 @@ fn self_unhosted_fact_depends_on_admitted_transport_not_endpoint_liveness() {
 
 #[test]
 fn missing_channels_are_warned_not_rendered() {
-    let store = Store::open_memory().unwrap();
+    let store = TestFixture::new();
     store.install_test_relay_delivery(
         TestRelayDelivery::new()
             .profiles([profile(SELF_PK, "coder", "coder", "", "laptop", false)]),

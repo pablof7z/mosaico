@@ -18,13 +18,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::{missing_channel_warning, FabricContextInput};
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::Store;
 
-/// Read the store once and freeze the four canonical inputs. `now`/`cursor`
+/// Read the store and NIP-29 view once and freeze the four canonical inputs. `now`/`cursor`
 /// filtering stays out of the superset captures so the reconciler owns that
 /// decision.
 pub(crate) fn capture_inputs(
     store: &Store,
+    view: &Nip29View,
     input: &FabricContextInput<'_>,
 ) -> anyhow::Result<ViewInputs> {
     // Missing relay metadata is an explicit outer-view degraded case: retain the
@@ -32,24 +34,24 @@ pub(crate) fn capture_inputs(
     // An ancestry that does not resolve is the same degraded case as absent
     // metadata: the parent's kind:39000 has not arrived, so the scope is the
     // best root we can honestly name yet.
-    let current_workspace = store
-        .get_channel(input.scope)?
+    let current_workspace = view
+        .get_channel(input.scope)
         .and_then(|_| {
-            crate::workspace::WorkspacePathResolver::new(store)
+            crate::workspace::WorkspacePathResolver::new(store, view)
                 .root_for_channel(input.scope)
                 .ok()
         })
         .unwrap_or_else(|| input.scope.to_string());
-    let joined_channels = read::joined_channels(store, input.session)
+    let joined_channels = read::joined_channels(store, view, input.session)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    let selected_channels = read::selected_channels(store, input)
+    let selected_channels = read::selected_channels(store, view, input)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    let (hosts, workspaces) = topology::capture(store)?;
+    let (hosts, workspaces) = topology::capture(store, view)?;
     let mut warnings = input.warnings.to_vec();
     warnings.extend(
-        read::missing_channels(store, input)
+        read::missing_channels(store, view, input)
             .into_iter()
             .map(|channel| missing_channel_warning(&channel)),
     );
@@ -65,7 +67,8 @@ pub(crate) fn capture_inputs(
     let mut statuses: BTreeMap<String, Vec<StatusCap>> = BTreeMap::new();
     let mut messages: BTreeMap<String, MsgBundle> = BTreeMap::new();
     let forced_by_channel = read::group_forced(input.forced_messages, input.scope);
-    let member_index = crate::agent_count::MemberFactIndex::capture(store, input.backend_pubkey)?;
+    let member_index =
+        crate::agent_count::MemberFactIndex::capture(store, view, input.backend_pubkey)?;
 
     for h in workspaces
         .iter()
@@ -73,62 +76,67 @@ pub(crate) fn capture_inputs(
         .map(|channel| &channel.h)
     {
         // Keep relay roles in the frozen input; rendered rows do not expose them.
-        let members: BTreeMap<String, String> = match store.list_channel_members(h) {
-            Ok(rows) => {
-                if store.view().groups().group_state_available(h) {
-                    hydrated.insert(h.clone());
+        let rows = view.list_channel_members(h);
+        if view.groups().group_state_available(h) {
+            hydrated.insert(h.clone());
+        }
+        let facts = rows
+            .iter()
+            .map(|member| member_index.normalize(view, member))
+            .collect::<Vec<_>>();
+        for (member, facts) in rows.iter().zip(&facts) {
+            if facts.is_named_agent() {
+                agents.insert(member.pubkey.clone());
+                if facts.is_live() {
+                    present
+                        .entry(h.clone())
+                        .or_default()
+                        .insert(member.pubkey.clone());
                 }
-                let facts = rows
-                    .iter()
-                    .map(|member| member_index.normalize(store, member))
-                    .collect::<anyhow::Result<Vec<_>>>()?;
-                for (member, facts) in rows.iter().zip(&facts) {
-                    if facts.is_named_agent() {
-                        agents.insert(member.pubkey.clone());
-                        if facts.is_live() {
-                            present
-                                .entry(h.clone())
-                                .or_default()
-                                .insert(member.pubkey.clone());
-                        }
-                    }
-                }
-                count_facts.insert(h.clone(), facts);
-                rows.into_iter()
-                    .map(|member| (member.pubkey, member.role))
-                    .collect()
             }
-            Err(error) => {
-                tracing::debug!(channel = %h, %error, "membership snapshot unavailable");
-                BTreeMap::new()
-            }
-        };
-        let chan_statuses =
-            activity::status_caps(store, h, input.local_host, &input.liveness, &mut identities);
+        }
+        count_facts.insert(h.clone(), facts);
+        let members: BTreeMap<String, String> = rows
+            .into_iter()
+            .map(|member| (member.pubkey, member.role))
+            .collect();
+        let chan_statuses = activity::status_caps(
+            store,
+            view,
+            h,
+            input.local_host,
+            &input.liveness,
+            &mut identities,
+        );
         for pk in members.keys() {
-            read::resolve_pubkey(store, pk, input.local_host, &mut identities);
+            read::resolve_pubkey(store, view, pk, input.local_host, &mut identities);
             hosts_by_pubkey
                 .entry(pk.clone())
-                .or_insert_with(|| read::profile_host(store, pk));
+                .or_insert_with(|| read::profile_host(view, pk));
         }
         activity.insert(
             h.clone(),
-            store
-                .latest_message_at_by_pubkey(h)
-                .unwrap_or_default()
-                .into_iter()
-                .collect(),
+            view.latest_message_at_by_pubkey(h).into_iter().collect(),
         );
         roster.insert(h.clone(), members);
         statuses.insert(h.clone(), chan_statuses);
 
         if selected_channels.contains(h) {
             let forced = forced_by_channel.get(h).cloned().unwrap_or_default();
-            messages.insert(h.clone(), read::capture_messages(store, input, h, &forced));
+            messages.insert(
+                h.clone(),
+                read::capture_messages(store, view, input, h, &forced),
+            );
         }
     }
     if !input.self_pubkey.is_empty() {
-        read::resolve_pubkey(store, input.self_pubkey, input.local_host, &mut identities);
+        read::resolve_pubkey(
+            store,
+            view,
+            input.self_pubkey,
+            input.local_host,
+            &mut identities,
+        );
         if let Some(session) = input.session {
             identities
                 .agent_slugs
@@ -164,6 +172,7 @@ pub(crate) fn capture_inputs(
     let reaction_floor = input.session.map(|s| s.created_at).unwrap_or(0);
     let reaction_rows = super::reactions::capture_reaction_sources(
         store,
+        view,
         input.self_pubkey,
         reaction_floor,
         input.local_host,

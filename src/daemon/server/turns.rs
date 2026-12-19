@@ -113,8 +113,10 @@ pub(in crate::daemon::server) async fn rpc_turn_start(
     // drift. The receipt is the graph's OWN dependency trace — it replaces the
     // hand-rolled turn_start_audit and is consistent with the render by construction.
     let backend_pubkey = state.backend_pubkey();
+    let view = state.view();
     let mut turn = crate::turn_context::assemble_turn_start(
         &state.store,
+        &view,
         &rec,
         &backend_pubkey,
         &state.host(),
@@ -174,8 +176,10 @@ pub(in crate::daemon::server) async fn rpc_turn_check(
     }
     let delta_since = drive_cursor_request(state, &rec, now, rec.is_working())
         .context("applying cursor turn_check projection")?;
+    let view = state.view();
     let mut turn = crate::turn_context::assemble_turn_check(
         &state.store,
+        &view,
         &rec,
         &state.host(),
         delta_since,

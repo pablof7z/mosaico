@@ -1,48 +1,41 @@
 use super::*;
+use crate::state::Store;
 
 #[test]
 fn literal_id_selectors_are_rejected_in_every_form() {
-    let store = Store::open_memory().unwrap();
-    channels(
-        &store,
-        &[("h-root", "proj", ""), ("h-plan", "planning", "h-root")],
-    );
+    let view = view_with_channels(&[("h-root", "proj", ""), ("h-plan", "planning", "h-root")]);
     assert!(matches!(
-        resolve_absolute_channel_ref(&store, "h-plan"),
+        resolve_absolute_channel_ref(&view, "h-plan"),
         ChannelResolution::NotFound
     ));
     assert!(matches!(
-        resolve_absolute_channel_ref(&store, "@h-plan"),
+        resolve_absolute_channel_ref(&view, "@h-plan"),
         ChannelResolution::NotFound
     ));
     assert!(matches!(
-        resolve_absolute_channel_ref(&store, "@nonexistent"),
+        resolve_absolute_channel_ref(&view, "@nonexistent"),
         ChannelResolution::NotFound
     ));
     assert!(matches!(
-        resolve_absolute_channel_ref(&store, "#h-root/planning"),
+        resolve_absolute_channel_ref(&view, "#h-root/planning"),
         ChannelResolution::Unique(ref id) if id == "h-plan"
     ));
 }
 
 #[test]
 fn unnamed_internal_ancestry_cannot_be_bypassed_with_an_id_selector() {
-    let store = Store::open_memory().unwrap();
-    channels(
-        &store,
-        &[
-            ("h-root", "workspace", ""),
-            ("session-room", "session-room", "h-root"),
-            ("abcd1234", "editable", "session-room"),
-        ],
-    );
+    let view = view_with_channels(&[
+        ("h-root", "workspace", ""),
+        ("session-room", "session-room", "h-root"),
+        ("abcd1234", "editable", "session-room"),
+    ]);
 
     assert!(matches!(
-        resolve_absolute_channel_ref(&store, "#h-root/editable"),
+        resolve_absolute_channel_ref(&view, "#h-root/editable"),
         ChannelResolution::NotFound
     ));
     assert!(matches!(
-        resolve_absolute_channel_ref(&store, "@abcd"),
+        resolve_absolute_channel_ref(&view, "@abcd"),
         ChannelResolution::NotFound
     ));
 }
@@ -50,40 +43,33 @@ fn unnamed_internal_ancestry_cannot_be_bypassed_with_an_id_selector() {
 #[test]
 fn nested_sender_explicit_channel_refs_resolve_from_root_channel() {
     let store = Store::open_memory().unwrap();
-    channels(
-        &store,
-        &[
-            ("h-root", "proj", ""),
-            ("h-epic", "epic", "h-root"),
-            ("h-plan", "planning", "h-epic"),
-            ("h-leaf", "leaf", "h-plan"),
-            ("h-review", "review", "h-epic"),
-        ],
-    );
+    let view = view_with_channels(&[
+        ("h-root", "proj", ""),
+        ("h-epic", "epic", "h-root"),
+        ("h-plan", "planning", "h-epic"),
+        ("h-leaf", "leaf", "h-plan"),
+        ("h-review", "review", "h-epic"),
+    ]);
 
-    let root = root_channel(&store, "h-leaf").unwrap();
+    let root = root_channel(&store, &view, "h-leaf").unwrap();
     assert_eq!(root, "h-root");
     assert!(matches!(
-        resolve_absolute_channel_ref(&store, "#h-root/epic/review"),
+        resolve_absolute_channel_ref(&view, "#h-root/epic/review"),
         ChannelResolution::Unique(ref id) if id == "h-review"
     ));
 }
 
 #[test]
 fn describe_missing_channel_lists_the_workspace_and_sibling_workspaces() {
-    let store = Store::open_memory().unwrap();
-    channels(
-        &store,
-        &[
-            ("workspace", "workspace", ""),
-            ("h-alpha", "alpha", "workspace"),
-            ("test", "test", ""),
-            ("h-foo", "foo", "test"),
-            ("hello", "hello", ""),
-        ],
-    );
+    let view = view_with_channels(&[
+        ("workspace", "workspace", ""),
+        ("h-alpha", "alpha", "workspace"),
+        ("test", "test", ""),
+        ("h-foo", "foo", "test"),
+        ("hello", "hello", ""),
+    ]);
 
-    let message = describe_missing_channel(&store, "#workspace/test/hello");
+    let message = describe_missing_channel(&view, "#workspace/test/hello");
     assert!(message.contains("no channel matching"));
     assert!(message.contains("Channels in #workspace:"));
     assert!(message.contains("#workspace/alpha"));
@@ -94,9 +80,8 @@ fn describe_missing_channel_lists_the_workspace_and_sibling_workspaces() {
 
 #[test]
 fn describe_missing_channel_lists_known_workspaces_when_root_missing() {
-    let store = Store::open_memory().unwrap();
-    channels(&store, &[("fava", "general", "")]);
-    let message = describe_missing_channel(&store, "#nonexistent/child");
+    let view = view_with_channels(&[("fava", "general", "")]);
+    let message = describe_missing_channel(&view, "#nonexistent/child");
     assert!(message.contains("No workspace named \"nonexistent\""));
     assert!(message.contains("#fava"));
 }

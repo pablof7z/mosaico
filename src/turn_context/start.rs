@@ -5,6 +5,7 @@
 
 use super::reads::{ambient_by_joined_channel, context_instance, joined_channels, take_inbox};
 use super::TurnContext;
+use crate::fabric::nip29::view::Nip29View;
 use crate::fabric_context::{capture_inputs, inbox_seed, FabricContextInput};
 use crate::state::{Session, Store};
 use crate::util::now_secs;
@@ -24,6 +25,7 @@ use anyhow::Result;
 #[cfg(test)]
 pub(crate) fn render_turn_start_text_for_test(
     store: &std::sync::Mutex<Store>,
+    view: &Nip29View,
     rec: &Session,
     backend_pubkey: &str,
     self_host: &str,
@@ -31,6 +33,7 @@ pub(crate) fn render_turn_start_text_for_test(
 ) -> Option<String> {
     render_turn_start_text_with_extension_for_test(
         store,
+        view,
         rec,
         backend_pubkey,
         self_host,
@@ -42,6 +45,7 @@ pub(crate) fn render_turn_start_text_for_test(
 #[cfg(test)]
 pub(crate) fn render_turn_start_text_with_extension_for_test(
     store: &std::sync::Mutex<Store>,
+    view: &Nip29View,
     rec: &Session,
     backend_pubkey: &str,
     self_host: &str,
@@ -51,6 +55,7 @@ pub(crate) fn render_turn_start_text_with_extension_for_test(
     let hook_contexts = super::HookContextStates::default();
     assemble_turn_start(
         store,
+        view,
         rec,
         backend_pubkey,
         self_host,
@@ -66,6 +71,7 @@ pub(crate) fn render_turn_start_text_with_extension_for_test(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_start(
     store: &std::sync::Mutex<Store>,
+    view: &Nip29View,
     rec: &Session,
     backend_pubkey: &str,
     self_host: &str,
@@ -91,7 +97,7 @@ pub(crate) fn assemble_turn_start(
 
     let (joined, joined_read_failed) = {
         let s = store.lock().expect("store mutex poisoned");
-        joined_channels(&s, rec)
+        joined_channels(&s, view, rec)
     };
 
     if first_turn && joined.is_empty() {
@@ -103,36 +109,15 @@ pub(crate) fn assemble_turn_start(
     } else if first_turn {
         // Warn independently for every joined channel whose relay standing has
         // not materialized. No membership is privileged as a current location.
-        let missing_relay_memberships = {
-            let s = store.lock().expect("store mutex poisoned");
-            joined
-                .iter()
-                .filter_map(|(channel, _)| {
-                    let member = s
-                        .is_channel_member(channel, &self_pubkey)
-                        .unwrap_or_else(|e| {
-                            tracing::error!(
-                                channel,
-                                error = ?e,
-                                "turn_start: channel membership lookup failed"
-                            );
-                            false
-                        });
-                    let locally_managed = s
-                        .is_channel_admin(channel, backend_pubkey)
-                        .unwrap_or_else(|e| {
-                            tracing::error!(
-                                channel,
-                                error = ?e,
-                                "turn_start: channel admin lookup failed"
-                            );
-                            false
-                        });
-                    (!member && !locally_managed)
-                        .then(|| crate::channel_ref::full_channel_ref(&s, channel))
-                })
-                .collect::<Vec<_>>()
-        };
+        let missing_relay_memberships = joined
+            .iter()
+            .filter_map(|(channel, _)| {
+                let member = view.is_channel_member(channel, &self_pubkey);
+                let locally_managed = view.is_channel_admin(channel, backend_pubkey);
+                (!member && !locally_managed)
+                    .then(|| crate::channel_ref::full_channel_ref(view, channel))
+            })
+            .collect::<Vec<_>>();
         for channel_ref in missing_relay_memberships {
             warnings.push(format!(
                 "WARNING: this agent ({self_slug}) has joined {channel_ref} locally, but \
@@ -145,7 +130,7 @@ pub(crate) fn assemble_turn_start(
     if first_turn {
         let history_notices = {
             let s = store.lock().expect("store mutex poisoned");
-            match super::history::prejoin_notices(&s, rec, &joined, now) {
+            match super::history::prejoin_notices(&s, view, rec, &joined, now) {
                 Ok(notices) => notices,
                 Err(error) => {
                     tracing::error!(
@@ -199,7 +184,7 @@ pub(crate) fn assemble_turn_start(
         let s = store.lock().expect("store mutex poisoned");
         // A failed inbox claim must NOT render as an empty inbox: log loudly and
         // flag the turn so a visible marker is injected below.
-        let mentions = match take_inbox(&s, &rec.pubkey, now) {
+        let mentions = match take_inbox(&s, view, &rec.pubkey, now) {
             Ok(rows) => rows,
             Err(e) => {
                 tracing::error!(
@@ -212,7 +197,7 @@ pub(crate) fn assemble_turn_start(
             }
         };
         let (_ambient, ambient_failed) =
-            ambient_by_joined_channel(&s, &joined, ambient_since, &self_pubkey);
+            ambient_by_joined_channel(&s, view, &joined, ambient_since, &self_pubkey);
         read_failed |= ambient_failed;
         mentions
     };
@@ -233,6 +218,7 @@ pub(crate) fn assemble_turn_start(
         let headless = crate::session_host::session_is_headless(&s, rec);
         capture_inputs(
             &s,
+            view,
             &FabricContextInput {
                 session: Some(rec),
                 scope: &scope,

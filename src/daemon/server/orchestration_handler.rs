@@ -183,7 +183,8 @@ async fn resume_target(
         );
         return false;
     };
-    let work_root = match state.with_store(|store| work_root_for(store, &op.child_h)) {
+    let view = state.view();
+    let work_root = match state.with_store(|store| work_root_for(store, &view, &op.child_h)) {
         Ok(root) => root,
         Err(error) => {
             tracing::error!(child = %op.child_h, %error, "orchestration resume workspace lookup failed");
@@ -231,7 +232,8 @@ async fn spawn_target(
     target: &crate::fabric::nip29::orchestration::AddTarget,
 ) -> ClaimOutcome {
     let slug = &target.slug;
-    let work_root = match state.with_store(|s| work_root_for(s, &op.child_h)) {
+    let view = state.view();
+    let work_root = match state.with_store(|s| work_root_for(s, &view, &op.child_h)) {
         Ok(root) => root,
         Err(error) => {
             tracing::error!(child = %op.child_h, %error, "orchestration spawn workspace lookup failed");

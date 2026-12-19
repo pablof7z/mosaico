@@ -161,11 +161,6 @@ fn install_runtime(
     backend_keys: Keys,
     config: Config,
 ) {
-    state
-        .store
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .bind_nip29_view(view.clone());
     *state
         .nostr
         .write()

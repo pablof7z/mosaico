@@ -45,7 +45,8 @@ pub(super) async fn rpc_invite(
     };
 
     let channel_h = resolve_target_channel(state, &p)?;
-    let work_root = state.with_store(|s| work_root_for(s, &channel_h))?;
+    let view = state.view();
+    let work_root = state.with_store(|s| work_root_for(s, &view, &channel_h))?;
     let mut result = invite_session(state, &channel_h, &work_root, session_id).await?;
     if let Some(obj) = result.as_object_mut() {
         obj.insert("channel".into(), serde_json::json!(p.channel));
@@ -96,13 +97,11 @@ fn resolve_target_channel(state: &Arc<DaemonState>, p: &InviteParams) -> Result<
             .context("invite must run inside an agent session or channel directory")?;
     }
     absolute::require_full_path("channel", &p.channel)?;
-    match state.with_store(|s| absolute::resolve_absolute_channel_ref(s, &p.channel)) {
+    let view = state.view();
+    match absolute::resolve_absolute_channel_ref(&view, &p.channel) {
         ChannelResolution::Unique(h) => Ok(h),
         ChannelResolution::NotFound => {
-            anyhow::bail!(
-                "{}",
-                state.with_store(|s| absolute::describe_missing_channel(s, &p.channel))
-            )
+            anyhow::bail!("{}", absolute::describe_missing_channel(&view, &p.channel))
         }
     }
 }
@@ -114,8 +113,7 @@ pub(super) async fn invite_agent(
     spec: &str,
     cwd: Option<&str>,
 ) -> Result<serde_json::Value> {
-    let channel_ref =
-        state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel_h));
+    let channel_ref = crate::channel_ref::full_channel_ref(&state.view(), channel_h);
     if channel_ref.is_empty() {
         anyhow::bail!("channel metadata is incomplete; refresh channel state and try again");
     }
@@ -196,18 +194,14 @@ pub(super) async fn ensure_backend_admin(
     channel_h: &str,
     backend_pubkey: &str,
 ) -> Result<()> {
-    let channel = state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel_h));
+    let view = state.view();
+    let channel = crate::channel_ref::full_channel_ref(&view, channel_h);
     if channel.is_empty() {
         anyhow::bail!("channel metadata is incomplete; refresh channel state and try again");
     }
     let management = state.backend_keys();
     let management_pubkey = management.public_key().to_hex();
-    let parent = state.with_store(|store| {
-        store
-            .channel_parent(channel_h)
-            .ok()
-            .and_then(crate::domain::ObservedParent::into_child)
-    });
+    let parent = view.channel_parent(channel_h).into_child();
     let provider = state.provider();
     let ready = provider.ensure_channel_ready(
         crate::fabric::nip29::readiness::ChannelCtx {

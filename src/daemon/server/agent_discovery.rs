@@ -52,8 +52,9 @@ impl DaemonState {
 
     pub(crate) fn refresh_agent_catalog(&self) -> Result<bool> {
         let roots = DiscoveryRoots::installed()?;
+        let view = self.view();
         let workspaces = self.with_store(|store| -> Result<Vec<PathBuf>> {
-            let bindings = crate::workspace::WorkspacePathResolver::new(store).bindings()?;
+            let bindings = crate::workspace::WorkspacePathResolver::new(store, &view).bindings()?;
             Ok(bindings
                 .into_iter()
                 .map(|binding| PathBuf::from(binding.abs_path))

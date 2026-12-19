@@ -128,8 +128,11 @@ pub(crate) async fn run_session_in_daemon(
     if let Some(session) = load_session("startup-status") {
         let now = now_secs();
         let ext_live = extension_delivery_live(&session);
+        let view = provider.current_view();
         let projection = st!(|s: &Store| {
-            crate::session_presence::publication_with_extension(s, &session, ext_live, &liveness)
+            crate::session_presence::publication_with_extension(
+                s, &view, &session, ext_live, &liveness,
+            )
         });
         drive_status!("session_started", |r| {
             r.open(

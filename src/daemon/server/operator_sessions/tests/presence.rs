@@ -2,9 +2,9 @@ use super::*;
 
 #[test]
 fn projection_uses_lifecycle_transition_time_instead_of_lease_times() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-        crate::state::TestGroup::new("root").metadata("root", "", "", 1),
+    let store = OpFixture::new();
+    store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("root").metadata("root", "", "", 1),
     ]));
     let pubkey = Keys::generate().public_key().to_hex();
     store
@@ -34,7 +34,9 @@ fn projection_uses_lifecycle_transition_time_instead_of_lease_times() {
     };
     status.last_seen = 100;
     status.updated_at = 100;
-    store.install_test_relay_delivery(crate::state::TestRelayDelivery::new().statuses([status]));
+    store.install_test_relay_delivery(
+        crate::fabric::nip29::view::TestRelayDelivery::new().statuses([status]),
+    );
     let rows = project_sessions(&store, "laptop", &HashMap::new()).unwrap();
     assert_eq!(rows[0]["state"], "suspended");
     assert_eq!(rows[0]["state_since"], 10);
@@ -42,9 +44,9 @@ fn projection_uses_lifecycle_transition_time_instead_of_lease_times() {
 
 #[test]
 fn native_failure_is_separate_from_canonical_presence() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-        crate::state::TestGroup::new("root").metadata("root", "", "", 1),
+    let store = OpFixture::new();
+    store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("root").metadata("root", "", "", 1),
     ]));
     let pubkey = Keys::generate().public_key().to_hex();
     let generation = store
@@ -93,9 +95,9 @@ fn native_failure_is_separate_from_canonical_presence() {
 
 #[test]
 fn running_only_filter_excludes_stopped_sessions_and_keeps_live_ones() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-        crate::state::TestGroup::new("root").metadata("mosaico", "", "", 1),
+    let store = OpFixture::new();
+    store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("root").metadata("mosaico", "", "", 1),
     ]));
     let live_pk = nostr::key::Keys::generate().public_key().to_hex();
     let stopped_pk = nostr::key::Keys::generate().public_key().to_hex();
@@ -136,9 +138,9 @@ fn running_only_filter_excludes_stopped_sessions_and_keeps_live_ones() {
 
 #[test]
 fn bulk_aux_projection_matches_large_history_fields() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-        crate::state::TestGroup::new("root").metadata("mosaico", "", "", 1),
+    let store = OpFixture::new();
+    store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("root").metadata("mosaico", "", "", 1),
     ]));
     store.upsert_workspace("root", "/repo/mosaico", 1).unwrap();
     let mut resumable_pk = String::new();

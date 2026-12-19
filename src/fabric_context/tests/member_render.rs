@@ -1,13 +1,13 @@
 //! Typed `<members>` rendering from the full roster.
 
 use crate::console_style::NameColors;
-use crate::fabric_context::{
-    assemble, capture_inputs, render_fabric_context, render_fabric_context_human, render_view_text,
-};
-use crate::state::{RegisterSession, Status, Store, TestGroup, TestGroupDelivery};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery};
+use crate::fabric_context::{assemble, render_view_text};
+use crate::state::{RegisterSession, Status};
 
 use super::{
-    idle_status, input, profile, pubkeys, seed_profiles, seed_store, session, session_record,
+    capture_inputs, idle_status, input, profile, pubkeys, render_fabric_context,
+    render_fabric_context_human, seed_profiles, seed_store, session, session_record, TestFixture,
     TestRelayDelivery, OTHER_PK, SELF_PK,
 };
 mod lifecycle;
@@ -169,7 +169,7 @@ fn agent_render_includes_workspace_and_members() {
 
 #[test]
 fn same_named_channels_under_different_workspaces_show_workspace_context() {
-    let store = Store::open_memory().unwrap();
+    let store = TestFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("test1").metadata("test1", "", "", 1),
         TestGroup::new("test2").metadata("test2", "", "", 1),

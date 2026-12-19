@@ -204,11 +204,7 @@ async fn repair_one(state: &Arc<DaemonState>, session: &Session, channel: &str) 
         );
         return true;
     }
-    let relay_parent = state.with_store(|store| {
-        store
-            .channel_parent(channel)
-            .unwrap_or(crate::domain::ObservedParent::Unknown)
-    });
+    let relay_parent = state.view().channel_parent(channel);
     let parent = crate::fabric::nip29::readiness::effective_parent_hint(
         relay_parent,
         (!session.readiness_parent.is_empty()).then_some(session.readiness_parent.as_str()),

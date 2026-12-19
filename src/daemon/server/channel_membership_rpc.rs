@@ -33,13 +33,11 @@ pub(in crate::daemon::server) fn resolve_target_channel(
     reference: &str,
 ) -> Result<String> {
     let reference = require_full_path(reference)?;
-    match state.with_store(|s| absolute::resolve_absolute_channel_ref(s, reference)) {
+    let view = state.view();
+    match absolute::resolve_absolute_channel_ref(&view, reference) {
         super::ChannelResolution::Unique(h) => Ok(h),
         super::ChannelResolution::NotFound => {
-            anyhow::bail!(
-                "{}",
-                state.with_store(|s| absolute::describe_missing_channel(s, reference))
-            )
+            anyhow::bail!("{}", absolute::describe_missing_channel(&view, reference))
         }
     }
 }
@@ -49,21 +47,12 @@ pub(in crate::daemon::server) async fn ensure_joinable(
     rec: &crate::state::Session,
     channel_h: &str,
 ) -> Result<()> {
-    let channel_ref = state
-        .with_store(|store| super::channel_resolve::channel_reference_for(store, channel_h))?;
+    let view = state.view();
+    let channel_ref = state.with_store(|store| {
+        super::channel_resolve::channel_reference_for(store, &view, channel_h)
+    })?;
     let _lane = state.standing_sync.lock().await;
-    let is_member = state.with_store(|s| match s.is_channel_member(channel_h, &rec.pubkey) {
-        Ok(present) => present,
-        Err(e) => {
-            tracing::error!(
-                channel = channel_h,
-                pubkey = %rec.pubkey,
-                error = %e,
-                "ensure_joinable: is_channel_member probe failed — treating as not a member"
-            );
-            false
-        }
-    });
+    let is_member = state.view().is_channel_member(channel_h, &rec.pubkey);
     if !is_member {
         // Auto-add the agent via the management key — joining should be
         // transparent; an agent targeting a channel it isn't yet a member of
@@ -107,15 +96,17 @@ pub(in crate::daemon::server) async fn rpc_channel_join(
         state.with_store(|store| store.has_session_route(&rec.pubkey, &channel))?;
     ensure_joinable(state, &rec, &channel).await?;
     sync_subscriptions(state).await?;
+    let view = state.view();
     let history_notice = if already_joined {
         None
     } else {
         state.with_store(|store| {
-            crate::turn_context::history::prejoin_notice(store, &rec, &channel, now_secs())
+            crate::turn_context::history::prejoin_notice(store, &view, &rec, &channel, now_secs())
         })?
     };
-    let channel =
-        state.with_store(|store| super::channel_resolve::channel_reference_for(store, &channel))?;
+    let channel = state.with_store(|store| {
+        super::channel_resolve::channel_reference_for(store, &view, &channel)
+    })?;
     Ok(serde_json::json!({
         "channel": channel,
         "history_notice": history_notice,
@@ -133,8 +124,10 @@ pub(in crate::daemon::server) async fn rpc_channel_leave(
     let p: P = serde::Deserialize::deserialize(params).context("channel_leave params")?;
     let rec = resolve_caller(state, params, "channel leave")?;
     let channel = resolve_target_channel(state, &p.channel)?;
-    let channel_ref =
-        state.with_store(|store| super::channel_resolve::channel_reference_for(store, &channel))?;
+    let view = state.view();
+    let channel_ref = state.with_store(|store| {
+        super::channel_resolve::channel_reference_for(store, &view, &channel)
+    })?;
     // Phase one: drop the route but keep the relay-confirmed standing. From
     // here every presence reconcile excludes the channel. The pair is the
     // durable "relay removal is due" state, which standing repair completes
@@ -242,17 +235,15 @@ mod leave_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{TestGroup, TestGroupDelivery};
+    use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery};
 
     #[tokio::test]
     async fn joining_a_missing_channel_never_creates_it() {
         let state = DaemonState::new_for_test().await;
-        state.with_store(|store| {
-            store.install_test_group_delivery(TestGroupDelivery::new([
-                TestGroup::new("root-h").metadata("project", "", "", 1)
-            ]))
-        });
-        let before = state.with_store(|store| store.list_channels().unwrap());
+        state.install_test_group_delivery(TestGroupDelivery::new([
+            TestGroup::new("root-h").metadata("project", "", "", 1)
+        ]));
+        let before = state.view().list_channels();
 
         let error = match resolve_target_channel(&state, "#project/does-not-exist") {
             Ok(_) => panic!("a missing channel must not resolve"),
@@ -260,7 +251,7 @@ mod tests {
         };
 
         assert!(error.contains("#project/does-not-exist"), "{error}");
-        let after = state.with_store(|store| store.list_channels().unwrap());
+        let after = state.view().list_channels();
         assert_eq!(after, before, "join resolution must be existing-only");
     }
 }

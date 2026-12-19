@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::{AgentCap, ChannelCap, HostCap, SummaryCap};
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::{Profile, Store};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -13,10 +14,13 @@ pub(in crate::fabric_context) struct WorkspaceCap {
     pub(in crate::fabric_context) channels: Vec<ChannelCap>,
 }
 
-pub(super) fn capture(store: &Store) -> anyhow::Result<(Vec<HostCap>, Vec<WorkspaceCap>)> {
-    let latest_message_at = store.latest_message_at_by_channel()?;
-    let channels = store
-        .list_channels()?
+pub(super) fn capture(
+    store: &Store,
+    view: &Nip29View,
+) -> anyhow::Result<(Vec<HostCap>, Vec<WorkspaceCap>)> {
+    let latest_message_at = view.latest_message_at_by_channel();
+    let channels = view
+        .list_channels()
         .into_iter()
         .filter(|channel| !channel.is_archived())
         .collect::<Vec<_>>();
@@ -39,7 +43,7 @@ pub(super) fn capture(store: &Store) -> anyhow::Result<(Vec<HostCap>, Vec<Worksp
         // child but not of its parent, so the parent's kind:39000 never lands —
         // and it must not take the whole topology down with it. Skip the one
         // channel; it appears once its ancestry resolves.
-        let root = match crate::workspace::WorkspacePathResolver::new(store)
+        let root = match crate::workspace::WorkspacePathResolver::new(store, view)
             .root_for_channel(&channel.channel_h)
         {
             Ok(root) => root,
@@ -53,7 +57,7 @@ pub(super) fn capture(store: &Store) -> anyhow::Result<(Vec<HostCap>, Vec<Worksp
                 continue;
             }
         };
-        let reference = crate::channel_ref::full_channel_ref(store, &channel.channel_h);
+        let reference = crate::channel_ref::full_channel_ref(view, &channel.channel_h);
         if reference.is_empty() {
             tracing::debug!(
                 channel = %channel.channel_h,
@@ -73,8 +77,8 @@ pub(super) fn capture(store: &Store) -> anyhow::Result<(Vec<HostCap>, Vec<Worksp
         rows.sort_by(|left, right| left.reference.cmp(&right.reference));
     }
 
-    let profiles = store.list_backend_profiles()?;
-    let workspace_hosts = workspace_hosts(store, &roots, &profiles);
+    let profiles = view.list_backend_profiles();
+    let workspace_hosts = workspace_hosts(view, &roots, &profiles);
     let workspaces = roots
         .into_iter()
         .map(|root| {
@@ -95,7 +99,7 @@ pub(super) fn capture(store: &Store) -> anyhow::Result<(Vec<HostCap>, Vec<Worksp
                     .collect(),
                 updated_at: profiles
                     .iter()
-                    .filter(|profile| profile_qualifies(store, &root, profile))
+                    .filter(|profile| profile_qualifies(view, &root, profile))
                     .map(|profile| profile.updated_at)
                     .max()
                     .unwrap_or_default(),
@@ -108,7 +112,7 @@ pub(super) fn capture(store: &Store) -> anyhow::Result<(Vec<HostCap>, Vec<Worksp
 }
 
 fn workspace_hosts(
-    store: &Store,
+    view: &Nip29View,
     roots: &BTreeSet<String>,
     profiles: &[Profile],
 ) -> BTreeMap<String, BTreeSet<String>> {
@@ -117,7 +121,7 @@ fn workspace_hosts(
         .map(|root| {
             let hosts = profiles
                 .iter()
-                .filter(|profile| profile_qualifies(store, root, profile))
+                .filter(|profile| profile_qualifies(view, root, profile))
                 .map(|profile| profile.host.clone())
                 .collect();
             (root.clone(), hosts)
@@ -125,12 +129,10 @@ fn workspace_hosts(
         .collect()
 }
 
-fn profile_qualifies(store: &Store, root: &str, profile: &Profile) -> bool {
+fn profile_qualifies(view: &Nip29View, root: &str, profile: &Profile) -> bool {
     !profile.host.is_empty()
         && profile.workspaces.iter().any(|workspace| workspace == root)
-        && store
-            .is_channel_admin(root, &profile.pubkey)
-            .unwrap_or(false)
+        && view.is_channel_admin(root, &profile.pubkey)
 }
 
 fn host_caps(

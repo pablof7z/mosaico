@@ -94,6 +94,7 @@ fn idle_eviction_and_exact_resume_reopen_presence_under_the_new_generation() {
         transport: "pty".into(),
         endpoint_provenance: "launch".into(),
     };
+    let view = crate::fabric::nip29::view::Nip29View::default();
     let snapshot = |session: &crate::state::Session| PresenceSnapshot {
         host: "test-host".into(),
         workspace: session.work_root.clone(),
@@ -102,6 +103,7 @@ fn idle_eviction_and_exact_resume_reopen_presence_under_the_new_generation() {
         dispatch_event: None,
         projection: crate::session_presence::publication_with_extension(
             &store,
+            &view,
             session,
             false,
             &Default::default(),
@@ -141,6 +143,7 @@ fn idle_eviction_and_exact_resume_reopen_presence_under_the_new_generation() {
         .unwrap();
     let expected = crate::session_presence::publication_with_extension(
         &store,
+        &view,
         &resumed,
         false,
         &Default::default(),
@@ -151,6 +154,7 @@ fn idle_eviction_and_exact_resume_reopen_presence_under_the_new_generation() {
         second,
         crate::session_presence::publication_with_extension(
             &store,
+            &view,
             &resumed,
             false,
             &Default::default(),

@@ -20,12 +20,12 @@ fn fully_qualified_channels_use_leading_hash_paths() {
 }
 
 fn caller_session(state: &Arc<DaemonState>, channels: &[&str]) -> crate::state::Session {
+    state.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new(
+        channels.iter().map(|channel| {
+            crate::fabric::nip29::view::TestGroup::new(channel).metadata(channel, "", "", 1)
+        }),
+    ));
     state.with_store(|s| {
-        s.install_test_group_delivery(crate::state::TestGroupDelivery::new(
-            channels
-                .iter()
-                .map(|channel| crate::state::TestGroup::new(channel).metadata(channel, "", "", 1)),
-        ));
         s.reserve_hook_session_for_test(&RegisterSession {
             pubkey: "caller-pubkey".to_string(),
             observed_harness: "codex".to_string(),

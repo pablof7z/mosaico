@@ -25,23 +25,13 @@ impl Store {
             }
         };
         schema::initialize(&mut conn)?;
-        Ok(Self {
-            conn,
-            nip29_view: None,
-            #[cfg(test)]
-            test_snapshots: Default::default(),
-        })
+        Ok(Self { conn })
     }
 
     pub fn open_memory() -> Result<Self> {
         let mut conn = Connection::open_in_memory()?;
         schema::initialize(&mut conn)?;
-        Ok(Self {
-            conn,
-            nip29_view: None,
-            #[cfg(test)]
-            test_snapshots: Default::default(),
-        })
+        Ok(Self { conn })
     }
 
     /// `PRAGMA integrity_check` → "ok" on a healthy db, else the first problem

@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{EvCap, MsgBundle, SelfCap};
+use crate::fabric::nip29::view::Nip29View;
 use crate::fabric_context::messages::{is_backend_traffic, mentions_pubkey, p_tag_pubkeys};
 pub(super) use crate::fabric_context::refs::profile_host;
 use crate::fabric_context::refs::pubkey_ref;
@@ -45,10 +46,14 @@ pub(super) fn self_cap(store: &Store, s: &Session, input: &FabricContextInput<'_
     }
 }
 
-pub(super) fn joined_channels(store: &Store, session: Option<&Session>) -> Vec<String> {
+pub(super) fn joined_channels(
+    store: &Store,
+    view: &Nip29View,
+    session: Option<&Session>,
+) -> Vec<String> {
     session_channels(store, session)
         .into_iter()
-        .filter(|channel| matches!(channel_readiness(store, channel), ChannelReadiness::Ready))
+        .filter(|channel| matches!(channel_readiness(view, channel), ChannelReadiness::Ready))
         .collect()
 }
 
@@ -70,8 +75,12 @@ fn session_channels(store: &Store, session: Option<&Session>) -> Vec<String> {
 
 /// The ordered, deduped, archived-pruned channel set: joined channels plus
 /// forced-message channels, minus archived channels.
-pub(super) fn selected_channels(store: &Store, input: &FabricContextInput<'_>) -> Vec<String> {
-    let mut channels = joined_channels(store, input.session);
+pub(super) fn selected_channels(
+    store: &Store,
+    view: &Nip29View,
+    input: &FabricContextInput<'_>,
+) -> Vec<String> {
+    let mut channels = joined_channels(store, view, input.session);
     if input.session.is_none() && !input.scope.is_empty() {
         channels.push(input.scope.to_string());
     }
@@ -89,11 +98,15 @@ pub(super) fn selected_channels(store: &Store, input: &FabricContextInput<'_>) -
     }
     channels.sort();
     channels.dedup();
-    channels.retain(|channel| matches!(channel_readiness(store, channel), ChannelReadiness::Ready));
+    channels.retain(|channel| matches!(channel_readiness(view, channel), ChannelReadiness::Ready));
     channels
 }
 
-pub(super) fn missing_channels(store: &Store, input: &FabricContextInput<'_>) -> Vec<String> {
+pub(super) fn missing_channels(
+    store: &Store,
+    view: &Nip29View,
+    input: &FabricContextInput<'_>,
+) -> Vec<String> {
     let mut channels = session_channels(store, input.session);
     if !input.scope.is_empty() && !channels.iter().any(|channel| channel == input.scope) {
         channels.push(input.scope.to_string());
@@ -108,7 +121,7 @@ pub(super) fn missing_channels(store: &Store, input: &FabricContextInput<'_>) ->
     channels.dedup();
     channels
         .into_iter()
-        .filter(|channel| matches!(channel_readiness(store, channel), ChannelReadiness::Missing))
+        .filter(|channel| matches!(channel_readiness(view, channel), ChannelReadiness::Missing))
         .collect()
 }
 
@@ -132,6 +145,7 @@ pub(super) fn group_forced(
 
 pub(super) fn capture_messages(
     store: &Store,
+    view: &Nip29View,
     input: &FabricContextInput<'_>,
     channel: &str,
     forced: &[FabricMessageSeed],
@@ -146,9 +160,8 @@ pub(super) fn capture_messages(
         .into_iter()
         .map(|row| row.event_id)
         .collect();
-    let events = store
+    let events = view
         .chat_for_channel(channel, 0, CHAT_CAPTURE_CAP)
-        .unwrap_or_default()
         .into_iter()
         .filter(|e| e.kind == crate::fabric::nip29::wire::KIND_CHAT as u32)
         .filter(|e| e.pubkey != input.self_pubkey)
@@ -160,14 +173,16 @@ pub(super) fn capture_messages(
             })
         })
         .filter(|e| !injected.contains(&e.id))
-        .filter(|e| !is_backend_traffic(store, input.backend_pubkey, &e.pubkey, &e.tags_json))
+        .filter(|e| !is_backend_traffic(view, input.backend_pubkey, &e.pubkey, &e.tags_json))
         .filter_map(|ev| {
-            let channel_ref = crate::channel_ref::full_channel_ref(store, &ev.channel_h);
+            let channel_ref = crate::channel_ref::full_channel_ref(view, &ev.channel_h);
             if channel_ref.is_empty() {
                 return None;
             }
-            let resolved_body = crate::profile::rewrite_body_mentions(store, &ev.content);
-            let stored = store.get_message(&ev.id).ok().flatten();
+            let resolved_body = crate::profile::rewrite_body_mentions(view, &ev.content);
+            let stored = view
+                .get_message(&ev.id)
+                .and_then(|message| store.with_local_attachment(message).ok());
             let attachment_dir = stored
                 .as_ref()
                 .map(|message| message.attachment_dir.clone())
@@ -184,15 +199,15 @@ pub(super) fn capture_messages(
             Some(EvCap {
                 id: ev.id.clone(),
                 channel_ref,
-                from_ref: pubkey_ref(store, &ev.pubkey, input.local_host),
-                recipient_refs: p_tag_refs(store, &ev.tags_json, input.local_host),
+                from_ref: pubkey_ref(store, view, &ev.pubkey, input.local_host),
+                recipient_refs: p_tag_refs(store, view, &ev.tags_json, input.local_host),
                 created_at: ev.created_at,
                 body: resolved_body,
                 attachment_dir,
                 mentions_self: mentions_pubkey(&ev.tags_json, input.self_pubkey),
                 forced_mention: false,
                 needs_reply_nudge: reply_nudge_for_message(
-                    store,
+                    view,
                     input.self_pubkey,
                     &ev.channel_h,
                     &ev.id,
@@ -207,11 +222,11 @@ pub(super) fn capture_messages(
     let forced = forced
         .iter()
         .filter_map(|row| {
-            let channel_ref = crate::channel_ref::full_channel_ref(store, channel);
+            let channel_ref = crate::channel_ref::full_channel_ref(view, channel);
             if channel_ref.is_empty() {
                 return None;
             }
-            let stored = store.get_message(&row.id).ok().flatten();
+            let stored = view.get_message(&row.id);
             let questions = stored
                 .as_ref()
                 .map(|message| message.questions.clone())
@@ -224,15 +239,15 @@ pub(super) fn capture_messages(
             Some(EvCap {
                 id: row.id.clone(),
                 channel_ref,
-                from_ref: pubkey_ref(store, &row.from_pubkey, input.local_host),
-                recipient_refs: forced_recipient_refs(store, input, row.mention),
+                from_ref: pubkey_ref(store, view, &row.from_pubkey, input.local_host),
+                recipient_refs: forced_recipient_refs(store, view, input, row.mention),
                 created_at: row.created_at,
                 body: row.body.clone(),
                 attachment_dir: row.attachment_dir.clone(),
                 mentions_self: false,
                 forced_mention: row.mention,
                 needs_reply_nudge: reply_nudge_for_message(
-                    store,
+                    view,
                     input.self_pubkey,
                     &row.channel,
                     &row.id,
@@ -247,26 +262,28 @@ pub(super) fn capture_messages(
     MsgBundle { events, forced }
 }
 
-fn p_tag_refs(store: &Store, tags_json: &str, local_host: &str) -> Vec<String> {
+fn p_tag_refs(store: &Store, view: &Nip29View, tags_json: &str, local_host: &str) -> Vec<String> {
     p_tag_pubkeys(tags_json)
         .into_iter()
-        .map(|pk| pubkey_ref(store, &pk, local_host))
+        .map(|pk| pubkey_ref(store, view, &pk, local_host))
         .collect()
 }
 
 fn forced_recipient_refs(
     store: &Store,
+    view: &Nip29View,
     input: &FabricContextInput<'_>,
     mention: bool,
 ) -> Vec<String> {
     if !mention || input.self_pubkey.is_empty() {
         return Vec::new();
     }
-    vec![pubkey_ref(store, input.self_pubkey, input.local_host)]
+    vec![pubkey_ref(store, view, input.self_pubkey, input.local_host)]
 }
 
 pub(super) fn resolve_pubkey(
     store: &Store,
+    view: &Nip29View,
     pubkey: &str,
     local_host: &str,
     identities: &mut IdentityCaps,
@@ -274,10 +291,11 @@ pub(super) fn resolve_pubkey(
     if identities.refs.contains_key(pubkey) {
         return;
     }
-    identities
-        .refs
-        .insert(pubkey.to_string(), pubkey_ref(store, pubkey, local_host));
-    if let Some(profile) = store.get_profile(pubkey).ok().flatten() {
+    identities.refs.insert(
+        pubkey.to_string(),
+        pubkey_ref(store, view, pubkey, local_host),
+    );
+    if let Some(profile) = view.get_profile(pubkey) {
         identities.known_profiles.insert(pubkey.to_string());
         if !profile.slug.trim().is_empty() {
             identities.has_handle.insert(pubkey.to_string());
@@ -293,16 +311,16 @@ pub(super) fn resolve_pubkey(
     }
 }
 
-fn channel_readiness(store: &Store, channel: &str) -> ChannelReadiness {
-    match store.get_channel(channel) {
-        Ok(Some(ch)) if !ch.is_archived() => ChannelReadiness::Ready,
-        Ok(Some(_)) => ChannelReadiness::Archived,
-        _ => ChannelReadiness::Missing,
+fn channel_readiness(view: &Nip29View, channel: &str) -> ChannelReadiness {
+    match view.get_channel(channel) {
+        Some(ch) if !ch.is_archived() => ChannelReadiness::Ready,
+        Some(_) => ChannelReadiness::Archived,
+        None => ChannelReadiness::Missing,
     }
 }
 
 fn reply_nudge_for_message(
-    store: &Store,
+    view: &Nip29View,
     self_pubkey: &str,
     channel_h: &str,
     message_id: &str,
@@ -312,7 +330,5 @@ fn reply_nudge_for_message(
     if !mention || self_pubkey.is_empty() {
         return false;
     }
-    store
-        .should_render_reply_nudge(channel_h, message_id, self_pubkey, created_at)
-        .unwrap_or(true)
+    view.should_render_reply_nudge(channel_h, message_id, self_pubkey, created_at)
 }

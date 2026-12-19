@@ -10,6 +10,22 @@ pub enum ConfirmedAdmissionCommit {
 }
 
 impl Store {
+    pub(crate) fn joined_event_sequence(
+        &self,
+        pubkey: &str,
+        channel_h: &str,
+    ) -> Result<Option<u64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT joined_event_seq FROM session_channels
+                 WHERE pubkey=?1 AND channel_h=?2",
+                params![pubkey, channel_h],
+                |row| row.get::<_, u64>(0),
+            )
+            .optional()?)
+    }
+
     pub fn commit_confirmed_session_admission(
         &self,
         pubkey: &str,

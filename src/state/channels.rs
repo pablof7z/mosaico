@@ -1,42 +1,10 @@
-//! NIP-29 group metadata read through the daemon's live Nostr runtime view.
+//! Local SQLite channel resolution intents and cleanup.
 //!
-//! A channel and a channel are one abstraction; `parent` is the only distinction
-//! (`""` = top-level root channel, set = session/task channel).
+//! Relay-owned channel metadata lives in `Nip29View`, never in `Store`.
 
 use super::*;
 
-pub const CHANNEL_ABOUT_MAX_CHARS: usize = 80;
-pub const ARCHIVED_CHANNEL_ABOUT_PREFIX: &str = "[ARCHIVED]";
-
-pub fn is_archived_channel_about(about: &str) -> bool {
-    about.starts_with(ARCHIVED_CHANNEL_ABOUT_PREFIX)
-}
-
-pub fn archived_channel_about(about: &str) -> String {
-    let archived = if is_archived_channel_about(about) {
-        about.to_string()
-    } else if about.trim().is_empty() {
-        ARCHIVED_CHANNEL_ABOUT_PREFIX.to_string()
-    } else {
-        format!("{ARCHIVED_CHANNEL_ABOUT_PREFIX} {about}")
-    };
-    archived.chars().take(CHANNEL_ABOUT_MAX_CHARS).collect()
-}
-
-impl Channel {
-    pub fn is_archived(&self) -> bool {
-        is_archived_channel_about(&self.about)
-    }
-}
-
 impl Store {
-    /// The opaque `channel_h` for a named child within `parent`. Named siblings
-    /// are unique; root and unnamed channels deliberately do not share this
-    /// namespace. `None` when no channel by that name exists under `parent`.
-    pub fn channel_id_for_name(&self, parent: &str, name: &str) -> Result<Option<String>> {
-        Ok(self.view().groups().channel_id_for_name(parent, name))
-    }
-
     /// A local reservation for a channel name whose relay-authored kind:39000 has
     /// not reached the current NIP-29 view yet. This is not channel truth; it prevents two immediate
     /// session-start hooks for the same `(parent, name)` from minting two ids while
@@ -82,34 +50,6 @@ impl Store {
         )?;
         self.channel_resolution_intent(parent, name)?
             .ok_or_else(|| anyhow::anyhow!("failed to reserve channel resolution intent"))
-    }
-
-    /// Fetch one channel's metadata.
-    pub fn get_channel(&self, channel_h: &str) -> Result<Option<Channel>> {
-        Ok(self.view().groups().get_channel(channel_h))
-    }
-
-    /// All known channels, ordered by channel id.
-    pub fn list_channels(&self) -> Result<Vec<Channel>> {
-        Ok(self.view().groups().list_channels())
-    }
-
-    pub fn is_archived_channel(&self, channel_h: &str) -> Result<bool> {
-        Ok(self
-            .get_channel(channel_h)?
-            .map(|channel| channel.is_archived())
-            .unwrap_or(false))
-    }
-
-    /// Root channels as read-model rows, ordered by stable channel id.
-    pub fn list_root_channels(&self) -> Result<Vec<Channel>> {
-        Ok(self.view().groups().list_root_channels())
-    }
-
-    /// Relay-observed parent relationship for a channel: unknown, observed
-    /// root, or observed child of a parent h-tag.
-    pub fn channel_parent(&self, channel_h: &str) -> Result<crate::domain::ObservedParent> {
-        Ok(self.view().groups().channel_parent(channel_h))
     }
 
     /// Drop host-local bindings for a channel after a confirmed kind:9008 delete.

@@ -2,7 +2,8 @@
 
 use super::channel_membership_rpc::resolve_caller;
 use super::*;
-use crate::state::{MessageSearchQuery, MESSAGE_SEARCH_MAX_LIMIT};
+use crate::fabric::nip29::view::Nip29View;
+use crate::message_search::{search_messages, MessageSearchQuery, MESSAGE_SEARCH_MAX_LIMIT};
 use std::collections::HashMap;
 
 #[derive(Clone)]
@@ -28,9 +29,11 @@ pub(super) async fn rpc(
     let rec = resolve_caller(state, params, "my session overview")?;
     let extension_live = super::session_delivery::extension_delivery_live(state, &rec);
     let now = crate::util::now_secs();
+    let view = state.view();
     let (presence, channels, interactions) = state.with_store(|store| {
         let presence = crate::session_presence::publication_with_extension(
             store,
+            &view,
             &rec,
             extension_live,
             state.rpc_registry(),
@@ -39,14 +42,12 @@ pub(super) async fn rpc(
         let mut channels = channel_ids
             .iter()
             .filter_map(|channel_h| {
-                let path = crate::channel_ref::full_channel_ref(store, channel_h);
+                let path = crate::channel_ref::full_channel_ref(&view, channel_h);
                 (!path.is_empty()).then(|| ChannelCard {
                     channel_h: channel_h.clone(),
                     path,
-                    about: store
+                    about: view
                         .get_channel(channel_h)
-                        .ok()
-                        .flatten()
                         .map(|channel| channel.about)
                         .unwrap_or_default(),
                 })
@@ -57,7 +58,8 @@ pub(super) async fn rpc(
             .iter()
             .map(|channel| (channel.channel_h.clone(), channel.path.clone()))
             .collect::<HashMap<_, _>>();
-        let interactions = latest_interactions(store, &rec.pubkey, &channel_ids, &channel_paths)?;
+        let interactions =
+            latest_interactions(&view, store, &rec.pubkey, &channel_ids, &channel_paths)?;
         Ok::<_, anyhow::Error>((presence, channels, interactions))
     })?;
 
@@ -66,8 +68,9 @@ pub(super) async fn rpc(
         .map(|interaction| interaction.pubkey.clone())
         .collect::<Vec<_>>();
     let provider = state.fabric_provider();
-    let names = crate::profile::resolve_names(&state.store, &provider, &peer_pubkeys).await;
-    let self_name = match crate::profile::resolve_name(&state.store, &provider, &rec.pubkey).await {
+    let view_store = state.nip29_view();
+    let names = crate::profile::resolve_names(&view_store, &provider, &peer_pubkeys).await;
+    let self_name = match crate::profile::resolve_name(&view_store, &provider, &rec.pubkey).await {
         Some(name) => name,
         None => state.session_instance(&rec)?.display_slug(),
     };
@@ -99,22 +102,27 @@ pub(super) async fn rpc(
 }
 
 fn latest_interactions(
+    view: &Nip29View,
     store: &Store,
     self_pubkey: &str,
     channel_ids: &[String],
     channel_paths: &HashMap<String, String>,
 ) -> Result<Vec<Interaction>> {
     let mut latest = HashMap::<(String, String), Interaction>::new();
-    let outgoing = store.search_messages(&MessageSearchQuery {
-        channels: channel_ids.to_vec(),
-        from_pubkeys: vec![self_pubkey.to_string()],
-        limit: MESSAGE_SEARCH_MAX_LIMIT,
-        ..Default::default()
-    })?;
+    let outgoing = search_messages(
+        view,
+        store,
+        &MessageSearchQuery {
+            channels: channel_ids.to_vec(),
+            from_pubkeys: vec![self_pubkey.to_string()],
+            limit: MESSAGE_SEARCH_MAX_LIMIT,
+            ..Default::default()
+        },
+    )?;
     for hit in outgoing.hits {
         for recipient in hit.recipients {
             record_interaction(
-                store,
+                view,
                 self_pubkey,
                 &recipient.recipient_pubkey,
                 &hit.message,
@@ -123,15 +131,19 @@ fn latest_interactions(
             );
         }
     }
-    let incoming = store.search_messages(&MessageSearchQuery {
-        channels: channel_ids.to_vec(),
-        to_pubkeys: vec![self_pubkey.to_string()],
-        limit: MESSAGE_SEARCH_MAX_LIMIT,
-        ..Default::default()
-    })?;
+    let incoming = search_messages(
+        view,
+        store,
+        &MessageSearchQuery {
+            channels: channel_ids.to_vec(),
+            to_pubkeys: vec![self_pubkey.to_string()],
+            limit: MESSAGE_SEARCH_MAX_LIMIT,
+            ..Default::default()
+        },
+    )?;
     for hit in incoming.hits {
         record_interaction(
-            store,
+            view,
             self_pubkey,
             &hit.message.author_pubkey,
             &hit.message,
@@ -150,7 +162,7 @@ fn latest_interactions(
 }
 
 fn record_interaction(
-    store: &Store,
+    view: &Nip29View,
     self_pubkey: &str,
     pubkey: &str,
     message: &crate::state::Message,
@@ -158,13 +170,9 @@ fn record_interaction(
     latest: &mut HashMap<(String, String), Interaction>,
 ) {
     let is_agent = pubkey != self_pubkey
-        && store
-            .get_profile(pubkey)
-            .ok()
-            .flatten()
-            .is_some_and(|profile| {
-                !profile.kind.is_backend() && !profile.agent_slug.trim().is_empty()
-            });
+        && view.get_profile(pubkey).is_some_and(|profile| {
+            !profile.kind.is_backend() && !profile.agent_slug.trim().is_empty()
+        });
     let Some(channel) = channel_paths.get(&message.channel_h) else {
         return;
     };
@@ -174,7 +182,7 @@ fn record_interaction(
     let candidate = Interaction {
         pubkey: pubkey.to_string(),
         channel: channel.clone(),
-        message: crate::profile::rewrite_body_mentions(store, &message.body),
+        message: crate::profile::rewrite_body_mentions(view, &message.body),
         created_at: message.created_at,
         message_id: message.message_id.clone(),
     };

@@ -62,9 +62,9 @@ pub(crate) async fn render_inbox_rows(
 ) -> Result<Option<RenderedInboxPrompt>> {
     let now = now_secs();
     let provider = state.fabric_provider();
-    let store = state.store_arc();
+    let view_store = state.nip29_view();
     let resolved_names =
-        crate::profile::resolve_chat_labels(&store, &provider, &mut chat_rows).await;
+        crate::profile::resolve_chat_labels(&view_store, &provider, &mut chat_rows).await;
 
     let whitelisted = state.whitelisted_pubkeys().to_vec();
     let chat_ids: Vec<String> = chat_rows.iter().map(|row| row.event_id.clone()).collect();
@@ -79,19 +79,17 @@ pub(crate) async fn render_inbox_rows(
     } else {
         rec.turn_count.saturating_add(1).max(1)
     };
-    let unresolved =
-        state.with_store(|s| crate::injection::has_unresolved_terminal_mention(s, &chat_rows));
+    let view = state.view();
+    let unresolved = crate::injection::has_unresolved_terminal_mention(&view, &chat_rows);
     let show_guide = unresolved && state.coordination_reminder_due(&rec.pubkey, reminder_turn);
-    let rendered = state.with_store(|s| {
-        crate::injection::render_terminal_mention(
-            s,
-            &chat_rows,
-            &resolved_names,
-            &whitelisted,
-            now,
-            show_guide,
-        )
-    });
+    let rendered = crate::injection::render_terminal_mention(
+        &view,
+        &chat_rows,
+        &resolved_names,
+        &whitelisted,
+        now,
+        show_guide,
+    );
     Ok(rendered.map(|text| RenderedInboxPrompt {
         text,
         chat_ids,

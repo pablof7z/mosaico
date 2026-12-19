@@ -1,3 +1,4 @@
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::{InboxRow, RelayEvent, Session, Store};
 use anyhow::Result;
 
@@ -14,15 +15,24 @@ pub(super) fn context_instance(
         .expect("registered session identity")
 }
 
-pub(super) fn take_inbox(s: &Store, target_pubkey: &str, now: u64) -> Result<Vec<InboxRow>> {
+pub(super) fn take_inbox(
+    s: &Store,
+    view: &Nip29View,
+    target_pubkey: &str,
+    now: u64,
+) -> Result<Vec<InboxRow>> {
     // Atomic claim (pending -> delivered in one statement). Whoever drains the
     // row first wins; the inbox state is the idempotency record.
     let mut rows = s.claim_pending_for_pubkey(target_pubkey, now)?;
-    rewrite_inbox_bodies(s, &mut rows);
+    rewrite_inbox_bodies(view, &mut rows);
     Ok(rows)
 }
 
-pub(super) fn joined_channels(s: &Store, rec: &Session) -> (Vec<(String, u64)>, bool) {
+pub(super) fn joined_channels(
+    s: &Store,
+    view: &Nip29View,
+    rec: &Session,
+) -> (Vec<(String, u64)>, bool) {
     let (mut channels, read_failed) = match s.list_session_routes(&rec.pubkey) {
         Ok(c) => (c, false),
         Err(e) => {
@@ -34,13 +44,14 @@ pub(super) fn joined_channels(s: &Store, rec: &Session) -> (Vec<(String, u64)>, 
             (Vec::new(), true)
         }
     };
-    channels.retain(|(channel, _)| !s.is_archived_channel(channel).unwrap_or(false));
+    channels.retain(|(channel, _)| !view.is_archived_channel(channel));
     channels.sort_by(|(a_h, a_t), (b_h, b_t)| a_t.cmp(b_t).then(a_h.cmp(b_h)));
     (channels, read_failed)
 }
 
 pub(super) fn ambient_by_joined_channel(
     s: &Store,
+    view: &Nip29View,
     channels: &[(String, u64)],
     since: u64,
     self_pubkey: &str,
@@ -48,7 +59,7 @@ pub(super) fn ambient_by_joined_channel(
     let mut out = Vec::new();
     let mut read_failed = false;
     for (scope, joined_at) in channels {
-        match ambient_chat(s, scope, since.max(*joined_at), self_pubkey) {
+        match ambient_chat(s, view, scope, since.max(*joined_at), self_pubkey) {
             Ok(rows) if !rows.is_empty() => out.push((scope.clone(), rows)),
             Ok(_) => {}
             Err(e) => {
@@ -64,15 +75,21 @@ pub(super) fn ambient_by_joined_channel(
     (out, read_failed)
 }
 
-fn rewrite_inbox_bodies(s: &Store, rows: &mut [InboxRow]) {
+fn rewrite_inbox_bodies(view: &Nip29View, rows: &mut [InboxRow]) {
     for row in rows.iter_mut() {
-        row.body = crate::profile::rewrite_body_mentions(s, &row.body);
+        row.body = crate::profile::rewrite_body_mentions(view, &row.body);
     }
 }
 
-fn ambient_chat(s: &Store, scope: &str, since: u64, self_pubkey: &str) -> Result<Vec<RelayEvent>> {
+fn ambient_chat(
+    s: &Store,
+    view: &Nip29View,
+    scope: &str,
+    since: u64,
+    self_pubkey: &str,
+) -> Result<Vec<RelayEvent>> {
     let mut admitted = Vec::new();
-    for event in s.chat_for_channel(scope, since, AMBIENT_CHAT_LIMIT)? {
+    for event in view.chat_for_channel(scope, since, AMBIENT_CHAT_LIMIT) {
         if event.pubkey == self_pubkey || event.kind != crate::fabric::nip29::wire::KIND_CHAT as u32
         {
             continue;

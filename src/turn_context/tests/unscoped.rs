@@ -21,8 +21,9 @@ fn first_turn_explains_unscoped_state_without_fake_channel_warnings() {
         store.get_session(SELF_PK).unwrap().unwrap()
     };
 
+    let view = crate::fabric::nip29::view::Nip29View::default();
     let context =
-        super::super::render_turn_start_text_for_test(&store, &session, "", "", 0).unwrap();
+        super::super::render_turn_start_text_for_test(&store, &view, &session, "", "", 0).unwrap();
     assert!(
         context.contains("has not joined any Mosaico channels"),
         "{context}"

@@ -15,7 +15,7 @@ pub(in crate::daemon::server) async fn resolve_backend_pubkey(
         return Ok(state.backend_pubkey());
     }
 
-    if let Some(pk) = state.with_store(|s| s.pubkey_for_backend_label(label).ok().flatten()) {
+    if let Some(pk) = state.view().pubkey_for_backend_label(label) {
         return Ok(pk);
     }
 

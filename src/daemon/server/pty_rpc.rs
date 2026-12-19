@@ -159,17 +159,19 @@ pub(super) async fn rpc_pty_resumable(state: &Arc<DaemonState>) -> Result<serde_
         if live_pty {
             continue;
         }
-        let (work_root, channels) = state.with_store(|store| {
-            let work_root = crate::channel_ref::full_channel_ref(store, &rec.work_root);
-            let channels = store
-                .list_session_routes(&rec.pubkey)?
-                .into_iter()
-                .filter_map(|(channel, _)| {
-                    let path = crate::channel_ref::full_channel_ref(store, &channel);
-                    (!path.is_empty()).then_some(path)
-                })
-                .collect::<Vec<_>>();
-            Ok::<_, anyhow::Error>((work_root, channels))
+        let view = state.view();
+        let work_root = crate::channel_ref::full_channel_ref(&view, &rec.work_root);
+        let channels = state.with_store(|store| {
+            Ok::<_, anyhow::Error>(
+                store
+                    .list_session_routes(&rec.pubkey)?
+                    .into_iter()
+                    .filter_map(|(channel, _)| {
+                        let path = crate::channel_ref::full_channel_ref(&view, &channel);
+                        (!path.is_empty()).then_some(path)
+                    })
+                    .collect::<Vec<_>>(),
+            )
         })?;
         let pubkey = rec.pubkey.clone();
         let npub = crate::idref::npub(&pubkey).unwrap_or_default();

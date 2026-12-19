@@ -43,12 +43,11 @@ pub(super) async fn rpc_channel_wait(
 
     let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
     let (scopes, mut cursor, reply_to) = wait_scope_and_cursor(state, &rec, &p, deadline).await?;
-    let channel_refs = state.with_store(|store| {
-        scopes
-            .iter()
-            .map(|scope| crate::channel_ref::full_channel_ref(store, scope))
-            .collect::<Vec<_>>()
-    });
+    let view = state.view();
+    let channel_refs = scopes
+        .iter()
+        .map(|scope| crate::channel_ref::full_channel_ref(&view, scope))
+        .collect::<Vec<_>>();
     let author_filter = AuthorFilter::from_params(&p)?;
     let own_pubkeys = own_pubkeys(&rec);
     let backend_pubkey = state.backend_pubkey();
@@ -167,8 +166,12 @@ async fn await_own_message(
 ) -> anyhow::Result<Option<Message>> {
     let grace = (tokio::time::Instant::now() + REPLY_ORIGIN_GRACE).min(deadline);
     loop {
-        match state.with_store(|store| store.get_message_by_prefix(id_prefix)) {
-            Ok(Some(message)) => return Ok(Some(message)),
+        match state.view().get_message_by_prefix(id_prefix) {
+            Ok(Some(message)) => {
+                return Ok(Some(
+                    state.with_store(|store| store.with_local_attachment(message))?,
+                ))
+            }
             Ok(None) => {}
             Err(e) => return Err(e),
         }
@@ -211,17 +214,16 @@ fn resolve_joined_reference(
     reference: &str,
 ) -> Result<String> {
     let reference = reference.trim();
-    let joined_refs = state.with_store(|store| {
-        joined
-            .iter()
-            .map(|channel| {
-                (
-                    channel.clone(),
-                    crate::channel_ref::full_channel_ref(store, channel),
-                )
-            })
-            .collect::<Vec<_>>()
-    });
+    let view = state.view();
+    let joined_refs = joined
+        .iter()
+        .map(|channel| {
+            (
+                channel.clone(),
+                crate::channel_ref::full_channel_ref(&view, channel),
+            )
+        })
+        .collect::<Vec<_>>();
     // An exact full path against an already-joined channel.
     let matches = joined_refs
         .iter()
@@ -254,8 +256,10 @@ fn drain_matching(
     backend_pubkey: &str,
 ) -> Result<Option<Message>> {
     loop {
-        let rows = state
-            .with_store(|store| store.messages_after_arrival_sequence(*cursor, MESSAGE_BATCH))?;
+        let view = state.view();
+        let rows = state.with_store(|store| {
+            messages_after_arrival_sequence(store, &view, *cursor, MESSAGE_BATCH)
+        })?;
         if rows.is_empty() {
             return Ok(None);
         }
@@ -267,9 +271,7 @@ fn drain_matching(
             {
                 continue;
             }
-            let hidden = state.with_store(|store| {
-                channel_read_tail::is_backend_row(store, backend_pubkey, &message)
-            });
+            let hidden = channel_read_tail::is_backend_row(&view, backend_pubkey, &message);
             if hidden || !author_filter.matches(state, &message) {
                 continue;
             }
@@ -292,6 +294,41 @@ fn drain_matching(
             return Ok(None);
         }
     }
+}
+
+struct ArrivedMessage {
+    sequence: u64,
+    message: Message,
+    reply_target: Option<String>,
+    has_answer_rows: bool,
+}
+
+fn messages_after_arrival_sequence(
+    store: &Store,
+    view: &crate::fabric::nip29::view::Nip29View,
+    after_sequence: u64,
+    limit: u32,
+) -> Result<Vec<ArrivedMessage>> {
+    let limit = limit as usize;
+    let mut rows = Vec::new();
+    if limit > 0 {
+        store.visit_event_arrivals_after(after_sequence, |event_id, sequence| {
+            if let Some(row) = view.message(event_id) {
+                rows.push((sequence, row));
+            }
+            rows.len() < limit
+        })?;
+    }
+    rows.into_iter()
+        .map(|(sequence, row)| {
+            Ok(ArrivedMessage {
+                sequence,
+                message: store.with_local_attachment(row.message.clone())?,
+                reply_target: row.reply_target.clone(),
+                has_answer_rows: row.has_answer_rows,
+            })
+        })
+        .collect()
 }
 
 fn message_result(

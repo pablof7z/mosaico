@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::fabric::nip29::view::Nip29View;
 
 pub(crate) fn p_tag_pubkeys(tags_json: &str) -> Vec<String> {
     let Ok(tags) = serde_json::from_str::<Vec<Vec<String>>>(tags_json) else {
@@ -31,28 +31,25 @@ pub(super) fn mentions_pubkey(tags_json: &str, pubkey: &str) -> bool {
 /// ambient `<chatter>`, symmetric with the roster's backend exclusion in
 /// `assemble::member_rows`.
 pub(crate) fn is_backend_traffic(
-    store: &Store,
+    view: &Nip29View,
     backend_pubkey: &str,
     author: &str,
     tags_json: &str,
 ) -> bool {
-    if is_backend_pubkey(store, backend_pubkey, author) {
+    if is_backend_pubkey(view, backend_pubkey, author) {
         return true;
     }
     p_tag_pubkeys(tags_json)
         .iter()
-        .any(|pk| is_backend_pubkey(store, backend_pubkey, pk))
+        .any(|pk| is_backend_pubkey(view, backend_pubkey, pk))
 }
 
-pub(crate) fn is_backend_pubkey(store: &Store, backend_pubkey: &str, pubkey: &str) -> bool {
-    (!backend_pubkey.is_empty() && pubkey == backend_pubkey) || is_backend(store, pubkey)
+pub(crate) fn is_backend_pubkey(view: &Nip29View, backend_pubkey: &str, pubkey: &str) -> bool {
+    (!backend_pubkey.is_empty() && pubkey == backend_pubkey) || is_backend(view, pubkey)
 }
 
-fn is_backend(store: &Store, pubkey: &str) -> bool {
-    store
-        .get_profile(pubkey)
-        .ok()
-        .flatten()
+fn is_backend(view: &Nip29View, pubkey: &str) -> bool {
+    view.get_profile(pubkey)
         .map(|p| p.kind.is_backend())
         .unwrap_or(false)
 }

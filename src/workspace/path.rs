@@ -27,15 +27,19 @@ pub(crate) fn root_path_for(path: &std::path::Path) -> Result<Option<std::path::
 
 pub(crate) struct WorkspacePathResolver<'a> {
     store: &'a crate::state::Store,
+    view: &'a crate::fabric::nip29::view::Nip29View,
 }
 
 impl<'a> WorkspacePathResolver<'a> {
-    pub(crate) fn new(store: &'a crate::state::Store) -> Self {
-        Self { store }
+    pub(crate) fn new(
+        store: &'a crate::state::Store,
+        view: &'a crate::fabric::nip29::view::Nip29View,
+    ) -> Self {
+        Self { store, view }
     }
 
     pub(crate) fn root_for_channel(&self, channel_h: &str) -> Result<String> {
-        root_for_store(self.store, channel_h)
+        root_for_store(self.store, self.view, channel_h)
     }
 
     pub(crate) fn path_for_channel(&self, channel_h: &str) -> Result<Option<String>> {
@@ -57,11 +61,15 @@ impl<'a> WorkspacePathResolver<'a> {
     }
 }
 
-pub(crate) fn root_for_store(store: &crate::state::Store, channel_h: &str) -> Result<String> {
+pub(crate) fn root_for_store(
+    store: &crate::state::Store,
+    view: &crate::fabric::nip29::view::Nip29View,
+    channel_h: &str,
+) -> Result<String> {
     if channel_h.is_empty() {
         return Ok(String::new());
     }
-    if let Some(root) = store.view().groups().root_channel_of(channel_h)? {
+    if let Some(root) = view.groups().root_channel_of(channel_h)? {
         return Ok(root);
     }
     if store.workspace_path(channel_h)?.is_some() {
@@ -75,16 +83,18 @@ pub(crate) fn root_for_store(store: &crate::state::Store, channel_h: &str) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{TestGroup, TestGroupDelivery};
+    use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery};
 
     #[test]
     fn descendant_resolves_through_root_binding() {
         let store = crate::state::Store::open_memory().unwrap();
-        store.install_test_group_delivery(TestGroupDelivery::new([
+        let view = Nip29ViewStore::default();
+        view.install_test_group_delivery(TestGroupDelivery::new([
             TestGroup::new("root").metadata("root", "", "", 1),
             TestGroup::new("child").metadata("child", "", "root", 1),
         ]));
-        let resolver = WorkspacePathResolver::new(&store);
+        let snap = view.current();
+        let resolver = WorkspacePathResolver::new(&store, &snap);
         resolver
             .bind_root_path("root", std::path::Path::new("/repo"), 2)
             .unwrap();
@@ -99,10 +109,12 @@ mod tests {
     #[test]
     fn broken_ancestry_is_an_error_instead_of_a_root_fallback() {
         let store = crate::state::Store::open_memory().unwrap();
-        store.install_test_group_delivery(TestGroupDelivery::new([
+        let view = Nip29ViewStore::default();
+        view.install_test_group_delivery(TestGroupDelivery::new([
             TestGroup::new("child").metadata("child", "", "missing-parent", 1)
         ]));
-        let resolver = WorkspacePathResolver::new(&store);
+        let snap = view.current();
+        let resolver = WorkspacePathResolver::new(&store, &snap);
 
         let error = resolver.root_for_channel("child").unwrap_err();
         assert!(
@@ -114,7 +126,9 @@ mod tests {
     #[test]
     fn binding_enumeration_stays_behind_the_resolver() {
         let store = crate::state::Store::open_memory().unwrap();
-        let resolver = WorkspacePathResolver::new(&store);
+        let view = Nip29ViewStore::default();
+        let snap = view.current();
+        let resolver = WorkspacePathResolver::new(&store, &snap);
         resolver
             .bind_root_path("zeta", std::path::Path::new("/work/zeta"), 1)
             .unwrap();
@@ -135,7 +149,9 @@ mod tests {
     #[test]
     fn empty_channel_is_the_unscoped_root() {
         let store = crate::state::Store::open_memory().unwrap();
-        let resolver = WorkspacePathResolver::new(&store);
+        let view = Nip29ViewStore::default();
+        let snap = view.current();
+        let resolver = WorkspacePathResolver::new(&store, &snap);
 
         assert_eq!(resolver.root_for_channel("").unwrap(), "");
     }

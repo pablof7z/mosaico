@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::{TestGroup, TestGroupDelivery};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery};
 
 /// A running, signing session that is a confirmed member of `#room` and has
 /// published presence there.
@@ -8,10 +8,10 @@ fn joined_session(state: &Arc<DaemonState>) -> String {
     let keys =
         crate::identity::derive_session_keys(state.backend_keys().secret_key(), &salt).unwrap();
     let pubkey = keys.public_key().to_hex();
+    state.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("room")
+        .metadata("room", "", "", 1)
+        .members([pubkey.clone()])]));
     state.with_store(|store| {
-        store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("room")
-            .metadata("room", "", "", 1)
-            .members([pubkey.clone()])]));
         store
             .reserve_session_with_facts(
                 &crate::state::RegisterSession {
@@ -45,9 +45,11 @@ fn joined_session(state: &Arc<DaemonState>) -> String {
             .unwrap();
     });
     let session = state.with_store(|store| store.get_session(&pubkey).unwrap().unwrap());
+    let view = state.view();
     let projection = state.with_store(|store| {
         crate::session_presence::publication_with_extension(
             store,
+            &view,
             &session,
             false,
             state.rpc_registry(),
@@ -153,9 +155,11 @@ async fn assert_rejoin_supersedes_the_leave(through_daemon: bool) {
     // The leave republished the presence its withdrawal narrowed: reconciling
     // the store's current projection now finds nothing left to change.
     let session = state.with_store(|store| store.get_session(&pubkey).unwrap().unwrap());
+    let view = state.view();
     let projection = state.with_store(|store| {
         crate::session_presence::publication_with_extension(
             store,
+            &view,
             &session,
             false,
             state.rpc_registry(),

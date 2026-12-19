@@ -1,3 +1,4 @@
+use crate::fabric::nip29::view::Nip29ViewStore;
 use crate::state::{RegisterSession, Store};
 use crate::turn_context::{
     assemble_turn_check_context, render_turn_start_text_for_test,
@@ -20,13 +21,19 @@ use fixtures::{
 #[test]
 fn quiet_non_first_headed_turn_emits_no_context() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     let mut rec = test_session("sess-freeze-2");
     rec.seen_cursor = crate::util::now_secs();
     let m = Mutex::new(store);
 
     let ctx = render_turn_start_text_for_test(
-        &m, &rec, BACKEND, "laptop", /* prev_turn_started_at */ 42,
+        &m,
+        &view.current(),
+        &rec,
+        BACKEND,
+        "laptop",
+        /* prev_turn_started_at */ 42,
     );
     assert!(ctx.is_none(), "headed mode should be silent; got: {ctx:?}");
 }
@@ -34,10 +41,11 @@ fn quiet_non_first_headed_turn_emits_no_context() {
 #[test]
 fn first_turn_renders_awareness_snapshot_not_session_code() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     let rec = test_session("sess-intro");
     let m = Mutex::new(store);
-    let text = render_turn_start_text_for_test(&m, &rec, BACKEND, "laptop", 0)
+    let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
     assert!(
         text.contains("<mosaico>"),
@@ -60,8 +68,9 @@ fn first_turn_renders_awareness_snapshot_not_session_code() {
 #[test]
 fn first_turn_snapshot_uses_bound_instance_identity() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
-    install_channel_delivery(&store, ["pk-coder1".to_string()]);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
+    install_channel_delivery(&view, ["pk-coder1".to_string()]);
     store
         .reserve_hook_session_for_test(&RegisterSession {
             pubkey: "pk-coder1".to_string(),
@@ -82,6 +91,7 @@ fn first_turn_snapshot_uses_bound_instance_identity() {
     let now = crate::util::now_secs();
     install_relay_delivery(
         &store,
+        &view,
         [observed_status(
             "pk-coder1",
             "willow-vale-071-coder",
@@ -96,7 +106,7 @@ fn first_turn_snapshot_uses_bound_instance_identity() {
     let rec = store.get_session("pk-coder1").unwrap().unwrap();
     let m = Mutex::new(store);
 
-    let text = render_turn_start_text_for_test(&m, &rec, BACKEND, "laptop", 0)
+    let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
     assert!(
         text.contains("<self name=\"@willow-vale-071-coder\" host=\"laptop\""),
@@ -111,9 +121,11 @@ fn first_turn_snapshot_uses_bound_instance_identity() {
 #[test]
 fn ended_turn_with_cursor_uses_delta_not_snapshot() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     install_relay_delivery(
         &store,
+        &view,
         [],
         [crate::state::RelayEvent {
             id: "chat-after-cursor".to_string(),
@@ -131,7 +143,12 @@ fn ended_turn_with_cursor_uses_delta_not_snapshot() {
     let m = Mutex::new(store);
 
     let text = render_turn_start_text_for_test(
-        &m, &rec, BACKEND, "laptop", /* turn_end cleared this */ 0,
+        &m,
+        &view.current(),
+        &rec,
+        BACKEND,
+        "laptop",
+        /* turn_end cleared this */ 0,
     )
     .expect("fresh chat past the cursor must surface");
     assert!(
@@ -153,11 +170,12 @@ fn ended_turn_with_cursor_uses_delta_not_snapshot() {
 #[test]
 fn first_turn_explains_unhosted_delivery_boundary() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     let rec = test_session("sess-unhosted");
     let m = Mutex::new(store);
 
-    let text = render_turn_start_text_for_test(&m, &rec, BACKEND, "laptop", 0)
+    let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
     assert!(
         text.contains("unhosted=\"true\""),
@@ -174,12 +192,21 @@ fn first_turn_explains_unhosted_delivery_boundary() {
 #[test]
 fn first_turn_with_live_extension_is_not_unhosted() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     let rec = test_session("sess-extension");
     let m = Mutex::new(store);
 
-    let text = render_turn_start_text_with_extension_for_test(&m, &rec, BACKEND, "laptop", 0, true)
-        .expect("first-turn intro expected");
+    let text = render_turn_start_text_with_extension_for_test(
+        &m,
+        &view.current(),
+        &rec,
+        BACKEND,
+        "laptop",
+        0,
+        true,
+    )
+    .expect("first-turn intro expected");
     assert!(!text.contains("unhosted=\"true\""), "got: {text:?}");
     assert!(!text.contains("This session is unhosted."), "got: {text:?}");
 }
@@ -190,12 +217,13 @@ fn first_turn_with_live_extension_is_not_unhosted() {
 #[test]
 fn first_turn_does_not_call_an_unavailable_hosted_session_unhosted() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     let mut rec = test_session("sess-with-pty");
     rec.admitted_transport = "pty".into();
     let m = Mutex::new(store);
 
-    let text = render_turn_start_text_for_test(&m, &rec, BACKEND, "laptop", 0)
+    let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
     assert!(!text.contains("unhosted=\"true\""), "got: {text:?}");
     assert!(!text.contains("This session is unhosted."), "got: {text:?}");
@@ -205,9 +233,17 @@ fn first_turn_does_not_call_an_unavailable_hosted_session_unhosted() {
 #[test]
 fn turn_check_context_returns_none_when_nothing_due() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     let m = Mutex::new(store);
-    let ctx = assemble_turn_check_context(&m, &test_session("sess-no-rows"), "laptop", None, 200);
+    let ctx = assemble_turn_check_context(
+        &m,
+        &view.current(),
+        &test_session("sess-no-rows"),
+        "laptop",
+        None,
+        200,
+    );
     assert!(
         ctx.is_none(),
         "turn_check with no inbox, no delta → None; got: {ctx:?}"
@@ -219,8 +255,9 @@ fn turn_check_context_returns_none_when_nothing_due() {
 #[test]
 fn turn_check_delta_shows_siblings_with_activity_excludes_self() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
-    install_channel_delivery(&store, ["pk-coder".into(), "pk-sib".into()]);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
+    install_channel_delivery(&view, ["pk-coder".into(), "pk-sib".into()]);
     // Sibling changed after the cursor (50) and is still live at now=200.
     let sibling = observed_status(
         "pk-sib",
@@ -233,11 +270,18 @@ fn turn_check_delta_shows_siblings_with_activity_excludes_self() {
     );
     // The viewer's own status also changed — must NOT echo back.
     let own = observed_status("pk-coder", "coder", "My own work", "typing", true, 180, 200);
-    install_relay_delivery(&store, [sibling, own], []);
+    install_relay_delivery(&store, &view, [sibling, own], []);
     let m = Mutex::new(store);
 
-    let text = assemble_turn_check_context(&m, &test_session("sess-me"), "laptop", Some(50), 200)
-        .expect("delta block expected when a sibling changed");
+    let text = assemble_turn_check_context(
+        &m,
+        &view.current(),
+        &test_session("sess-me"),
+        "laptop",
+        Some(50),
+        200,
+    )
+    .expect("delta block expected when a sibling changed");
     assert!(
         text.contains("<members>") && !text.contains("<recent-presence>"),
         "presence deltas should use the same members block as full state; got: {text:?}"
@@ -257,9 +301,11 @@ fn turn_check_delta_shows_siblings_with_activity_excludes_self() {
 #[test]
 fn turn_check_delta_suppressed_when_not_due() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     install_relay_delivery(
         &store,
+        &view,
         [observed_status(
             "pk-sib",
             "sib",
@@ -273,7 +319,14 @@ fn turn_check_delta_suppressed_when_not_due() {
     );
     let m = Mutex::new(store);
 
-    let ctx = assemble_turn_check_context(&m, &test_session("sess-me"), "laptop", None, 200);
+    let ctx = assemble_turn_check_context(
+        &m,
+        &view.current(),
+        &test_session("sess-me"),
+        "laptop",
+        None,
+        200,
+    );
     assert!(
         ctx.is_none(),
         "no delta and no inbox → None when not due; got: {ctx:?}"

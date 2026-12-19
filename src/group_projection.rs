@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 
+use crate::domain::read_model::{Channel, ChannelMember};
 use crate::group_snapshot::GroupSnapshot;
-use crate::state::{Channel, ChannelMember};
 
 const MAX_CHANNEL_PARENT_DEPTH: usize = 16;
 
 /// Groups keyed by id, so per-channel reads are lookups.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct GroupProjection {
     groups: BTreeMap<String, ProjectedGroup>,
 }

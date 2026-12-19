@@ -1,5 +1,6 @@
 //! Canonical projection from lifecycle or relay facts to public presence.
 
+use crate::fabric::nip29::view::Nip29View;
 use crate::session_state::SessionState;
 use crate::state::{Session, Status, Store};
 use std::collections::BTreeSet;
@@ -81,6 +82,7 @@ pub(crate) fn local_with_extension(
 
 pub(crate) fn publication_with_extension(
     store: &Store,
+    view: &Nip29View,
     session: &Session,
     extension_delivery_live: bool,
     liveness: &DeliveryLiveness,
@@ -90,7 +92,7 @@ pub(crate) fn publication_with_extension(
         .unwrap_or_default();
     let published = route_rows
         .iter()
-        .find_map(|(channel, _)| store.get_status(&session.pubkey, channel).ok().flatten());
+        .find_map(|(channel, _)| view.get_status(&session.pubkey, channel));
     let presence = local_with_extension(
         store,
         session,
@@ -111,7 +113,7 @@ pub(crate) fn publication_with_extension(
                     })
                 })
         })
-        .filter(|channel| !store.is_archived_channel(channel).unwrap_or(false))
+        .filter(|channel| !view.is_archived_channel(channel))
         .collect::<BTreeSet<_>>();
     crate::reconcile::PresenceProjection {
         channels,
@@ -178,12 +180,17 @@ mod tests {
             .unwrap();
         let session = store.get_session("pk").unwrap().unwrap();
 
+        let view = Nip29View::default();
         assert!(store.has_session_route("pk", "room").unwrap());
-        assert!(
-            publication_with_extension(&store, &session, false, &DeliveryLiveness::default())
-                .channels
-                .is_empty()
-        );
+        assert!(publication_with_extension(
+            &store,
+            &view,
+            &session,
+            false,
+            &DeliveryLiveness::default()
+        )
+        .channels
+        .is_empty());
 
         store
             .commit_confirmed_session_admission(
@@ -195,8 +202,14 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            publication_with_extension(&store, &session, false, &DeliveryLiveness::default())
-                .channels,
+            publication_with_extension(
+                &store,
+                &view,
+                &session,
+                false,
+                &DeliveryLiveness::default()
+            )
+            .channels,
             BTreeSet::from(["room".to_string()])
         );
     }

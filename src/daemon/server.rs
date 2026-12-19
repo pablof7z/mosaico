@@ -153,9 +153,6 @@ impl DaemonState {
     pub(crate) fn fabric_provider(&self) -> Arc<Nip29Provider> {
         self.provider()
     }
-    pub(crate) fn store_arc(&self) -> Arc<Mutex<Store>> {
-        self.store.clone()
-    }
     pub(crate) fn rpc_registry(&self) -> &crate::session_host::transport::AcpRegistry {
         &self.runtime.rpc_registry
     }

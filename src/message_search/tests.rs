@@ -1,10 +1,12 @@
 use super::*;
-use crate::state::{Profile, RelayEvent, TestRelayDelivery};
+use crate::domain::read_model::{Profile, RelayEvent};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestRelayDelivery};
 use nostr::key::Keys;
 use std::cell::RefCell;
 
 struct Fixture {
     store: Store,
+    view: Nip29ViewStore,
     profiles: Vec<Profile>,
     events: RefCell<Vec<RelayEvent>>,
     alice: String,
@@ -24,6 +26,7 @@ impl Fixture {
         ];
         let fixture = Self {
             store: Store::open_memory().unwrap(),
+            view: Nip29ViewStore::default(),
             profiles,
             events: RefCell::new(Vec::new()),
             alice,
@@ -57,7 +60,7 @@ impl Fixture {
     }
 
     fn refresh(&self) {
-        self.store.install_test_relay_delivery(
+        self.view.install_test_relay_delivery(
             TestRelayDelivery::new()
                 .profiles(self.profiles.clone())
                 .events(self.events.borrow().clone()),
@@ -68,7 +71,7 @@ impl Fixture {
         if query.limit == 0 {
             query.limit = MESSAGE_SEARCH_DEFAULT_LIMIT;
         }
-        self.store.search_messages(&query).unwrap()
+        search_messages(&self.view.current(), &self.store, &query).unwrap()
     }
 }
 
@@ -151,19 +154,16 @@ fn ordering_limit_and_cursor_are_stable_for_equal_timestamps() {
 #[test]
 fn identity_resolution_uses_nip29_profiles() {
     let f = Fixture::new();
+    let view = f.view.current();
     assert_eq!(
-        f.store.resolve_message_search_identity("@Pablo").unwrap(),
+        resolve_message_search_identity(&view, &f.store, "@Pablo").unwrap(),
         f.alice
     );
     assert_eq!(
-        f.store
-            .resolve_message_search_identity("codex@tower")
-            .unwrap(),
+        resolve_message_search_identity(&view, &f.store, "codex@tower").unwrap(),
         f.bob
     );
-    assert!(f
-        .store
-        .resolve_message_search_identity("codex")
+    assert!(resolve_message_search_identity(&view, &f.store, "codex")
         .unwrap_err()
         .to_string()
         .contains("ambiguous"));
@@ -186,15 +186,18 @@ fn backend_traffic_is_excluded_before_paging() {
 #[test]
 fn invalid_limits_are_rejected() {
     let f = Fixture::new();
+    let view = f.view.current();
     for limit in [0, MESSAGE_SEARCH_MAX_LIMIT + 1] {
-        assert!(f
-            .store
-            .search_messages(&MessageSearchQuery {
+        assert!(search_messages(
+            &view,
+            &f.store,
+            &MessageSearchQuery {
                 limit,
                 ..Default::default()
-            })
-            .unwrap_err()
-            .to_string()
-            .contains("limit"));
+            }
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("limit"));
     }
 }

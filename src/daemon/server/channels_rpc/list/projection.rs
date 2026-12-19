@@ -4,6 +4,7 @@ use anyhow::Result;
 
 use super::{ChannelList, ChannelListEntry, ChannelListSection};
 use crate::agent_count::{MemberFactIndex, MemberFacts};
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::{Channel, Store};
 
 pub(super) enum ListMode {
@@ -32,11 +33,12 @@ struct Node {
 
 pub(super) fn build(
     store: &Store,
+    view: &Nip29View,
     mode: ListMode,
     now: u64,
     local_backend: &str,
 ) -> Result<ChannelList> {
-    let inputs = capture(store, now, local_backend, roots_required_by(&mode))?;
+    let inputs = capture(store, view, now, local_backend, roots_required_by(&mode))?;
     let sections = match mode {
         ListMode::Caller { own, joined } => caller_sections(&inputs, &own, &joined),
         ListMode::All => vec![section(
@@ -73,11 +75,12 @@ fn roots_required_by(mode: &ListMode) -> impl Iterator<Item = &str> {
 
 fn capture<'a>(
     store: &Store,
+    view: &Nip29View,
     now: u64,
     local_backend: &str,
     required_roots: impl Iterator<Item = &'a str>,
 ) -> Result<Inputs> {
-    let all_channels = store.list_channels()?;
+    let all_channels = view.list_channels();
     let archived_roots = all_channels
         .iter()
         .filter(|channel| channel.parent.is_empty() && channel.is_archived())
@@ -87,8 +90,8 @@ fn capture<'a>(
         .into_iter()
         .filter(|channel| !channel.is_archived())
         .collect::<Vec<_>>();
-    let activity = store.latest_message_at_by_channel()?;
-    let member_index = crate::agent_count::MemberFactIndex::capture(store, local_backend)?;
+    let activity = view.latest_message_at_by_channel();
+    let member_index = crate::agent_count::MemberFactIndex::capture(store, view, local_backend)?;
     let mut roots = channels
         .iter()
         .filter(|channel| channel.parent.is_empty())
@@ -110,7 +113,7 @@ fn capture<'a>(
     let mut nodes = BTreeMap::new();
     let mut children = BTreeMap::<String, Vec<String>>::new();
     for channel in channels {
-        let path = crate::channel_ref::full_channel_ref(store, &channel.channel_h);
+        let path = crate::channel_ref::full_channel_ref(view, &channel.channel_h);
         if path.is_empty() {
             continue;
         }
@@ -123,13 +126,13 @@ fn capture<'a>(
         nodes.insert(
             channel.channel_h.clone(),
             node(
-                store,
+                view,
                 &channel,
                 path,
                 activity.get(&channel.channel_h),
                 now,
                 &member_index,
-            )?,
+            ),
         );
     }
     for children in children.values_mut() {
@@ -137,7 +140,7 @@ fn capture<'a>(
     }
     for root in &roots {
         if !nodes.contains_key(root) {
-            let (hydrated, members) = capture_member_facts(store, root, &member_index)?;
+            let (hydrated, members) = capture_member_facts(view, root, &member_index);
             nodes.insert(
                 root.clone(),
                 Node {
@@ -159,34 +162,34 @@ fn capture<'a>(
 }
 
 fn capture_member_facts(
-    store: &Store,
+    view: &Nip29View,
     channel: &str,
     index: &MemberFactIndex,
-) -> Result<(bool, Vec<MemberFacts>)> {
-    let hydrated = store.view().groups().group_state_available(channel);
-    let members = store
-        .list_channel_members(channel)?
+) -> (bool, Vec<MemberFacts>) {
+    let hydrated = view.groups().group_state_available(channel);
+    let members = view
+        .list_channel_members(channel)
         .iter()
-        .map(|member| index.normalize(store, member))
-        .collect::<Result<Vec<_>>>()?;
-    Ok((hydrated, members))
+        .map(|member| index.normalize(view, member))
+        .collect::<Vec<_>>();
+    (hydrated, members)
 }
 
 fn node(
-    store: &Store,
+    view: &Nip29View,
     channel: &Channel,
     path: String,
     activity: Option<&u64>,
     now: u64,
     member_index: &MemberFactIndex,
-) -> Result<Node> {
-    let (hydrated, members) = capture_member_facts(store, &channel.channel_h, member_index)?;
-    Ok(Node {
+) -> Node {
+    let (hydrated, members) = capture_member_facts(view, &channel.channel_h, member_index);
+    Node {
         path,
         about: channel.about.clone(),
         agents: crate::agent_count::count_agents(hydrated, members),
         last_activity: activity.map(|at| crate::util::relative_time(*at, now)),
-    })
+    }
 }
 
 fn caller_sections(

@@ -1,16 +1,82 @@
 use super::*;
+use crate::fabric::nip29::view::{Nip29ViewStore, TestGroupDelivery, TestRelayDelivery};
 use nostr::key::Keys;
+use std::ops::Deref;
 #[path = "tests/presence.rs"]
 mod presence;
 
+struct OpFixture {
+    store: Store,
+    view: Nip29ViewStore,
+}
+
+impl Deref for OpFixture {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl OpFixture {
+    fn new() -> Self {
+        Self {
+            store: Store::open_memory().unwrap(),
+            view: Nip29ViewStore::default(),
+        }
+    }
+
+    fn install_test_group_delivery(&self, delivery: TestGroupDelivery) {
+        self.view.install_test_group_delivery(delivery);
+    }
+
+    fn install_test_relay_delivery(&self, delivery: TestRelayDelivery) {
+        self.view.install_test_relay_delivery(delivery);
+    }
+}
+
+fn project_sessions(
+    fixture: &OpFixture,
+    local_host: &str,
+    endpoints: &HashMap<String, OperatorEndpoint>,
+) -> anyhow::Result<Vec<serde_json::Value>> {
+    super::project_sessions(
+        &fixture.store,
+        &fixture.view.current(),
+        local_host,
+        endpoints,
+    )
+}
+
+fn project_sessions_filtered(
+    fixture: &OpFixture,
+    local_host: &str,
+    endpoints: &HashMap<String, OperatorEndpoint>,
+    liveness: &crate::session_presence::DeliveryLiveness,
+    live_only: bool,
+) -> anyhow::Result<Vec<serde_json::Value>> {
+    super::project_sessions_filtered(
+        &fixture.store,
+        &fixture.view.current(),
+        local_host,
+        endpoints,
+        liveness,
+        live_only,
+    )
+}
+
 #[test]
 fn projection_exposes_public_identity_without_private_runtime_id() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-        crate::state::TestGroup::new("workspace").metadata("mosaico", "", "", 1),
-        crate::state::TestGroup::new("room").metadata("review", "", "workspace", 2),
-        crate::state::TestGroup::new("skills-root").metadata("skills", "", "", 3),
-        crate::state::TestGroup::new("skill-dev").metadata("skill-dev", "", "skills-root", 4),
+    let store = OpFixture::new();
+    store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("workspace").metadata("mosaico", "", "", 1),
+        crate::fabric::nip29::view::TestGroup::new("room").metadata("review", "", "workspace", 2),
+        crate::fabric::nip29::view::TestGroup::new("skills-root").metadata("skills", "", "", 3),
+        crate::fabric::nip29::view::TestGroup::new("skill-dev").metadata(
+            "skill-dev",
+            "",
+            "skills-root",
+            4,
+        ),
     ]));
     store.upsert_workspace("workspace", "/repo", 3).unwrap();
     store.upsert_workspace("skills-root", "/skills", 4).unwrap();
@@ -64,9 +130,9 @@ fn projection_exposes_public_identity_without_private_runtime_id() {
 
 #[test]
 fn stopped_session_projection_retains_project_and_restart_capability() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-        crate::state::TestGroup::new("root").metadata("mosaico", "", "", 1),
+    let store = OpFixture::new();
+    store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("root").metadata("mosaico", "", "", 1),
     ]));
     store.upsert_workspace("root", "/repo/mosaico", 1).unwrap();
     let pubkey = Keys::generate().public_key().to_hex();
@@ -106,9 +172,9 @@ fn stopped_session_projection_retains_project_and_restart_capability() {
 
 #[test]
 fn unhosted_resumable_projection_exposes_open_turn_takeover_state() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-        crate::state::TestGroup::new("root").metadata("cut-tracker", "", "", 1),
+    let store = OpFixture::new();
+    store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("root").metadata("cut-tracker", "", "", 1),
     ]));
     let pubkey = Keys::generate().public_key().to_hex();
     store
@@ -153,9 +219,9 @@ fn unhosted_resumable_projection_exposes_open_turn_takeover_state() {
 
 #[test]
 fn projection_includes_live_unbound_supervisor() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-        crate::state::TestGroup::new("workspace").metadata("mosaico", "", "", 1),
+    let store = OpFixture::new();
+    store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("workspace").metadata("mosaico", "", "", 1),
     ]));
     store.upsert_workspace("workspace", "/repo", 1).unwrap();
     let metadata = crate::pty::LaunchMetadata {
@@ -194,9 +260,9 @@ fn projection_includes_live_unbound_supervisor() {
 
 #[test]
 fn bound_endpoint_projection_is_transport_owned_and_generic() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-        crate::state::TestGroup::new("root").metadata("root", "", "", 1),
+    let store = OpFixture::new();
+    store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("root").metadata("root", "", "", 1),
     ]));
     let pubkey = Keys::generate().public_key().to_hex();
     store
@@ -243,9 +309,9 @@ fn bound_endpoint_projection_is_transport_owned_and_generic() {
 #[test]
 fn missing_hosted_locator_preserves_the_admitted_transport() {
     for transport in ["pty", "acp", "app-server", "pi-rpc"] {
-        let store = Store::open_memory().unwrap();
-        store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-            crate::state::TestGroup::new("root").metadata("root", "", "", 1),
+        let store = OpFixture::new();
+        store.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("root").metadata("root", "", "", 1),
         ]));
         let pubkey = Keys::generate().public_key().to_hex();
         store

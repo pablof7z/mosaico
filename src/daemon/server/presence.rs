@@ -24,9 +24,11 @@ fn load_live_generation_context(
         }
     };
     let extension_delivery_live = super::session_delivery::extension_delivery_live(state, &session);
+    let view = state.view();
     let projection = state.with_store(|store| {
         crate::session_presence::publication_with_extension(
             store,
+            &view,
             &session,
             extension_delivery_live,
             state.rpc_registry(),

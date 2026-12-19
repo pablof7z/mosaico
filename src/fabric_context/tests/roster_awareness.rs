@@ -6,14 +6,14 @@
 //! session, no live status in the channel) is withheld too — roster membership
 //! outlives the runtime, and speaking in the past is not presence.
 
-use crate::fabric_context::{
-    capture_inputs, render_fabric_context, render_full_session_state, ViewInputs,
-};
-use crate::state::{RelayEvent, Status, Store, TestGroupDelivery, TestRelayDelivery};
+use crate::fabric::nip29::view::{TestGroupDelivery, TestRelayDelivery};
+use crate::fabric_context::ViewInputs;
+use crate::state::{RelayEvent, Status};
 
 use super::{
-    input, profile, root_group_with_roster, seed_profiles, seed_store, session, task_group,
-    OTHER_PK, SELF_PK,
+    capture_inputs, input, profile, render_fabric_context, render_full_session_state,
+    root_group_with_roster, seed_profiles, seed_store, session, task_group, TestFixture, OTHER_PK,
+    SELF_PK,
 };
 
 const GHOST_PK: &str = "ghost-pubkey";
@@ -48,7 +48,7 @@ fn heartbeat(pubkey: &str, slug: &str, state_since: u64) -> Status {
     }
 }
 
-fn captured(store: &Store, rec: &crate::state::Session) -> ViewInputs {
+fn captured(store: &TestFixture, rec: &crate::state::Session) -> ViewInputs {
     capture_inputs(store, &input(Some(rec), "root", 0, 100, true)).unwrap()
 }
 

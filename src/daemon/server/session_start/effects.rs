@@ -97,12 +97,11 @@ fn render_channel_ready_failure(error: &anyhow::Error) -> String {
 }
 
 async fn publish_host_profile_if_root(state: &Arc<DaemonState>, channel_h: &str) {
-    let is_root = state.with_store(|s| {
-        s.view()
-            .groups()
-            .is_root_channel(channel_h)
-            .unwrap_or(false)
-    });
+    let is_root = state
+        .view()
+        .groups()
+        .is_root_channel(channel_h)
+        .unwrap_or(false);
     if !is_root {
         return;
     }

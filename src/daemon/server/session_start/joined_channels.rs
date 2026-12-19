@@ -57,19 +57,7 @@ pub(super) fn schedule_admission(
                 );
                 continue;
             }
-            let already_member =
-                match state.with_store(|store| store.is_channel_member(&channel, &pubkey)) {
-                    Ok(member) => member,
-                    Err(error) => {
-                        tracing::warn!(
-                            pubkey,
-                            %channel,
-                            %error,
-                            "session_start passive admission could not check membership; skipping"
-                        );
-                        continue;
-                    }
-                };
+            let already_member = state.view().is_channel_member(&channel, &pubkey);
             if !already_member {
                 let outcome = state
                     .provider()

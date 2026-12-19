@@ -195,7 +195,7 @@ fn joined_root_expands_every_descendant_even_when_the_session_did_not_join_them(
             .flat_map(|workspace| &workspace.channels)
             .any(|channel| channel.reference == "#root/other/deep"),
         "channels={:?}; captured={:?}",
-        store.list_channels().unwrap(),
+        store.current_view().list_channels(),
         captured.meta.workspaces,
     );
 

@@ -1,7 +1,51 @@
 use super::*;
-use crate::state::{
-    Profile, RegisterSession, Status, Store, TestGroup, TestGroupDelivery, TestRelayDelivery,
-};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RegisterSession, Status, Store};
+use std::ops::Deref;
+
+struct SendFixture {
+    store: Store,
+    view: Nip29ViewStore,
+}
+
+impl Deref for SendFixture {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl SendFixture {
+    fn new() -> Self {
+        Self {
+            store: Store::open_memory().unwrap(),
+            view: Nip29ViewStore::default(),
+        }
+    }
+
+    fn install_test_group_delivery(&self, delivery: TestGroupDelivery) {
+        self.view.install_test_group_delivery(delivery);
+    }
+
+    fn install_test_relay_delivery(&self, delivery: TestRelayDelivery) {
+        self.view.install_test_relay_delivery(delivery);
+    }
+}
+
+fn resolve_recipient(
+    fixture: &SendFixture,
+    my_channel: &str,
+    local_host: &str,
+    target: &str,
+) -> anyhow::Result<super::recipient::ResolvedRecipient> {
+    super::resolve_recipient(
+        &fixture.store,
+        &fixture.view.current(),
+        my_channel,
+        local_host,
+        target,
+    )
+}
 
 #[path = "tests/attachment_notice.rs"]
 mod attachment_notice;
@@ -54,7 +98,7 @@ fn status(pubkey: &str, slug: &str, expiration: u64) -> Status {
 
 #[test]
 fn mention_label_resolution_treats_nested_channels_under_same_root_as_same_root() {
-    let store = Store::open_memory().unwrap();
+    let store = SendFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("root").metadata("channel", "", "", 1),
         TestGroup::new("task-a").metadata("Task A", "", "root", 2),
@@ -73,7 +117,7 @@ fn mention_label_resolution_treats_nested_channels_under_same_root_as_same_root(
 
 #[test]
 fn host_qualified_ordinal_mention_resolves_remote_profile() {
-    let store = Store::open_memory().unwrap();
+    let store = SendFixture::new();
     store.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile(
         "remote-pk",
         "developer1@remoteBackend",
@@ -95,7 +139,7 @@ fn host_qualified_ordinal_mention_resolves_remote_profile() {
 
 #[test]
 fn host_qualified_mention_tolerates_stale_qualified_slug_cache() {
-    let store = Store::open_memory().unwrap();
+    let store = SendFixture::new();
     store.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile(
         "remote-pk",
         "developer1@remoteBackend",
@@ -116,7 +160,7 @@ fn host_qualified_mention_tolerates_stale_qualified_slug_cache() {
 
 #[test]
 fn dashed_session_handle_resolves_live_session_and_validates_agent() {
-    let store = Store::open_memory().unwrap();
+    let store = SendFixture::new();
     register_session(&store, "codex-pubkey", "codex", "channel");
     let allocation = store.allocate_handle("codex-pubkey", "codex", 1).unwrap();
     let handle = allocation.handle;
@@ -136,7 +180,7 @@ fn dashed_session_handle_resolves_live_session_and_validates_agent() {
 
 #[test]
 fn dashed_session_handle_resolves_current_profile_row() {
-    let store = Store::open_memory().unwrap();
+    let store = SendFixture::new();
     store.install_test_relay_delivery(
         TestRelayDelivery::new()
             .profiles([profile(
@@ -161,7 +205,7 @@ fn dashed_session_handle_resolves_current_profile_row() {
 
 #[test]
 fn current_profile_name_resolves_without_a_status_gate() {
-    let store = Store::open_memory().unwrap();
+    let store = SendFixture::new();
     store.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile(
         "remote-pk",
         "codex-willow-echo-042",
@@ -178,7 +222,7 @@ fn current_profile_name_resolves_without_a_status_gate() {
 
 #[test]
 fn duplicate_reclaim_profiles_never_route_to_old_status_owner() {
-    let store = Store::open_memory().unwrap();
+    let store = SendFixture::new();
     store.install_test_relay_delivery(
         TestRelayDelivery::new()
             .profiles([
@@ -197,7 +241,7 @@ fn duplicate_reclaim_profiles_never_route_to_old_status_owner() {
 
 #[test]
 fn untyped_profile_with_status_is_not_a_session_handle() {
-    let store = Store::open_memory().unwrap();
+    let store = SendFixture::new();
     store.install_test_relay_delivery(
         TestRelayDelivery::new()
             .profiles([profile("human-pk", "shared-name", "", "remote")])

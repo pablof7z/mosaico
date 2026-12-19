@@ -31,7 +31,8 @@ pub(in crate::daemon::server) async fn rpc_channel_reply(
     let prepared_message = super::prepare_outbound_message(&p.message, &p.attachments)?;
     let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
     let original = state
-        .with_store(|s| s.get_message_by_prefix(p.id.trim()))
+        .view()
+        .get_message_by_prefix(p.id.trim())
         .with_context(|| format!("resolving reply id {:?}", p.id.trim()))?
         .with_context(|| format!("message not found for reply id {:?}", p.id.trim()))?;
     reject_self_target(
@@ -87,8 +88,9 @@ pub(in crate::daemon::server) async fn rpc_channel_reply(
         false,
         now_secs(),
     );
+    let view = state.view();
     notices.extend(state.with_store(|store| {
-        super::notice::reply_suspension_notices(store, &original, state.rpc_registry())
+        super::notice::reply_suspension_notices(store, &view, &original, state.rpc_registry())
     })?);
     let mut result = serde_json::json!({"id": crate::util::short_id(&published.event_id)});
     if !notices.is_empty() {

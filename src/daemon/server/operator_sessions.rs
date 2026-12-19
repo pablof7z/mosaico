@@ -37,9 +37,11 @@ pub(super) fn rpc_operator_sessions(
             (metadata.id.clone(), OperatorEndpoint { metadata, live })
         })
         .collect::<HashMap<_, _>>();
+    let view = state.view();
     let sessions = state.with_store(|store| {
         project_sessions_filtered(
             store,
+            &view,
             &state.host(),
             &endpoints,
             state.rpc_registry(),
@@ -52,11 +54,13 @@ pub(super) fn rpc_operator_sessions(
 #[cfg(test)]
 fn project_sessions(
     store: &Store,
+    view: &crate::fabric::nip29::view::Nip29View,
     host: &str,
     endpoints: &HashMap<String, OperatorEndpoint>,
 ) -> Result<Vec<serde_json::Value>> {
     project_sessions_filtered(
         store,
+        view,
         host,
         endpoints,
         &crate::session_host::transport::AcpRegistry::default(),
@@ -66,13 +70,14 @@ fn project_sessions(
 
 fn project_sessions_filtered(
     store: &Store,
+    view: &crate::fabric::nip29::view::Nip29View,
     host: &str,
     endpoints: &HashMap<String, OperatorEndpoint>,
     rpc_registry: &crate::session_host::transport::AcpRegistry,
     running_only: bool,
 ) -> Result<Vec<serde_json::Value>> {
-    let channels = store
-        .list_channels()?
+    let channels = view
+        .list_channels()
         .into_iter()
         .map(|channel| (channel.channel_h.clone(), channel))
         .collect::<HashMap<_, _>>();
@@ -95,7 +100,7 @@ fn project_sessions_filtered(
     let mut channel_roots = HashMap::<String, String>::new();
     let mut rows = Vec::with_capacity(sessions.len());
     let mut projected_endpoints = HashSet::new();
-    let statuses = latest_statuses(store)?;
+    let statuses = latest_statuses(view);
     for rec in sessions {
         let route_ids = match &aux {
             Some(aux) => aux.routes.get(&rec.pubkey).cloned().unwrap_or_default(),
@@ -107,6 +112,7 @@ fn project_sessions_filtered(
         };
         let workspaces = format::session_workspaces(
             store,
+            view,
             &route_ids,
             &channels,
             &workspace_paths,
@@ -217,6 +223,7 @@ fn project_sessions_filtered(
     for endpoint in unbound {
         rows.push(format::unbound_endpoint_value(
             store,
+            view,
             host,
             endpoint,
             &channels,
@@ -242,9 +249,11 @@ fn has_native_resume(
     }
 }
 
-fn latest_statuses(store: &Store) -> Result<HashMap<String, crate::state::Status>> {
+fn latest_statuses(
+    view: &crate::fabric::nip29::view::Nip29View,
+) -> HashMap<String, crate::state::Status> {
     let mut latest = HashMap::<String, crate::state::Status>::new();
-    for status in store.list_status_sessions(None, None)? {
+    for status in view.list_status_sessions(None, None) {
         let entry = latest
             .entry(status.pubkey.clone())
             .or_insert_with(|| status.clone());
@@ -252,7 +261,7 @@ fn latest_statuses(store: &Store) -> Result<HashMap<String, crate::state::Status
             *entry = status;
         }
     }
-    Ok(latest)
+    latest
 }
 
 #[cfg(test)]

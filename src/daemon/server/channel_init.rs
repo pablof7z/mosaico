@@ -22,8 +22,9 @@ pub(in crate::daemon::server) async fn rpc_channel_init(
         .canonicalize()
         .with_context(|| format!("canonicalizing workspace path {}", path.display()))?;
 
+    let view = state.view();
     state.with_store(|store| {
-        crate::workspace::WorkspacePathResolver::new(store).bind_root_path(
+        crate::workspace::WorkspacePathResolver::new(store, &view).bind_root_path(
             &channel,
             &canonical,
             now_secs(),

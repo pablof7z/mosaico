@@ -156,9 +156,10 @@ impl Fixture {
 
 fn bind_workspace(state: &Arc<DaemonState>, channels: &[&str]) -> tempfile::TempDir {
     let workspace = tempfile::tempdir().unwrap();
+    let view = state.view();
     state.with_store(|store| {
         for channel in channels {
-            crate::workspace::WorkspacePathResolver::new(store)
+            crate::workspace::WorkspacePathResolver::new(store, &view)
                 .bind_root_path(channel, workspace.path(), now_secs())
                 .unwrap();
         }

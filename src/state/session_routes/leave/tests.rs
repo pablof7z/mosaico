@@ -17,10 +17,12 @@ fn a_leaving_route_drops_from_presence_but_stays_due_for_relay_removal() {
             .unwrap(),
         ConfirmedAdmissionCommit::Committed
     );
+    let view = crate::fabric::nip29::view::Nip29View::default();
     let presence = |store: &Store| {
         let session = store.get_session("pk").unwrap().unwrap();
         crate::session_presence::publication_with_extension(
             store,
+            &view,
             &session,
             false,
             &Default::default(),

@@ -1,11 +1,11 @@
 use super::*;
 use crate::reconcile::hook_context::HookContextState;
 
-fn add_workspace(store: &Store) {
+fn add_workspace(store: &TestFixture) {
     install_workspace_delivery(store, &[]);
 }
 
-fn install_workspace_delivery(store: &Store, remote_members: &[&str]) {
+fn install_workspace_delivery(store: &TestFixture, remote_members: &[&str]) {
     store.install_test_group_delivery(TestGroupDelivery::new([
         root_group(),
         task_group(),

@@ -149,7 +149,7 @@ fn dispatch_inbound(state: &Arc<DaemonState>, event: &Event, first_arrival: bool
         from = %crate::util::pubkey_short(&event.pubkey.to_hex()),
         "incoming event"
     );
-    let decoded = state.with_store(|s| state.provider().decode_product_event(event, s));
+    let decoded = state.provider().decode_product_event(event);
     let now = now_secs();
     if attachments::required(&decoded) {
         let state = state.clone();

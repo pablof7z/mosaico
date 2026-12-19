@@ -2,7 +2,7 @@ use super::*;
 use crate::console_style::NameColors;
 
 pub(super) fn advertise_host(
-    store: &Store,
+    store: &TestFixture,
     pubkey: &str,
     host: &str,
     agents: &[(&str, &str)],

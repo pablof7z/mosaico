@@ -29,7 +29,7 @@ async fn pull_live_session(
     rec: &crate::state::Session,
     pty_id: &str,
 ) -> Result<serde_json::Value> {
-    let channel = state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel_h));
+    let channel = crate::channel_ref::full_channel_ref(&state.view(), channel_h);
     let standing_lane = state.standing_sync.lock().await;
     ensure_live_session_member(state, channel_h, rec).await?;
     let recorded = super::super::managed_lifecycle::commit_confirmed_admission(
@@ -62,7 +62,7 @@ async fn resume_local_session(
     work_root: &str,
     rec: &crate::state::Session,
 ) -> Result<serde_json::Value> {
-    let channel = state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel_h));
+    let channel = crate::channel_ref::full_channel_ref(&state.view(), channel_h);
     let resume_id = super::super::pty_rpc::resume_token_for(state, rec)
         .with_context(|| format!("session {} has no resume token (not resumable)", rec.pubkey))?;
     super::super::pty_rpc::provision_before_spawn(
@@ -99,7 +99,7 @@ async fn invite_remote_session(
     channel_h: &str,
     selector: &str,
 ) -> Result<serde_json::Value> {
-    let channel = state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel_h));
+    let channel = crate::channel_ref::full_channel_ref(&state.view(), channel_h);
     let remote = remote_session(state, selector)?;
     if remote.backend == state.host() {
         anyhow::bail!(
@@ -135,12 +135,11 @@ async fn ensure_live_session_member(
     channel_h: &str,
     rec: &crate::state::Session,
 ) -> Result<()> {
-    let channel = state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel_h));
+    let channel = crate::channel_ref::full_channel_ref(&state.view(), channel_h);
     if channel.is_empty() {
         anyhow::bail!("channel metadata is incomplete; refresh channel state and try again");
     }
-    let is_member =
-        state.with_store(|s| s.is_channel_member(channel_h, &rec.pubkey).unwrap_or(false));
+    let is_member = state.view().is_channel_member(channel_h, &rec.pubkey);
     if is_member {
         return Ok(());
     }

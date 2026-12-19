@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::messages::is_backend_pubkey;
 use super::model::ReactionRow;
 use super::refs::pubkey_ref;
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::Store;
 use crate::util::relative_time;
 
@@ -41,6 +42,7 @@ pub(super) struct ReactionCap {
 /// cursor-independent superset.
 pub(super) fn capture_reaction_sources(
     store: &Store,
+    view: &Nip29View,
     self_pubkey: &str,
     since: u64,
     local_host: &str,
@@ -49,13 +51,11 @@ pub(super) fn capture_reaction_sources(
     if self_pubkey.is_empty() {
         return Vec::new();
     }
-    store
-        .reactions_on_authored_after(self_pubkey, since, REACTION_CAPTURE_CAP)
-        .unwrap_or_default()
+    view.reactions_on_authored_after(self_pubkey, since, REACTION_CAPTURE_CAP)
         .into_iter()
-        .filter(|r| !is_backend_pubkey(store, backend_pubkey, &r.reactor_pubkey))
+        .filter(|r| !is_backend_pubkey(view, backend_pubkey, &r.reactor_pubkey))
         .map(|r| ReactionCap {
-            reactor_ref: pubkey_ref(store, &r.reactor_pubkey, local_host),
+            reactor_ref: pubkey_ref(store, view, &r.reactor_pubkey, local_host),
             emoji: r.emoji,
             target_message_id: r.target_message_id,
             target_snippet: snippet(&r.target_body),

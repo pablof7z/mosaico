@@ -25,14 +25,17 @@ pub(in crate::daemon::server) async fn delete_channel(
     state: &Arc<DaemonState>,
     channel: &str,
 ) -> Result<serde_json::Value> {
-    let channel_ref = state
-        .with_store(|store| super::super::channel_resolve::channel_reference_for(store, channel))?;
+    let view = state.view();
+    let channel_ref = state.with_store(|store| {
+        super::super::channel_resolve::channel_reference_for(store, &view, channel)
+    })?;
     // Workspace roots are deletable once empty of children. Hierarchy still
     // requires leaves first so subtrees are not promoted into accidental roots.
     // Check both the local view and a fresh relay snapshot so a cold view
     // cannot miss live children and orphan them via kind:9008.
-    let mut child_ids: BTreeSet<String> = state
-        .with_store(|s| s.view().groups().list_child_channels(channel))
+    let mut child_ids: BTreeSet<String> = view
+        .groups()
+        .list_child_channels(channel)
         .into_iter()
         .map(|child| child.channel_h)
         .collect();
@@ -86,53 +89,51 @@ struct OnlineAgent {
 
 fn online_agents_in_channel(state: &Arc<DaemonState>, channel: &str) -> Result<Vec<OnlineAgent>> {
     let backend = state.backend_pubkey();
-    state.with_store(|store| {
-        let members = store
-            .list_channel_members(channel)?
-            .into_iter()
-            .map(|m| m.pubkey)
-            .collect::<BTreeSet<_>>();
-        let mut seen = BTreeSet::new();
-        let mut online = Vec::new();
-        for status in store.statuses_in_channel(channel)? {
-            if !members.contains(&status.pubkey) {
-                continue;
-            }
-            if status.pubkey == backend {
-                continue;
-            }
-            if store
-                .get_profile(&status.pubkey)?
-                .is_some_and(|p| p.kind.is_backend())
-            {
-                continue;
-            }
-            let presence = session_presence::remote(&status);
-            if presence.state == SessionState::Offline || !presence.state.is_live() {
-                continue;
-            }
-            if !seen.insert(status.pubkey.clone()) {
-                continue;
-            }
-            let slug = if status.slug.trim().is_empty() {
-                store
-                    .resolve_slug_for_pubkey(&status.pubkey)?
-                    .unwrap_or_else(|| crate::util::pubkey_short(&status.pubkey))
-            } else {
-                status.slug.clone()
-            };
-            // Humans and unnamed identities are not tagged as agents.
-            if slug.trim().is_empty() {
-                continue;
-            }
-            online.push(OnlineAgent {
-                pubkey: status.pubkey,
-                slug,
-            });
+    let view = state.view();
+    let members = view
+        .list_channel_members(channel)
+        .into_iter()
+        .map(|m| m.pubkey)
+        .collect::<BTreeSet<_>>();
+    let mut seen = BTreeSet::new();
+    let mut online = Vec::new();
+    for status in view.statuses_in_channel(channel) {
+        if !members.contains(&status.pubkey) {
+            continue;
         }
-        online.sort_by(|a, b| a.slug.cmp(&b.slug).then(a.pubkey.cmp(&b.pubkey)));
-        Ok(online)
-    })
+        if status.pubkey == backend {
+            continue;
+        }
+        if view
+            .get_profile(&status.pubkey)
+            .is_some_and(|p| p.kind.is_backend())
+        {
+            continue;
+        }
+        let presence = session_presence::remote(&status);
+        if presence.state == SessionState::Offline || !presence.state.is_live() {
+            continue;
+        }
+        if !seen.insert(status.pubkey.clone()) {
+            continue;
+        }
+        let slug = if status.slug.trim().is_empty() {
+            view.resolve_slug_for_pubkey(&status.pubkey)
+                .unwrap_or_else(|| crate::util::pubkey_short(&status.pubkey))
+        } else {
+            status.slug.clone()
+        };
+        // Humans and unnamed identities are not tagged as agents.
+        if slug.trim().is_empty() {
+            continue;
+        }
+        online.push(OnlineAgent {
+            pubkey: status.pubkey,
+            slug,
+        });
+    }
+    online.sort_by(|a, b| a.slug.cmp(&b.slug).then(a.pubkey.cmp(&b.pubkey)));
+    Ok(online)
 }
 
 async fn publish_deletion_notice(
@@ -169,7 +170,7 @@ async fn publish_deletion_notice(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Status, Store};
+    use crate::state::Status;
 
     fn status(pubkey: &str, slug: &str, state: SessionState, now: u64) -> Status {
         Status {
@@ -190,15 +191,17 @@ mod tests {
 
     #[test]
     fn live_status_projection_excludes_offline_state() {
-        let store = Store::open_memory().expect("store");
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
         let now = 1_700_000_000u64;
-        store.install_test_relay_delivery(crate::state::TestRelayDelivery::new().statuses([
-            status("agent-pk", "coder", SessionState::Idle, now),
-            status("offline-pk", "gone", SessionState::Offline, now),
-        ]));
-        let live = store
+        view.install_test_relay_delivery(
+            crate::fabric::nip29::view::TestRelayDelivery::new().statuses([
+                status("agent-pk", "coder", SessionState::Idle, now),
+                status("offline-pk", "gone", SessionState::Offline, now),
+            ]),
+        );
+        let live = view
+            .current()
             .statuses_in_channel("chan")
-            .unwrap()
             .into_iter()
             .filter(|s| session_presence::remote(s).state.is_live())
             .map(|s| s.pubkey)

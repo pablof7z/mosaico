@@ -280,15 +280,8 @@ fn route_fence(store: &Store, pubkey: &str, channel_h: &str) -> (u64, u64) {
 }
 
 fn insert_chat(store: &Store, id: &str, channel_h: &str, created_at: u64) -> RelayEvent {
-    let mut events: Vec<RelayEvent> = store
-        .view()
-        .events()
-        .iter()
-        .filter(|event| event.kind == 9)
-        .cloned()
-        .collect();
-    events.retain(|event| event.id != id);
-    let event = RelayEvent {
+    store.record_event_arrival(id).unwrap();
+    RelayEvent {
         id: id.into(),
         kind: 9,
         pubkey: "human".into(),
@@ -297,8 +290,5 @@ fn insert_chat(store: &Store, id: &str, channel_h: &str, created_at: u64) -> Rel
         d_tag: String::new(),
         content: id.into(),
         tags_json: "[]".into(),
-    };
-    events.push(event.clone());
-    store.install_test_relay_delivery(TestRelayDelivery::new().events(events));
-    event
+    }
 }

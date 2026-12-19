@@ -5,11 +5,7 @@ use anyhow::Result;
 use std::sync::Arc;
 
 pub(super) fn parent_hint(state: &DaemonState, session: &Session, channel: &str) -> Option<String> {
-    let relay_parent = state.with_store(|store| {
-        store
-            .channel_parent(channel)
-            .unwrap_or(crate::domain::ObservedParent::Unknown)
-    });
+    let relay_parent = state.view().channel_parent(channel);
     crate::fabric::nip29::readiness::effective_parent_hint(
         relay_parent,
         Some(&session.readiness_parent),
@@ -18,8 +14,9 @@ pub(super) fn parent_hint(state: &DaemonState, session: &Session, channel: &str)
 }
 
 pub(super) fn workspace(state: &DaemonState, session: &Session) -> Result<String> {
+    let view = state.view();
     state.with_store(|store| {
-        crate::workspace::WorkspacePathResolver::new(store).root_for_session(session)
+        crate::workspace::WorkspacePathResolver::new(store, &view).root_for_session(session)
     })
 }
 

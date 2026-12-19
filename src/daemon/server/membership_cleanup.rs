@@ -38,7 +38,7 @@ pub(in crate::daemon::server) async fn remove_revoked_session_memberships(
     let _lane = state.standing_sync.lock().await;
     let mut failures = Vec::new();
     for channel in channels {
-        let public_channel = state.with_store(|store| public_channel_label(store, &channel));
+        let public_channel = public_channel_label(&state.view(), &channel);
         let standing = state
             .with_store(|store| store.get_session_standing(pubkey, &channel))
             .ok()
@@ -80,8 +80,8 @@ pub(in crate::daemon::server) async fn remove_revoked_session_memberships(
     failures
 }
 
-fn public_channel_label(store: &crate::state::Store, channel_h: &str) -> String {
-    let path = crate::channel_ref::full_channel_ref(store, channel_h);
+fn public_channel_label(view: &crate::fabric::nip29::view::Nip29View, channel_h: &str) -> String {
+    let path = crate::channel_ref::full_channel_ref(view, channel_h);
     if path.is_empty() {
         "channel with unavailable public path".to_string()
     } else {
@@ -115,9 +115,7 @@ mod tests {
             .with_store(|store| store.grant_session_route(session, "joined", now_secs()))
             .unwrap();
 
-        assert!(!state
-            .with_store(|store| store.is_channel_member("active", "pk-operator-kill"))
-            .unwrap());
+        assert!(!state.view().is_channel_member("active", "pk-operator-kill"));
         assert_eq!(
             recorded_channels(&state, session),
             vec![String::from("active"), String::from("joined")]
@@ -126,15 +124,17 @@ mod tests {
 
     #[test]
     fn cleanup_failure_labels_never_expose_internal_channel_ids() {
-        let store = crate::state::Store::open_memory().unwrap();
-        store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-            crate::state::TestGroup::new("root").metadata("general", "", "", 1),
-            crate::state::TestGroup::new("opaque-child").metadata("review", "", "root", 2),
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
+        view.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("root").metadata("general", "", "", 1),
+            crate::fabric::nip29::view::TestGroup::new("opaque-child")
+                .metadata("review", "", "root", 2),
         ]));
+        let snap = view.current();
 
-        assert_eq!(public_channel_label(&store, "opaque-child"), "#root/review");
+        assert_eq!(public_channel_label(&snap, "opaque-child"), "#root/review");
         assert_eq!(
-            public_channel_label(&store, "unknown-internal-id"),
+            public_channel_label(&snap, "unknown-internal-id"),
             "channel with unavailable public path"
         );
     }

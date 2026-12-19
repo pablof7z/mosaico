@@ -1,5 +1,6 @@
 use super::super::DaemonState;
 use super::TaggedRecipient;
+use crate::fabric::nip29::view::Nip29View;
 use crate::session_state::SessionState;
 use crate::state::{Message, Store};
 use anyhow::Result;
@@ -103,8 +104,10 @@ pub(super) fn ack_like(message: &str) -> Option<Notice> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn untagged_agent_prefix(
     store: &Store,
+    view: &Nip29View,
     message: &str,
     channel: &str,
     channel_ref: String,
@@ -115,7 +118,8 @@ pub(super) fn untagged_agent_prefix(
     let Some(typed_label) = leading_label(message) else {
         return Ok(None);
     };
-    let candidates = participant_candidates(store, channel, self_pubkey, backend_pubkey, liveness)?;
+    let candidates =
+        participant_candidates(store, view, channel, self_pubkey, backend_pubkey, liveness)?;
     let exact = matching_candidates(&typed_label, &candidates, true);
     let matched = if exact.is_empty() {
         matching_candidates(&typed_label, &candidates, false)
@@ -225,17 +229,18 @@ struct Candidate {
 
 fn participant_candidates(
     store: &Store,
+    view: &Nip29View,
     channel: &str,
     self_pubkey: &str,
     backend_pubkey: &str,
     liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
-    for member in store.list_channel_members(channel)? {
+    for member in view.list_channel_members(channel) {
         if member.pubkey == self_pubkey || member.pubkey == backend_pubkey {
             continue;
         }
-        let profile = store.get_profile(&member.pubkey)?;
+        let profile = view.get_profile(&member.pubkey);
         if profile
             .as_ref()
             .is_some_and(|profile| profile.kind.is_backend())
@@ -243,7 +248,7 @@ fn participant_candidates(
             continue;
         }
         let session = store.get_session(&member.pubkey)?;
-        let status = store.get_status(&member.pubkey, channel)?;
+        let status = view.get_status(&member.pubkey, channel);
         if session.is_none() && status.is_none() {
             continue;
         }
@@ -340,6 +345,7 @@ pub(super) fn maybe_warn_unhosted(
 
 pub(super) fn suspension_notices(
     store: &Store,
+    view: &Nip29View,
     recipients: &[TaggedRecipient],
     liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Vec<Notice>> {
@@ -348,6 +354,7 @@ pub(super) fn suspension_notices(
         .map(|recipient| {
             suspension_notice(
                 store,
+                view,
                 &recipient.pubkey,
                 &recipient.channel,
                 Some(&recipient.label),
@@ -360,11 +367,13 @@ pub(super) fn suspension_notices(
 
 pub(super) fn reply_suspension_notices(
     store: &Store,
+    view: &Nip29View,
     original: &Message,
     liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Vec<Notice>> {
     suspension_notice(
         store,
+        view,
         &original.author_pubkey,
         &original.channel_h,
         None,
@@ -375,12 +384,13 @@ pub(super) fn reply_suspension_notices(
 
 pub(super) fn suspension_notice(
     store: &Store,
+    view: &Nip29View,
     pubkey: &str,
     channel: &str,
     target_label: Option<&str>,
     liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Option<Notice>> {
-    let (state, observed_label) = recipient_presence(store, pubkey, channel, liveness)?;
+    let (state, observed_label) = recipient_presence(store, view, pubkey, channel, liveness)?;
     if state != SessionState::Suspended {
         return Ok(None);
     }
@@ -395,13 +405,14 @@ pub(super) fn suspension_notice(
 
 fn recipient_presence(
     store: &Store,
+    view: &Nip29View,
     pubkey: &str,
     channel: &str,
     liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<(SessionState, Option<String>)> {
     let local = store.get_session(pubkey)?;
     if let Some(session) = local {
-        let published = store.get_status(pubkey, channel)?;
+        let published = view.get_status(pubkey, channel);
         let state =
             crate::session_presence::local(store, &session, published.as_ref(), liveness).state;
         let label = store
@@ -411,7 +422,7 @@ fn recipient_presence(
         return Ok((state, label));
     }
 
-    let status = store.get_status(pubkey, channel)?;
+    let status = view.get_status(pubkey, channel);
     Ok(match status {
         Some(status) => (
             crate::session_presence::remote(&status).state,

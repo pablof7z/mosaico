@@ -1,8 +1,8 @@
 use super::Nip29Provider;
 use crate::domain::DomainEvent;
+use crate::fabric::nip29::view::Nip29View;
 use crate::fabric::nip29::wire::Nip29WireCodec;
 use crate::fabric::nip29::{nostr_tag, wire};
-use crate::state::Store;
 
 #[derive(Default)]
 pub struct ProductDecode {
@@ -17,7 +17,7 @@ pub struct ProductDecode {
 ///
 /// Relay-derived state remains in Nostr runtime's delivered view. This function may read
 /// that view to enrich a display value, but it never persists a second copy.
-pub(crate) fn decode_product_event(event: &nostr::event::Event, store: &Store) -> ProductDecode {
+pub(crate) fn decode_product_event(event: &nostr::event::Event, view: &Nip29View) -> ProductDecode {
     // Group records are projected from the complete NIP-29 view, not decoded
     // into product events here.
     if matches!(event.kind.as_u16(), 39000..=39002) {
@@ -38,10 +38,8 @@ pub(crate) fn decode_product_event(event: &nostr::event::Event, store: &Store) -
 
         DomainEvent::ChatMessage(ref chat) => {
             let sender_pk = event.pubkey.to_hex();
-            if let Some(slug) = store
+            if let Some(slug) = view
                 .resolve_slug_for_pubkey(&sender_pk)
-                .ok()
-                .flatten()
                 .filter(|slug| !slug.is_empty())
             {
                 decoded.tail = Some(DomainEvent::ChatMessage(crate::domain::ChatMessage {
@@ -64,12 +62,8 @@ pub(crate) fn decode_product_event(event: &nostr::event::Event, store: &Store) -
 
 impl Nip29Provider {
     /// Decode one already Nostr runtime-delivered event for product presentation.
-    pub fn decode_product_event(
-        &self,
-        event: &nostr::event::Event,
-        store: &Store,
-    ) -> ProductDecode {
-        let decoded = decode_product_event(event, store);
+    pub fn decode_product_event(&self, event: &nostr::event::Event) -> ProductDecode {
+        let decoded = decode_product_event(event, &self.view.current());
         if let Some(channel) = roster_snapshot_channel(event) {
             self.readiness.invalidate_channel(channel);
         }
@@ -87,7 +81,8 @@ fn roster_snapshot_channel(event: &nostr::event::Event) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{RegisterSession, Store, TestGroup, TestGroupDelivery};
+    use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery};
+    use crate::state::{RegisterSession, Store};
     use nostr::event::Tag;
     use nostr::event::{EventBuilder, FinalizeEvent, Kind};
     use nostr::key::Keys;
@@ -164,6 +159,7 @@ mod tests {
     #[test]
     fn chat_decode_reads_observed_recipients_without_executing_delivery() {
         let store = Store::open_memory().unwrap();
+        let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
         let sender_keys = Keys::generate();
         let receiver_keys = Keys::generate();
         let sender_pk = sender_keys.public_key().to_hex();
@@ -171,9 +167,11 @@ mod tests {
 
         register(&store, &sender_pk, "mychannel", "sender-ext");
         register(&store, &receiver_pk, "mychannel", "receiver-ext");
-        store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("mychannel")
-            .admins(Vec::new())
-            .members(vec![sender_pk.clone(), receiver_pk.clone()])]));
+        view_store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new(
+            "mychannel",
+        )
+        .admins(Vec::new())
+        .members(vec![sender_pk.clone(), receiver_pk.clone()])]));
 
         // Ambient message (no p-tag): observed by Nostr runtime, inbox stays empty.
         let ambient = build_event(
@@ -182,16 +180,16 @@ mod tests {
             "heads up: I pushed the parser fix",
             vec![tag(&["h", "mychannel"])],
         );
-        store.install_test_relay_delivery(
-            crate::state::TestRelayDelivery::new().events([relay_event(&ambient)]),
+        view_store.install_test_relay_delivery(
+            crate::fabric::nip29::view::TestRelayDelivery::new().events([relay_event(&ambient)]),
         );
-        decode_product_event(&ambient, &store);
+        decode_product_event(&ambient, &view_store.current());
         assert!(store
             .peek_pending_for_pubkey(&receiver_pk)
             .unwrap()
             .is_empty());
-        assert!(store
-            .view()
+        assert!(view_store
+            .current()
             .events()
             .iter()
             .any(|e| e.id == ambient.id.to_hex()));
@@ -205,15 +203,18 @@ mod tests {
             "hey receiver, LGTM",
             vec![tag(&["h", "mychannel"]), tag(&["p", &receiver_pk])],
         );
-        store.install_test_relay_delivery(
-            crate::state::TestRelayDelivery::new()
+        view_store.install_test_relay_delivery(
+            crate::fabric::nip29::view::TestRelayDelivery::new()
                 .events([relay_event(&ambient), relay_event(&mention)]),
         );
-        decode_product_event(&mention, &store);
+        decode_product_event(&mention, &view_store.current());
         let receiver_rows = store.peek_pending_for_pubkey(&receiver_pk).unwrap();
         assert!(receiver_rows.is_empty());
         assert_eq!(
-            store.message_recipients(&mention.id.to_hex()).unwrap()[0].recipient_pubkey,
+            view_store
+                .current()
+                .message_recipients(&mention.id.to_hex())[0]
+                .recipient_pubkey,
             receiver_pk
         );
         assert!(
@@ -227,7 +228,7 @@ mod tests {
 
     #[test]
     fn reaction_decodes_to_passive_projection_only_and_never_wakes() {
-        let store = Store::open_memory().unwrap();
+        let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
         let author_keys = Keys::generate();
         let reactor_keys = Keys::generate();
         let author_pk = author_keys.public_key().to_hex();
@@ -241,32 +242,35 @@ mod tests {
             "👍",
             vec![tag(&["e", &target_id]), tag(&["h", "c"])],
         );
-        store.install_test_relay_delivery(
-            crate::state::TestRelayDelivery::new()
+        view_store.install_test_relay_delivery(
+            crate::fabric::nip29::view::TestRelayDelivery::new()
                 .events([relay_event(&chat), relay_event(&reaction)]),
         );
-        let outcome = decode_product_event(&reaction, &store);
+        let outcome = decode_product_event(&reaction, &view_store.current());
 
         // Passive: no tail, no wake, no inbox row, no recipient edge.
         assert!(outcome.tail.is_none(), "reaction emits no tail");
         assert!(
-            store.message_recipients(&target_id).unwrap().is_empty(),
+            view_store
+                .current()
+                .message_recipients(&target_id)
+                .is_empty(),
             "reaction writes no recipient edge (no inject path)"
         );
 
         // Exactly one reaction row, joined to the target body.
-        let rows = store
-            .reactions_on_authored_after(&author_pk, 0, 10)
-            .unwrap();
+        let rows = view_store
+            .current()
+            .reactions_on_authored_after(&author_pk, 0, 10);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].emoji, "👍");
         assert_eq!(rows[0].target_body, "pushed the fix");
 
         // Decoding the same observed row again does not create product state.
-        decode_product_event(&reaction, &store);
-        let rows = store
-            .reactions_on_authored_after(&author_pk, 0, 10)
-            .unwrap();
+        decode_product_event(&reaction, &view_store.current());
+        let rows = view_store
+            .current()
+            .reactions_on_authored_after(&author_pk, 0, 10);
         assert_eq!(rows.len(), 1, "replayed reaction stays a single row");
     }
 }

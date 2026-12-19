@@ -1,11 +1,11 @@
 use crate::console_style::NameColors;
-use crate::state::Store;
+use crate::fabric::nip29::view::Nip29View;
 use crate::who_snapshot::OtherRootSummary;
 use owo_colors::OwoColorize as _;
 use std::fmt::Write as _;
 
 pub(super) fn append_other_roots(
-    store: &Store,
+    view: &Nip29View,
     out: &mut String,
     other_roots: &[OtherRootSummary],
     colors: NameColors,
@@ -23,7 +23,7 @@ pub(super) fn append_other_roots(
         let name = if color {
             colors.paint(
                 &root.root,
-                &crate::workspace::name_for_root(store.view().groups(), &root.root),
+                &crate::workspace::name_for_root(view.groups(), &root.root),
                 true,
             )
         } else {

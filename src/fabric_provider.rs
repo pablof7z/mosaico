@@ -289,6 +289,10 @@ impl Nip29Provider {
         }
     }
 
+    pub(crate) fn current_view(&self) -> Arc<crate::fabric::nip29::view::Nip29View> {
+        self.view.current()
+    }
+
     pub(in crate::fabric_provider) fn with_store<R>(&self, f: impl FnOnce(&Store) -> R) -> R {
         let store = self.store.lock().expect("store mutex poisoned");
         f(&store)

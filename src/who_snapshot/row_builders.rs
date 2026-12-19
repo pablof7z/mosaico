@@ -87,12 +87,13 @@ pub(super) fn peer_slug(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{TestGroup, TestGroupDelivery};
+    use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery};
 
     #[test]
     fn current_peer_row_preserves_reported_working_state_and_activity() {
         let store = crate::state::Store::open_memory().unwrap();
-        store.install_test_group_delivery(TestGroupDelivery::new([
+        let view_store = Nip29ViewStore::default();
+        view_store.install_test_group_delivery(TestGroupDelivery::new([
             TestGroup::new("root").metadata("root", "", "", 1)
         ]));
         let status = Status {
@@ -109,8 +110,12 @@ mod tests {
             updated_at: 90,
             expiration: 100,
         };
-        let aggregation =
-            crate::who_aggregation::WhoAggregation::load(&store, &Default::default()).unwrap();
+        let aggregation = crate::who_aggregation::WhoAggregation::load(
+            &store,
+            &view_store.current(),
+            &Default::default(),
+        )
+        .unwrap();
         let row = peer_row(&aggregation, &status, "laptop", 101).unwrap();
         assert_eq!(row.state, crate::session_state::SessionState::Working);
         assert_eq!(row.activity, "stale live activity");

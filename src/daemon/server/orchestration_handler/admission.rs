@@ -17,29 +17,20 @@ pub(super) async fn admission(
     let event_id = event.id.to_hex();
     let short = &event_id[..event_id.len().min(8)];
     let signer = event.pubkey.to_hex();
-    let admin = state.with_store(|s| {
-        Ok::<_, anyhow::Error>(
-            s.is_channel_admin(&op.parent, &signer)? || s.is_channel_admin(&op.child_h, &signer)?,
-        )
-    });
-    match admin {
-        Ok(true) => {}
-        Ok(false) => {
-            tracing::debug!(
-                event_id = %short,
-                signer = %crate::util::pubkey_short(&signer),
-                parent = %op.parent,
-                child = %op.child_h,
-                "orchestration signer is not (yet) an admin"
-            );
-            return Some(ClaimOutcome::Retry(
-                "signer is not (yet) a parent or child admin",
-            ));
-        }
-        Err(error) => {
-            tracing::debug!(event_id = %short, error = %format!("{error:#}"), "orchestration admin lookup failed");
-            return Some(ClaimOutcome::Retry("admin state could not be verified"));
-        }
+    let view = state.view();
+    let admin =
+        view.is_channel_admin(&op.parent, &signer) || view.is_channel_admin(&op.child_h, &signer);
+    if !admin {
+        tracing::debug!(
+            event_id = %short,
+            signer = %crate::util::pubkey_short(&signer),
+            parent = %op.parent,
+            child = %op.child_h,
+            "orchestration signer is not (yet) an admin"
+        );
+        return Some(ClaimOutcome::Retry(
+            "signer is not (yet) a parent or child admin",
+        ));
     }
 
     match state.provider().try_fetch_group_parent(&op.child_h).await {

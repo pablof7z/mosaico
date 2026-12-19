@@ -1,5 +1,6 @@
 use super::*;
-use crate::state::{Profile, RegisterSession, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RegisterSession};
 
 const PUBKEY: &str = "pi-pubkey";
 const NATIVE_ID: &str = "pi-native-id";
@@ -18,22 +19,22 @@ async fn seeded_state() -> (Arc<DaemonState>, crate::state::Session) {
 
 async fn seeded_state_with_transport(transport: &str) -> (Arc<DaemonState>, crate::state::Session) {
     let state = DaemonState::new_for_test().await;
+    state.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("room").metadata("Room", "", "", 1)
+    ]));
+    state.install_test_relay_delivery(TestRelayDelivery::new().profiles([Profile {
+        pubkey: "peer-pubkey".into(),
+        name: "peer".into(),
+        slug: "peer".into(),
+        agent_slug: String::new(),
+        host: String::new(),
+        kind: crate::domain::ProfileKind::Agent,
+        agents: Vec::new(),
+        workspaces: Vec::new(),
+        updated_at: 1,
+    }]));
     let session = state
         .with_store(|store| {
-            store.install_test_group_delivery(TestGroupDelivery::new([
-                TestGroup::new("room").metadata("Room", "", "", 1)
-            ]));
-            store.install_test_relay_delivery(TestRelayDelivery::new().profiles([Profile {
-                pubkey: "peer-pubkey".into(),
-                name: "peer".into(),
-                slug: "peer".into(),
-                agent_slug: String::new(),
-                host: String::new(),
-                kind: crate::domain::ProfileKind::Agent,
-                agents: Vec::new(),
-                workspaces: Vec::new(),
-                updated_at: 1,
-            }]));
             store.reserve_session_with_facts(
                 &RegisterSession {
                     pubkey: PUBKEY.into(),

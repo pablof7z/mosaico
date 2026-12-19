@@ -8,6 +8,7 @@
 use super::super::*;
 use super::paths::{absolute_path_segments, subtree_paths};
 use crate::channel_ref::CHANNEL_PATH_PREFIX;
+use crate::fabric::nip29::view::Nip29View;
 
 /// Every channel argument is full-path-only. `label` names the argument in the
 /// error so the caller sees which one it was (`channel`, `--parent-channel`…).
@@ -32,19 +33,18 @@ pub(in crate::daemon::server) enum ChannelResolution {
 /// Walk `parent` links up from `channel` to the top-level channel root.
 pub(in crate::daemon::server) fn root_channel(
     store: &crate::state::Store,
+    view: &Nip29View,
     channel: &str,
 ) -> Result<String> {
-    crate::workspace::WorkspacePathResolver::new(store).root_for_channel(channel)
+    crate::workspace::WorkspacePathResolver::new(store, view).root_for_channel(channel)
 }
 
 /// The top-level channel whose durable public root slug matches `slug`, if any.
 pub(in crate::daemon::server) fn root_channel_by_slug(
-    store: &crate::state::Store,
+    view: &Nip29View,
     slug: &str,
 ) -> Option<String> {
-    store
-        .list_root_channels()
-        .unwrap_or_default()
+    view.list_root_channels()
         .into_iter()
         .find(|channel| channel.channel_h == slug)
         .map(|c| c.channel_h)
@@ -56,7 +56,7 @@ pub(in crate::daemon::server) fn root_channel_by_slug(
 ///     lookup under the previous segment. Any miss is `NotFound` — there is
 ///     no fuzzy/suffix matching once a full path is required.
 pub(in crate::daemon::server) fn resolve_absolute_channel_ref(
-    store: &crate::state::Store,
+    view: &Nip29View,
     reference: &str,
 ) -> ChannelResolution {
     let reference = reference.trim();
@@ -66,13 +66,13 @@ pub(in crate::daemon::server) fn resolve_absolute_channel_ref(
     let Some(segments) = absolute_path_segments(reference) else {
         return ChannelResolution::NotFound;
     };
-    let Some(workspace_h) = root_channel_by_slug(store, &segments[0]) else {
+    let Some(workspace_h) = root_channel_by_slug(view, &segments[0]) else {
         return ChannelResolution::NotFound;
     };
     if segments.len() == 1 {
         return ChannelResolution::Unique(workspace_h);
     }
-    let channels = store.list_channels().unwrap_or_default();
+    let channels = view.list_channels();
     let mut by_parent: std::collections::HashMap<&str, Vec<&crate::state::Channel>> =
         std::collections::HashMap::new();
     for c in &channels {
@@ -97,7 +97,7 @@ pub(in crate::daemon::server) fn resolve_absolute_channel_ref(
 /// top-level workspace — the caller may have meant to address that workspace
 /// directly instead of nesting under the first one.
 pub(in crate::daemon::server) fn describe_missing_channel(
-    store: &crate::state::Store,
+    view: &Nip29View,
     reference: &str,
 ) -> String {
     let Some(segments) = absolute_path_segments(reference) else {
@@ -106,9 +106,9 @@ pub(in crate::daemon::server) fn describe_missing_channel(
         );
     };
     let mut out = format!("no channel matching {reference:?}.");
-    match root_channel_by_slug(store, &segments[0]) {
+    match root_channel_by_slug(view, &segments[0]) {
         None => {
-            let known = workspace_slugs(store);
+            let known = workspace_slugs(view);
             if known.is_empty() {
                 out.push_str(" No workspaces exist yet.");
             } else {
@@ -123,7 +123,7 @@ pub(in crate::daemon::server) fn describe_missing_channel(
             out.push_str(&format!(
                 "\nChannels in {CHANNEL_PATH_PREFIX}{}:\n{}",
                 segments[0],
-                render_workspace_channels(store, &segments[0], &workspace_h)
+                render_workspace_channels(view, &segments[0], &workspace_h)
             ));
             let mut shown = std::collections::HashSet::new();
             shown.insert(segments[0].to_lowercase());
@@ -131,10 +131,10 @@ pub(in crate::daemon::server) fn describe_missing_channel(
                 if !shown.insert(seg.to_lowercase()) {
                     continue;
                 }
-                if let Some(other_h) = root_channel_by_slug(store, seg) {
+                if let Some(other_h) = root_channel_by_slug(view, seg) {
                     out.push_str(&format!(
                         "\n{CHANNEL_PATH_PREFIX}{seg} is also a separate workspace. Channels in {CHANNEL_PATH_PREFIX}{seg}:\n{}",
-                        render_workspace_channels(store, seg, &other_h)
+                        render_workspace_channels(view, seg, &other_h)
                     ));
                 }
             }
@@ -143,10 +143,9 @@ pub(in crate::daemon::server) fn describe_missing_channel(
     out
 }
 
-fn workspace_slugs(store: &crate::state::Store) -> Vec<String> {
-    let mut names: Vec<String> = store
+fn workspace_slugs(view: &Nip29View) -> Vec<String> {
+    let mut names: Vec<String> = view
         .list_root_channels()
-        .unwrap_or_default()
         .into_iter()
         .map(|c| crate::channel_ref::format_channel_ref(&c.channel_h, &[]))
         .collect();
@@ -154,13 +153,9 @@ fn workspace_slugs(store: &crate::state::Store) -> Vec<String> {
     names
 }
 
-fn render_workspace_channels(
-    store: &crate::state::Store,
-    workspace_slug: &str,
-    workspace_h: &str,
-) -> String {
+fn render_workspace_channels(view: &Nip29View, workspace_slug: &str, workspace_h: &str) -> String {
     let mut lines = vec![format!("  {CHANNEL_PATH_PREFIX}{workspace_slug}")];
-    let mut paths = subtree_paths(store, workspace_h);
+    let mut paths = subtree_paths(view, workspace_h);
     paths.sort_by(|a, b| a.1.cmp(&b.1));
     for (_, segs) in paths {
         lines.push(format!(

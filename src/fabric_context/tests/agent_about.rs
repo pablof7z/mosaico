@@ -39,7 +39,7 @@ fn canonical_context_and_human_view_keep_host_capabilities() {
     assert!(human.contains("Available agents"));
     assert!(human.contains("@helper@laptop  For testing"));
 
-    let empty = Store::open_memory().unwrap();
+    let empty = TestFixture::new();
     empty.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("solo")
         .metadata("solo", "", "", 1)
         .admins(Vec::new())

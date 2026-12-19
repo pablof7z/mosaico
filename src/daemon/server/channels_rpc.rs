@@ -36,29 +36,26 @@ pub(in crate::daemon::server) async fn rpc_channel_create(
     // changes a session's channel memberships except for this additive join.
     let creator_rec = resolve_session(state, &CallerAnchor::from_params(params)).ok();
 
-    let parent = match state.with_store(|s| absolute::resolve_absolute_channel_ref(s, &parent_ref))
-    {
+    let view = state.view();
+    let parent = match absolute::resolve_absolute_channel_ref(&view, &parent_ref) {
         super::ChannelResolution::Unique(h) => h,
         super::ChannelResolution::NotFound => {
-            anyhow::bail!(
-                "{}",
-                state.with_store(|s| absolute::describe_missing_channel(s, &parent_ref))
-            )
+            anyhow::bail!("{}", absolute::describe_missing_channel(&view, &parent_ref))
         }
     };
 
-    let workspace_root =
-        state.with_store(|store| match store.get_channel(&parent).ok().flatten() {
-            Some(channel) if channel.parent.is_empty() => Some(channel.channel_h),
-            None => Some(parent.clone()),
-            _ => None,
-        });
+    let workspace_root = match view.get_channel(&parent) {
+        Some(channel) if channel.parent.is_empty() => Some(channel.channel_h),
+        None => Some(parent.clone()),
+        _ => None,
+    };
     crate::channel_name::validate_child(&name, workspace_root.as_deref())?;
 
     // Names are unique per parent. A duplicate is an error, not a silent no-op.
-    if let Some(existing) = state.with_store(|s| s.channel_id_for_name(&parent, &name))? {
-        let existing = state
-            .with_store(|store| super::channel_resolve::channel_reference_for(store, &existing))?;
+    if let Some(existing) = view.channel_id_for_name(&parent, &name) {
+        let existing = state.with_store(|store| {
+            super::channel_resolve::channel_reference_for(store, &view, &existing)
+        })?;
         anyhow::bail!("channel {existing} already exists");
     }
 
@@ -137,8 +134,9 @@ pub(in crate::daemon::server) async fn rpc_channel_create(
                 CHANNEL_CREATE_READY_TIMEOUT.as_secs()
             )
         })?;
-    let parent_ref =
-        state.with_store(|store| super::channel_resolve::channel_reference_for(store, &parent))?;
+    let view = state.view();
+    let parent_ref = state
+        .with_store(|store| super::channel_resolve::channel_reference_for(store, &view, &parent))?;
     gate.require_ready(format!(
         "channel_create could not provision {name:?} below {parent_ref}"
     ))?;
@@ -196,8 +194,10 @@ pub(in crate::daemon::server) async fn rpc_channel_create(
 
     let joined = creator_rec.is_some();
 
-    let channel =
-        state.with_store(|store| super::channel_resolve::channel_reference_for(store, &child_h))?;
+    let view = state.view();
+    let channel = state.with_store(|store| {
+        super::channel_resolve::channel_reference_for(store, &view, &child_h)
+    })?;
     Ok(serde_json::json!({
         "channel": channel,
         "creator": creator.unwrap_or_default(),

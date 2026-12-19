@@ -46,8 +46,7 @@ impl DaemonState {
         };
         let nostr = Arc::new(crate::nostr_runtime::NostrRuntime::new(&relay).unwrap());
         let view = Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default());
-        let mut store = Store::open_memory().expect("in-memory store");
-        store.bind_nip29_view(view.clone());
+        let store = Store::open_memory().expect("in-memory store");
         let store = Arc::new(Mutex::new(store));
         let provider = Arc::new(Nip29Provider::new(
             nostr.clone(),
@@ -87,5 +86,26 @@ impl DaemonState {
             leaving: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             mcp_actor_sync: tokio::sync::Mutex::new(()),
         })
+    }
+
+    pub(crate) fn install_test_group_delivery(
+        &self,
+        delivery: crate::fabric::nip29::view::TestGroupDelivery,
+    ) {
+        self.nip29_view().install_test_group_delivery(delivery);
+    }
+
+    pub(crate) fn install_test_relay_delivery(
+        &self,
+        delivery: crate::fabric::nip29::view::TestRelayDelivery,
+    ) {
+        self.with_store(|store| {
+            for event_id in delivery.event_ids() {
+                store
+                    .record_event_arrival(event_id)
+                    .expect("recording test event arrival");
+            }
+        });
+        self.nip29_view().install_test_relay_delivery(delivery);
     }
 }

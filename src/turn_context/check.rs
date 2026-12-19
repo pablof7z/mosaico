@@ -1,3 +1,4 @@
+use crate::fabric::nip29::view::Nip29View;
 use crate::fabric_context::{capture_inputs, inbox_seed, FabricContextInput};
 use crate::state::{Session, Store};
 use anyhow::Result;
@@ -10,6 +11,7 @@ use super::TurnContext;
 #[cfg(test)]
 pub(crate) fn assemble_turn_check_context(
     store: &std::sync::Mutex<Store>,
+    view: &Nip29View,
     rec: &Session,
     self_host: &str,
     delta_since: Option<u64>,
@@ -18,6 +20,7 @@ pub(crate) fn assemble_turn_check_context(
     let hook_contexts = super::HookContextStates::default();
     assemble_turn_check(
         store,
+        view,
         rec,
         self_host,
         delta_since,
@@ -34,6 +37,7 @@ pub(crate) fn assemble_turn_check_context(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_check(
     store: &std::sync::Mutex<Store>,
+    view: &Nip29View,
     rec: &Session,
     self_host: &str,
     delta_since: Option<u64>,
@@ -50,13 +54,13 @@ pub(crate) fn assemble_turn_check(
     let self_pubkey = self_instance.pubkey;
     let (joined, joined_read_failed) = {
         let s = store.lock().expect("store mutex poisoned");
-        joined_channels(&s, rec)
+        joined_channels(&s, view, rec)
     };
 
     let mut read_failed = joined_read_failed;
     let direct_mentions = {
         let s = store.lock().expect("store mutex poisoned");
-        match take_inbox(&s, &rec.pubkey, now) {
+        match take_inbox(&s, view, &rec.pubkey, now) {
             Ok(rows) => rows,
             Err(e) => {
                 tracing::error!(
@@ -72,7 +76,7 @@ pub(crate) fn assemble_turn_check(
     if let Some(since) = delta_since {
         let s = store.lock().expect("store mutex poisoned");
         let (_ambient, ambient_failed) =
-            ambient_by_joined_channel(&s, &joined, since, &self_pubkey);
+            ambient_by_joined_channel(&s, view, &joined, since, &self_pubkey);
         read_failed |= ambient_failed;
     }
 
@@ -94,6 +98,7 @@ pub(crate) fn assemble_turn_check(
         let headless = crate::session_host::session_is_headless(&s, rec);
         capture_inputs(
             &s,
+            view,
             &FabricContextInput {
                 session: Some(rec),
                 scope: &scope,

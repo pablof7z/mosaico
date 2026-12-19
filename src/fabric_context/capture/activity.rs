@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::read;
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::Store;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,17 +38,17 @@ pub(in crate::fabric_context) struct NativeFailureCap {
 
 pub(super) fn status_caps(
     store: &Store,
+    view: &Nip29View,
     channel: &str,
     local_host: &str,
     liveness: &crate::session_presence::DeliveryLiveness,
     identities: &mut read::IdentityCaps,
 ) -> Vec<StatusCap> {
-    let mut rows = store
+    let mut rows = view
         .statuses_in_channel(channel)
-        .unwrap_or_default()
         .into_iter()
         .map(|status| {
-            read::resolve_pubkey(store, &status.pubkey, local_host, identities);
+            read::resolve_pubkey(store, view, &status.pubkey, local_host, identities);
             let local_session = store
                 .get_session(&status.pubkey)
                 .ok()
@@ -60,7 +61,7 @@ pub(super) fn status_caps(
                 crate::session_presence::local(store, session, Some(&status), liveness)
             });
             StatusCap {
-                host: read::profile_host(store, &status.pubkey),
+                host: read::profile_host(view, &status.pubkey),
                 slug: status.slug,
                 pubkey: status.pubkey,
                 workspace: local_session
@@ -93,7 +94,7 @@ pub(super) fn status_caps(
         if !routed || rows.iter().any(|row| row.pubkey == session.pubkey) {
             continue;
         }
-        read::resolve_pubkey(store, &session.pubkey, local_host, identities);
+        read::resolve_pubkey(store, view, &session.pubkey, local_host, identities);
         let presence = crate::session_presence::local(store, &session, None, liveness);
         let native_failure = native_failure(store, &session);
         let slug = store

@@ -1,11 +1,10 @@
 //! The human/terminal projection of the same fabric view the agents get.
 
 use crate::console_style::NameColors;
-use crate::fabric_context::render_fabric_context_human;
 
 use super::{
-    chat, idle_status, input, profile, seed_profiles, seed_store, session, TestRelayDelivery,
-    OTHER_PK, SELF_PK,
+    chat, idle_status, input, profile, render_fabric_context_human, seed_profiles, seed_store,
+    session, TestRelayDelivery, OTHER_PK, SELF_PK,
 };
 
 #[test]

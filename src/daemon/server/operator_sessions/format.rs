@@ -2,6 +2,7 @@
 //! native outcomes, and unbound live PTY supervisors.
 
 use super::OperatorEndpoint;
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::Store;
 use anyhow::Result;
 use std::collections::{BTreeMap, HashMap};
@@ -21,6 +22,7 @@ pub(super) fn native_outcome_value(row: crate::state::NativeTurnAttempt) -> serd
 
 pub(super) fn session_workspaces(
     store: &Store,
+    view: &Nip29View,
     route_ids: &[String],
     channels: &HashMap<String, crate::state::Channel>,
     workspace_paths: &HashMap<String, String>,
@@ -28,7 +30,7 @@ pub(super) fn session_workspaces(
 ) -> Result<Vec<serde_json::Value>> {
     let mut grouped = BTreeMap::<String, Vec<&str>>::new();
     for channel_id in route_ids {
-        let root_id = cached_root_for_channel(store, channel_id, channel_roots)?;
+        let root_id = cached_root_for_channel(store, view, channel_id, channel_roots)?;
         grouped.entry(root_id).or_default().push(channel_id);
     }
     Ok(grouped
@@ -52,6 +54,7 @@ pub(super) fn session_workspaces(
 
 pub(super) fn unbound_endpoint_value(
     store: &Store,
+    view: &Nip29View,
     host: &str,
     endpoint: &OperatorEndpoint,
     channels: &HashMap<String, crate::state::Channel>,
@@ -60,7 +63,7 @@ pub(super) fn unbound_endpoint_value(
 ) -> Result<serde_json::Value> {
     let meta = &endpoint.metadata;
     let workspace_name = channel_name(channels.get(&meta.root), &meta.root);
-    let root_id = cached_root_for_channel(store, &meta.root, channel_roots)?;
+    let root_id = cached_root_for_channel(store, view, &meta.root, channel_roots)?;
     let workspace_path = workspace_paths
         .get(&root_id)
         .cloned()
@@ -107,13 +110,15 @@ pub(super) fn unbound_endpoint_value(
 
 fn cached_root_for_channel(
     store: &Store,
+    view: &Nip29View,
     channel_id: &str,
     cache: &mut HashMap<String, String>,
 ) -> Result<String> {
     if let Some(root) = cache.get(channel_id) {
         return Ok(root.clone());
     }
-    let root = crate::workspace::WorkspacePathResolver::new(store).root_for_channel(channel_id)?;
+    let root =
+        crate::workspace::WorkspacePathResolver::new(store, view).root_for_channel(channel_id)?;
     cache.insert(channel_id.to_string(), root.clone());
     Ok(root)
 }

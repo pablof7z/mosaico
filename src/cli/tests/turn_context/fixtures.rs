@@ -1,6 +1,5 @@
-use crate::state::{
-    Profile, RelayEvent, Session, Status, Store, TestGroup, TestGroupDelivery, TestRelayDelivery,
-};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RelayEvent, Session, Status, Store};
 
 pub(super) const BACKEND: &str = "pk-backend";
 
@@ -36,32 +35,35 @@ pub(super) fn observed_status(
 
 pub(super) fn install_relay_delivery(
     store: &Store,
+    view: &Nip29ViewStore,
     statuses: impl IntoIterator<Item = Status>,
     events: impl IntoIterator<Item = RelayEvent>,
 ) {
-    store.install_test_relay_delivery(
-        TestRelayDelivery::new()
-            .profiles([Profile {
-                pubkey: "pk-coder".into(),
-                name: "coder".into(),
-                slug: "coder".into(),
-                agent_slug: "coder".into(),
-                host: "laptop".into(),
-                kind: crate::domain::ProfileKind::Agent,
-                agents: Vec::new(),
-                workspaces: Vec::new(),
-                updated_at: 1,
-            }])
-            .statuses(statuses)
-            .events(events),
-    );
+    let delivery = TestRelayDelivery::new()
+        .profiles([Profile {
+            pubkey: "pk-coder".into(),
+            name: "coder".into(),
+            slug: "coder".into(),
+            agent_slug: "coder".into(),
+            host: "laptop".into(),
+            kind: crate::domain::ProfileKind::Agent,
+            agents: Vec::new(),
+            workspaces: Vec::new(),
+            updated_at: 1,
+        }])
+        .statuses(statuses)
+        .events(events);
+    for event_id in delivery.event_ids() {
+        store.record_event_arrival(event_id).unwrap();
+    }
+    view.install_test_relay_delivery(delivery);
 }
 
 /// Install the `proj` group and a complete empty Nostr runtime row delivery.
-pub(super) fn seed_channel(store: &Store) {
+pub(super) fn seed_channel(store: &Store, view: &Nip29ViewStore) {
     // Opaque id "proj" with a distinct human name "main" (production ids are random, never the name).
-    install_channel_delivery(store, ["pk-coder".to_string()]);
-    install_relay_delivery(store, [], []);
+    install_channel_delivery(view, ["pk-coder".to_string()]);
+    install_relay_delivery(store, view, [], []);
     store
         .reserve_hook_session_for_test(&crate::state::RegisterSession {
             pubkey: "pk-coder".to_string(),
@@ -75,8 +77,11 @@ pub(super) fn seed_channel(store: &Store) {
         .unwrap();
 }
 
-pub(super) fn install_channel_delivery(store: &Store, members: impl IntoIterator<Item = String>) {
-    store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("proj")
+pub(super) fn install_channel_delivery(
+    view: &Nip29ViewStore,
+    members: impl IntoIterator<Item = String>,
+) {
+    view.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("proj")
         .metadata("main", "", "", 1)
         .admins(Vec::new())
         .members(members)]));

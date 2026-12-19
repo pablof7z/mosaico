@@ -1,5 +1,6 @@
 use super::*;
-use crate::state::{Profile, RelayEvent, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RelayEvent};
 use nostr::key::Keys;
 use std::cell::RefCell;
 
@@ -20,15 +21,13 @@ impl Fixture {
             profile(&pablo, "Pablo", "", ""),
             profile(&agent, "mist-codex", "codex", "remote"),
         ];
-        state.with_store(|store| {
-            store.install_test_group_delivery(TestGroupDelivery::new([
-                TestGroup::new("root").metadata("general", "", "", 1),
-                TestGroup::new("child").metadata("research", "", "root", 2),
-                TestGroup::new("deep").metadata("notes", "", "child", 3),
-                TestGroup::new("other").metadata("general", "", "", 4),
-            ]));
-            store.install_test_relay_delivery(TestRelayDelivery::new().profiles(profiles.clone()));
-        });
+        state.install_test_group_delivery(TestGroupDelivery::new([
+            TestGroup::new("root").metadata("general", "", "", 1),
+            TestGroup::new("child").metadata("research", "", "root", 2),
+            TestGroup::new("deep").metadata("notes", "", "child", 3),
+            TestGroup::new("other").metadata("general", "", "", 4),
+        ]));
+        state.install_test_relay_delivery(TestRelayDelivery::new().profiles(profiles.clone()));
         Self {
             state,
             profiles,
@@ -61,13 +60,11 @@ impl Fixture {
     }
 
     fn refresh(&self) {
-        self.state.with_store(|store| {
-            store.install_test_relay_delivery(
-                TestRelayDelivery::new()
-                    .profiles(self.profiles.clone())
-                    .events(self.events.borrow().clone()),
-            );
-        });
+        self.state.install_test_relay_delivery(
+            TestRelayDelivery::new()
+                .profiles(self.profiles.clone())
+                .events(self.events.borrow().clone()),
+        );
     }
 
     fn search(&self, params: serde_json::Value) -> serde_json::Value {

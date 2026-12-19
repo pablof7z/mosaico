@@ -1,3 +1,4 @@
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::Store;
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,12 +94,13 @@ pub(crate) enum WhoSource {
 
 pub(crate) fn load_who_snapshot(
     store: &Store,
+    view: &Nip29View,
     liveness: &crate::session_presence::DeliveryLiveness,
     current_root: Option<&str>,
     now: u64,
     daemon_host: &str,
 ) -> Result<WhoSnapshot> {
-    let aggregation = crate::who_aggregation::WhoAggregation::load(store, liveness)?;
+    let aggregation = crate::who_aggregation::WhoAggregation::load(store, view, liveness)?;
     build_who_snapshot(&aggregation, current_root, now, daemon_host)
 }
 

@@ -149,8 +149,9 @@ pub(super) async fn rpc_dispatch(
         &ack,
     )
     .await?;
+    let view = state.view();
     let channel_ref = state
-        .with_store(|s| super::channel_resolve::channel_reference_for(s, &route_channel))
+        .with_store(|s| super::channel_resolve::channel_reference_for(s, &view, &route_channel))
         .unwrap_or_else(|_| crate::channel_ref::format_channel_ref(&route_channel, &[]));
     Ok(serde_json::json!({
         "dispatch_event_id": dispatch_event_id,
@@ -239,10 +240,11 @@ fn first_shared_channel(
     {
         return Ok(ch.clone());
     }
+    let view = state.view();
     let refs = state.with_store(|s| {
         joined
             .iter()
-            .map(|(h, _)| super::channel_resolve::channel_reference_for(s, h))
+            .map(|(h, _)| super::channel_resolve::channel_reference_for(s, &view, h))
             .collect::<Result<Vec<_>>>()
     })?;
     anyhow::bail!(
@@ -300,9 +302,7 @@ async fn wait_dispatch_ack(
         .context("dispatched agent did not ACK after 30 seconds")?;
     let mut ack = dispatch_ack_from_events(&events, route_channel, &dispatch_event_id)
         .context("referenced relay event was not a valid dispatch ACK")?;
-    let member_in_view = state
-        .with_store(|s| s.is_channel_member(route_channel, &ack.pubkey))
-        .unwrap_or(false);
+    let member_in_view = state.view().is_channel_member(route_channel, &ack.pubkey);
     if !member_in_view {
         let snapshot = state
             .provider()

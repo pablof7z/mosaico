@@ -12,27 +12,24 @@
 //! instead of a raw pubkey: their slug never rides the wire, so the only way to
 //! learn it is their `kind:0`.
 
+use crate::fabric::nip29::view::{Nip29View, Nip29ViewStore};
 use crate::fabric_provider::Nip29Provider;
-use crate::state::Store;
 use crate::util::pubkey_short;
 use nostr::key::PublicKey;
 use nostr::nips::nip19::FromBech32;
 use nostr::nips::nip19::Nip19Profile;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Resolve `pubkey` from the current view or one bounded exact-author SDK read.
 pub async fn resolve_name(
-    store: &Arc<Mutex<Store>>,
+    view: &Arc<Nip29ViewStore>,
     provider: &Arc<Nip29Provider>,
     pubkey: &str,
 ) -> Option<String> {
-    if let Some(name) = store
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
+    if let Some(name) = view
+        .current()
         .get_profile(pubkey)
-        .ok()
-        .flatten()
         .and_then(|profile| (!profile.name.is_empty()).then_some(profile.name))
     {
         return Some(name);
@@ -47,13 +44,13 @@ pub async fn resolve_name(
 
 /// Resolve a batch without relying on a write-through presentation cache.
 pub async fn resolve_names(
-    store: &Arc<Mutex<Store>>,
+    view: &Arc<Nip29ViewStore>,
     provider: &Arc<Nip29Provider>,
     pubkeys: &[String],
 ) -> BTreeMap<String, String> {
     let mut names = BTreeMap::new();
     for pk in pubkeys {
-        if let Some(name) = resolve_name(store, provider, pk).await {
+        if let Some(name) = resolve_name(view, provider, pk).await {
             names.insert(pk.clone(), name);
         }
     }
@@ -70,7 +67,7 @@ pub async fn resolve_names(
 /// for sender rendering and carried into body rewriting instead of relying on a
 /// write-through side effect.
 pub async fn resolve_chat_labels(
-    store: &Arc<Mutex<Store>>,
+    view: &Arc<Nip29ViewStore>,
     provider: &Arc<Nip29Provider>,
     rows: &mut [crate::state::InboxRow],
 ) -> BTreeMap<String, String> {
@@ -81,11 +78,11 @@ pub async fn resolve_chat_labels(
     }
     pubkeys.sort();
     pubkeys.dedup();
-    let names = resolve_names(store, provider, &pubkeys).await;
+    let names = resolve_names(view, provider, &pubkeys).await;
 
-    let guard = store.lock().unwrap_or_else(|poison| poison.into_inner());
+    let snap = view.current();
     for row in rows.iter_mut() {
-        row.body = rewrite_body_mentions_with_names(&guard, &row.body, &names);
+        row.body = rewrite_body_mentions_with_names(&snap, &row.body, &names);
     }
     names
 }
@@ -93,12 +90,12 @@ pub async fn resolve_chat_labels(
 /// Replace every `nostr:npub1…` / `nostr:nprofile1…` mention in `text` with
 /// `@<name>` from the current NIP-29 view. An unresolved pubkey falls back to a
 /// short hex form so the output is never a wall of bech32.
-pub fn rewrite_body_mentions(store: &Store, text: &str) -> String {
-    rewrite_body_mentions_with_names(store, text, &BTreeMap::new())
+pub fn rewrite_body_mentions(view: &Nip29View, text: &str) -> String {
+    rewrite_body_mentions_with_names(view, text, &BTreeMap::new())
 }
 
 fn rewrite_body_mentions_with_names(
-    store: &Store,
+    view: &Nip29View,
     text: &str,
     fetched_names: &BTreeMap<String, String>,
 ) -> String {
@@ -111,10 +108,7 @@ fn rewrite_body_mentions_with_names(
             .get(&pubkey)
             .cloned()
             .or_else(|| {
-                store
-                    .get_profile(&pubkey)
-                    .ok()
-                    .flatten()
+                view.get_profile(&pubkey)
                     .and_then(|profile| (!profile.name.is_empty()).then_some(profile.name))
             })
             .unwrap_or_else(|| pubkey_short(&pubkey));

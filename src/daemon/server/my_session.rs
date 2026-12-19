@@ -14,10 +14,12 @@ pub(in crate::daemon::server) fn rpc_my_session(
     let instance = state.session_instance(&rec)?;
     let host = state.host().clone();
     let backend_pubkey = state.backend_pubkey();
+    let view = state.view();
     let fabric = state.with_store(|store| {
         let headless = crate::session_host::session_is_headless(store, &rec);
         crate::fabric_context::render_full_session_state(
             store,
+            &view,
             &rec,
             &instance.display_slug(),
             &backend_pubkey,
@@ -93,22 +95,22 @@ mod tests {
     #[tokio::test]
     async fn briefing_is_read_only_and_expands_only_the_exact_sessions_workspaces() {
         let state = DaemonState::new_for_test().await;
+        state.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("alpha")
+                .metadata("alpha", "Alpha", "", 1)
+                .admins(Vec::new())
+                .members(vec!["pk".into()]),
+            crate::fabric::nip29::view::TestGroup::new("beta")
+                .metadata("beta", "Beta", "", 1)
+                .admins(Vec::new())
+                .members(vec!["pk".into()]),
+        ]));
+        state.install_test_relay_delivery(
+            crate::fabric::nip29::view::TestRelayDelivery::new()
+                .profiles([briefing_profile()])
+                .statuses([heartbeat("alpha")]),
+        );
         let pubkey = state.with_store(|s| {
-            s.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-                crate::state::TestGroup::new("alpha")
-                    .metadata("alpha", "Alpha", "", 1)
-                    .admins(Vec::new())
-                    .members(vec!["pk".into()]),
-                crate::state::TestGroup::new("beta")
-                    .metadata("beta", "Beta", "", 1)
-                    .admins(Vec::new())
-                    .members(vec!["pk".into()]),
-            ]));
-            s.install_test_relay_delivery(
-                crate::state::TestRelayDelivery::new()
-                    .profiles([briefing_profile()])
-                    .statuses([heartbeat("alpha")]),
-            );
             let generation = s
                 .reserve_session_with_facts(
                     &RegisterSession {
@@ -167,13 +169,11 @@ mod tests {
 
         state.with_store(|s| s.grant_session_route(&pubkey, "beta", 20).unwrap());
         // Joining beta makes the presence publisher heartbeat there too.
-        state.with_store(|s| {
-            s.install_test_relay_delivery(
-                crate::state::TestRelayDelivery::new()
-                    .profiles([briefing_profile()])
-                    .statuses([heartbeat("alpha"), heartbeat("beta")]),
-            )
-        });
+        state.install_test_relay_delivery(
+            crate::fabric::nip29::view::TestRelayDelivery::new()
+                .profiles([briefing_profile()])
+                .statuses([heartbeat("alpha"), heartbeat("beta")]),
+        );
         let second = rpc_my_session(
             &state,
             &serde_json::json!({

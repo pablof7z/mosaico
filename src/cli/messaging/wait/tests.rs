@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::{TestGroup, TestGroupDelivery};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery};
 use clap::{error::ErrorKind, Parser};
 
 #[test]
@@ -80,8 +80,8 @@ fn agent_native_wait_renderers_use_one_mosaico_envelope() {
 
 #[test]
 fn direct_delivery_omits_for_while_wait_keeps_recipients() {
-    let store = crate::state::Store::open_memory().unwrap();
-    store.install_test_group_delivery(TestGroupDelivery::new([
+    let view_store = Nip29ViewStore::default();
+    view_store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("x").metadata("x", "", "", 1)
     ]));
     let row = crate::state::InboxRow {
@@ -96,7 +96,7 @@ fn direct_delivery_omits_for_while_wait_keeps_recipients() {
         attachment_dir: "/tmp/mosaico-files/abcdef".into(),
     };
     let direct = crate::injection::render_terminal_mention(
-        &store,
+        &view_store.current(),
         &[row],
         &Default::default(),
         &[],

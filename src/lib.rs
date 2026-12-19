@@ -32,6 +32,7 @@ pub mod idref;
 mod injection;
 pub(crate) mod liveness;
 mod logging;
+pub(crate) mod message_search;
 mod nostr_runtime;
 mod profile;
 mod secret_scrub;

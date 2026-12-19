@@ -6,7 +6,7 @@ use super::*;
 
 #[test]
 fn a_channel_with_incomplete_ancestry_is_skipped_not_fatal() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1),
         TestGroup::new("child").metadata("child", "", "missing-mid", 1),

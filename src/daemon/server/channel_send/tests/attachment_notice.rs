@@ -39,7 +39,10 @@ fn accepted_publish_persists_files_without_creating_delivery() {
         )
     });
 
-    assert!(store.get_message("published-event").unwrap().is_none());
+    assert_eq!(
+        store.message_attachment_dir("published-event").unwrap(),
+        "/tmp/mosaico-files/published-event"
+    );
     assert!(store
         .peek_pending_for_pubkey("recipient")
         .unwrap()

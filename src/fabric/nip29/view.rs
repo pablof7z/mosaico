@@ -15,6 +15,13 @@ use crate::group_snapshot::{decode_snapshots, GroupAvailability, GroupSnapshot};
 
 #[path = "view/decode.rs"]
 mod decode;
+#[path = "view/queries.rs"]
+mod queries;
+#[cfg(test)]
+#[path = "view/test_support.rs"]
+mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::{TestGroup, TestGroupDelivery, TestRelayDelivery};
 
 use decode::{
     decode_message, decode_reaction, profile_from_event, relay_event, statuses_from_event,
@@ -284,6 +291,9 @@ fn group_matches(snapshot: &GroupSnapshot, scope: &GroupScope) -> bool {
             .any(|member| scope.subjects.contains(&member.pubkey.to_hex()))
 }
 
+#[cfg(test)]
+#[path = "view/queries_tests.rs"]
+mod queries_tests;
 #[cfg(test)]
 #[path = "view/tests.rs"]
 mod tests;

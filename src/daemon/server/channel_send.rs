@@ -130,6 +130,7 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
     let destination = target.channel_h;
     super::mcp_actor::ensure_membership_if_actor(state, &rec, &destination).await?;
     let pinned_destination = target.explicit.then_some(destination.clone());
+    let view = state.view();
     let mut tagged = Vec::new();
     for raw in &p.tags {
         let label = raw.trim().trim_start_matches('@');
@@ -137,17 +138,17 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
             bail!("tag must not be empty");
         }
         let target = state
-            .with_store(|s| resolve_recipient(s, &destination, &state.host(), label))
+            .with_store(|s| resolve_recipient(s, &view, &destination, &state.host(), label))
             .with_context(|| format!("resolving --tag {raw:?}"))?;
         reject_self_target(&rec.pubkey, &target.pubkey, SelfTargetAction::Tag(label))?;
         let same_work_root = state.with_store(|s| -> Result<bool> {
-            Ok(work_root_for(s, &destination)? == work_root_for(s, &target.channel)?)
+            Ok(work_root_for(s, &view, &destination)? == work_root_for(s, &view, &target.channel)?)
         })?;
         if target.channel != destination && !same_work_root {
             let (target_ref, destination_ref) = state.with_store(|store| {
                 (
-                    channel_resolve::channel_reference_for(store, &target.channel),
-                    channel_resolve::channel_reference_for(store, &destination),
+                    channel_resolve::channel_reference_for(store, &view, &target.channel),
+                    channel_resolve::channel_reference_for(store, &view, &destination),
                 )
             });
             bail!(
@@ -177,13 +178,15 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
         pinned_destination.as_deref(),
         tagged.first().map(|target| target.channel.as_str()),
     );
-    let channel_ref = state
-        .with_store(|store| super::channel_resolve::channel_reference_for(store, &publish_scope))?;
+    let channel_ref = state.with_store(|store| {
+        super::channel_resolve::channel_reference_for(store, &view, &publish_scope)
+    })?;
     let ambient_prefix_notice = if p.tags.is_empty() && !p.force {
         let backend_pubkey = state.backend_pubkey();
         match state.with_store(|store| {
             notice::untagged_agent_prefix(
                 store,
+                &view,
                 &p.message,
                 &publish_scope,
                 channel_ref.clone(),
@@ -276,10 +279,10 @@ pub(in crate::daemon::server) async fn rpc_channel_send(
         p.wait_intent,
         now_secs(),
     ));
-    notices
-        .extend(state.with_store(|store| {
-            notice::suspension_notices(store, &tagged, state.rpc_registry())
-        })?);
+    let view = state.view();
+    notices.extend(state.with_store(|store| {
+        notice::suspension_notices(store, &view, &tagged, state.rpc_registry())
+    })?);
     let mut result = serde_json::json!({"id": crate::util::short_id(&event_id)});
     if !notices.is_empty() {
         result["notices"] = serde_json::json!(notices);

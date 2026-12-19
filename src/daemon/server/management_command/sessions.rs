@@ -13,8 +13,9 @@ pub(super) fn list_sessions(
     signer: &str,
 ) -> Result<String> {
     let now = crate::util::now_secs();
+    let view = state.view();
     let summaries = state.with_store(|s| {
-        session_summaries_from_store(s, scope_root, Some(signer), state.rpc_registry())
+        session_summaries_from_store(s, &view, scope_root, Some(signer), state.rpc_registry())
     })?;
     if summaries.is_empty() {
         let scope = scope_root
@@ -57,20 +58,20 @@ struct SessionSummary {
 
 fn session_summaries_from_store(
     store: &Store,
+    view: &crate::fabric::nip29::view::Nip29View,
     scope_root: Option<&str>,
     admin_signer: Option<&str>,
     liveness: &crate::session_presence::DeliveryLiveness,
 ) -> Result<Vec<SessionSummary>> {
-    let channels = store
-        .list_channels()?
+    let channels = view
+        .list_channels()
         .into_iter()
         .map(|c| (c.channel_h.clone(), c))
         .collect::<HashMap<_, _>>();
     let scope = match (scope_root, admin_signer) {
         (Some(root), _) => Some(channel_subtree(&channels, root)),
         (None, Some(signer)) => {
-            let admin_channels: BTreeSet<String> = store
-                .view()
+            let admin_channels: BTreeSet<String> = view
                 .groups()
                 .list_channels_where_admin(signer)
                 .into_iter()
@@ -80,14 +81,14 @@ fn session_summaries_from_store(
         (None, None) => None,
     };
     let mut rows: BTreeMap<String, SessionSummary> = BTreeMap::new();
-    for status in store.list_status_sessions(None, None)? {
+    for status in view.list_status_sessions(None, None) {
         if let Some(scope) = &scope {
             if !scope.contains(&status.channel_h) {
                 continue;
             }
         }
         let label = channel_label_from_map(&channels, &status.channel_h);
-        let profile = store.get_profile(&status.pubkey).ok().flatten();
+        let profile = view.get_profile(&status.pubkey);
         let agent = session_handle(&status, profile.as_ref());
         let presence = projected_presence(store, &status, liveness);
         let key = status.pubkey.clone();
@@ -259,16 +260,18 @@ mod tests {
     #[test]
     fn scoped_session_list_includes_descendants_and_dedups_sessions() {
         let store = Store::open_memory().unwrap();
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
         let pk1 = Keys::generate().public_key().to_hex();
         let pk2 = Keys::generate().public_key().to_hex();
-        store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-            crate::state::TestGroup::new("root").metadata("proj", "", "", 1),
-            crate::state::TestGroup::new("child").metadata("planning", "", "root", 2),
-            crate::state::TestGroup::new("grandchild").metadata("review", "", "child", 3),
-            crate::state::TestGroup::new("other").metadata("other", "", "", 4),
+        view.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("root").metadata("proj", "", "", 1),
+            crate::fabric::nip29::view::TestGroup::new("child").metadata("planning", "", "root", 2),
+            crate::fabric::nip29::view::TestGroup::new("grandchild")
+                .metadata("review", "", "child", 3),
+            crate::fabric::nip29::view::TestGroup::new("other").metadata("other", "", "", 4),
         ]));
-        store.install_test_relay_delivery(
-            crate::state::TestRelayDelivery::new()
+        view.install_test_relay_delivery(
+            crate::fabric::nip29::view::TestRelayDelivery::new()
                 .profiles([crate::state::Profile {
                     pubkey: pk1.clone(),
                     name: "coder@laptop".into(),
@@ -287,8 +290,14 @@ mod tests {
                 ]),
         );
 
-        let rows =
-            session_summaries_from_store(&store, Some("root"), None, &Default::default()).unwrap();
+        let rows = session_summaries_from_store(
+            &store,
+            &view.current(),
+            Some("root"),
+            None,
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].pubkey, pk1);
         assert_eq!(rows[0].npub, crate::idref::npub(&pk1).unwrap());

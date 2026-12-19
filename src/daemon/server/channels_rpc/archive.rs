@@ -19,8 +19,10 @@ pub(in crate::daemon::server) async fn archive_channel(
     state: &Arc<DaemonState>,
     channel: &str,
 ) -> Result<serde_json::Value> {
-    let channel_ref = state
-        .with_store(|store| super::super::channel_resolve::channel_reference_for(store, channel))?;
+    let view = state.view();
+    let channel_ref = state.with_store(|store| {
+        super::super::channel_resolve::channel_reference_for(store, &view, channel)
+    })?;
     let delivered = state.provider().group_snapshot(channel).await?;
     let snapshots = [delivered];
     let groups = crate::group_projection::GroupProjection::new(&snapshots);

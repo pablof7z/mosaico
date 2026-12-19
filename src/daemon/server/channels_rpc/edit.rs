@@ -28,8 +28,10 @@ pub(in crate::daemon::server) async fn rpc_channel_edit(
         .publish_metadata_edit(&channel_h, &edit, &mgmt_keys)
         .await
         .context("publishing channel description")?;
-    let channel = state
-        .with_store(|store| super::channel_resolve::channel_reference_for(store, &channel_h))?;
+    let view = state.view();
+    let channel = state.with_store(|store| {
+        super::channel_resolve::channel_reference_for(store, &view, &channel_h)
+    })?;
 
     Ok(serde_json::json!({
         "id": &event_id.to_hex()[..6],

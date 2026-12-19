@@ -1,7 +1,7 @@
 use super::*;
 use crate::state::{AdmittedRuntimeFacts, Profile, RegisterSession, StopReason};
 
-fn seed_stopped_member(store: &Store) {
+fn seed_stopped_member(store: &WhoFixture) {
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 900)
     ]));
@@ -56,7 +56,7 @@ fn seed_stopped_member(store: &Store) {
 
 #[test]
 fn a_stopped_session_keeps_membership_but_is_not_live_presence() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     seed_stopped_member(&store);
 
     let snapshot =
@@ -75,7 +75,7 @@ fn a_stopped_session_keeps_membership_but_is_not_live_presence() {
 
 #[test]
 fn stopped_membership_does_not_expire() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     seed_stopped_member(&store);
 
     let later =
@@ -86,7 +86,7 @@ fn stopped_membership_does_not_expire() {
 
 #[test]
 fn a_stopped_member_is_not_counted_in_another_workspaces_summary() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     seed_stopped_member(&store);
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 900),

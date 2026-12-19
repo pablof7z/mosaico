@@ -1,4 +1,5 @@
-use crate::state::{Profile, RelayEvent, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RelayEvent};
 
 #[path = "tests/multiple.rs"]
 mod multiple;
@@ -76,7 +77,7 @@ fn pending_message_prompt_contains_the_actual_message_body() {
 
     // No whitelist → the sender is treated as another agent. With no cached slug
     // the name falls back to the short sender pubkey ("pk-sende").
-    let store = crate::state::Store::open_memory().unwrap();
+    let store = crate::fabric::nip29::view::Nip29ViewStore::default();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1)
     ]));
@@ -93,7 +94,7 @@ fn pending_message_prompt_contains_the_actual_message_body() {
         ),
     ]));
     let prompt = crate::injection::render_terminal_mention(
-        &store,
+        &store.current(),
         &[row],
         &Default::default(),
         &[],
@@ -125,7 +126,7 @@ fn bounded_sender_name_is_carried_into_the_same_prompt_render() {
         delivered_at: 0,
         attachment_dir: String::new(),
     };
-    let store = crate::state::Store::open_memory().unwrap();
+    let store = crate::fabric::nip29::view::Nip29ViewStore::default();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1)
     ]));
@@ -134,9 +135,15 @@ fn bounded_sender_name_is_carried_into_the_same_prompt_render() {
         "willow-echo-042-codex".to_string(),
     )]);
 
-    let prompt =
-        crate::injection::render_terminal_mention(&store, &[row], &resolved_names, &[], 120, false)
-            .unwrap();
+    let prompt = crate::injection::render_terminal_mention(
+        &store.current(),
+        &[row],
+        &resolved_names,
+        &[],
+        120,
+        false,
+    )
+    .unwrap();
 
     assert!(
         prompt.contains("<message from=\"@willow-echo-042-codex\""),
@@ -158,13 +165,13 @@ fn attachment_prompt_uses_one_directory_attribute_and_ordinary_bracket_labels() 
         delivered_at: 0,
         attachment_dir: "/tmp/mosaico-files/abcdef".into(),
     };
-    let store = crate::state::Store::open_memory().unwrap();
+    let store = crate::fabric::nip29::view::Nip29ViewStore::default();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1)
     ]));
 
     let prompt = crate::injection::render_terminal_mention(
-        &store,
+        &store.current(),
         &[row],
         &Default::default(),
         &[],
@@ -192,7 +199,7 @@ fn whitelisted_human_mention_renders_bare_with_provenance() {
         delivered_at: 0,
         attachment_dir: String::new(),
     };
-    let store = crate::state::Store::open_memory().unwrap();
+    let store = crate::fabric::nip29::view::Nip29ViewStore::default();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("mosaico").metadata("mosaico", "", "", 1),
         TestGroup::new("channel-writer-test").metadata("writer-test", "", "mosaico", 100),
@@ -219,7 +226,7 @@ fn whitelisted_human_mention_renders_bare_with_provenance() {
     ]));
     // Sender is whitelisted, but the injected line still carries the source room.
     let prompt = crate::injection::render_terminal_mention(
-        &store,
+        &store.current(),
         &[row],
         &Default::default(),
         &["human-pk".into()],
@@ -252,12 +259,12 @@ fn pending_mention_prompt_shows_coordination_guide_nudge() {
         attachment_dir: String::new(),
     };
 
-    let store = crate::state::Store::open_memory().unwrap();
+    let store = crate::fabric::nip29::view::Nip29ViewStore::default();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1)
     ]));
     let prompt = crate::injection::render_terminal_mention(
-        &store,
+        &store.current(),
         &[row],
         &Default::default(),
         &[],

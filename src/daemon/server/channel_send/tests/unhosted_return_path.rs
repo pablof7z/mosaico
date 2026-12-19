@@ -1,13 +1,13 @@
 use super::*;
-use crate::state::{TestGroup, TestGroupDelivery};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery};
 
 async fn unhosted_state() -> (Arc<DaemonState>, crate::state::Session) {
     let state = DaemonState::new_for_test().await;
+    state.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("room").metadata("Room", "", "", 1)
+    ]));
     state
         .with_store(|store| {
-            store.install_test_group_delivery(TestGroupDelivery::new([
-                TestGroup::new("room").metadata("Room", "", "", 1)
-            ]));
             register_session(store, "self-pk", "codex", "room");
             Ok::<(), anyhow::Error>(())
         })

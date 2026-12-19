@@ -54,9 +54,10 @@ pub(super) fn workspace_abs_path(
             // the write is dropped, a later resume falls into the "no workspace"
             // branch and we'd spawn in the wrong directory. Unscoped launches
             // deliberately have no shared root binding.
+            let view = state.view();
             state
                 .with_store(|s| {
-                    crate::workspace::WorkspacePathResolver::new(s)
+                    crate::workspace::WorkspacePathResolver::new(s, &view)
                         .bind_root_path(channel, cwd, now)
                 })
                 .with_context(|| format!("recording workspace path for {channel:?}"))?;
@@ -70,8 +71,11 @@ pub(super) fn workspace_abs_path(
     // Never guess the daemon's current_dir here; an unrelated daemon cwd would
     // land the agent in the wrong directory. Fail loud on a read error or
     // missing row.
+    let view = state.view();
     let abs = state
-        .with_store(|s| crate::workspace::WorkspacePathResolver::new(s).path_for_channel(channel))
+        .with_store(|s| {
+            crate::workspace::WorkspacePathResolver::new(s, &view).path_for_channel(channel)
+        })
         .with_context(|| format!("looking up workspace path for {channel:?}"))?;
     abs.ok_or_else(|| {
         anyhow::anyhow!("cannot resolve workspace path for {channel:?} (no recorded path)")

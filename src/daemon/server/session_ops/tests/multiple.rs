@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn multiple_whitelisted_humans_render_as_distinct_named_senders() {
-    let store = crate::state::Store::open_memory().unwrap();
+    let store = crate::fabric::nip29::view::Nip29ViewStore::default();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("workspace").metadata("workspace", "", "", 1)
     ]));
@@ -47,7 +47,7 @@ fn multiple_whitelisted_humans_render_as_distinct_named_senders() {
         .collect::<Vec<_>>();
 
     let prompt = crate::injection::render_terminal_mention(
-        &store,
+        &store.current(),
         &rows,
         &Default::default(),
         &whitelist,
@@ -66,7 +66,7 @@ fn multiple_whitelisted_humans_render_as_distinct_named_senders() {
 
 #[test]
 fn multi_message_prompt_has_one_full_guide_and_one_compact_affordance_each() {
-    let store = crate::state::Store::open_memory().unwrap();
+    let store = crate::fabric::nip29::view::Nip29ViewStore::default();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("workspace").metadata("workspace", "", "", 1)
     ]));
@@ -86,7 +86,7 @@ fn multi_message_prompt_has_one_full_guide_and_one_compact_affordance_each() {
         .collect::<Vec<_>>();
 
     let prompt = crate::injection::render_terminal_mention(
-        &store,
+        &store.current(),
         &rows,
         &Default::default(),
         &[],
