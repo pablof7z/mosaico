@@ -103,13 +103,15 @@ subscription id.
 Observed events flow through one demux:
 
 1. read the complete content level and derive current status departures;
-2. on demux start, replay every current content event once for crash recovery;
-3. on later view wakes, skip event ids already observed by this demux and use
-   the durable arrival ledger to reject cache misses that are old events;
-4. record a genuinely new event-id arrival fence before product dispatch;
-5. decode product messages, reactions, statuses, and orchestration commands;
-6. create local inbox or claim rows only for daemon-owned execution work;
-7. wake the exact local session or schedule recovery.
+2. dispatch every event in the first populated level for crash recovery, even
+   when the demux initially started against an empty view;
+3. on later view wakes, skip event ids that remained continuously present;
+4. dispatch a reintroduced event once so a pruned claim can start a fresh cycle,
+   while its durable arrival row suppresses repeated first-arrival effects;
+5. record a genuinely new event-id arrival fence before product dispatch;
+6. decode product messages, reactions, statuses, and orchestration commands;
+7. create local inbox or claim rows only for daemon-owned execution work;
+8. wake the exact local session or schedule recovery.
 
 The arrival ledger stores ids and sequence only. Its rows are permanent because
 an old event can remain in or return to the complete relay view; forgetting its
