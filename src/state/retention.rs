@@ -2,7 +2,6 @@ use super::persist::ops::PersistOp;
 use super::*;
 
 pub const COMPLETED_LEDGER_RETENTION_SECS: u64 = 7 * 24 * 60 * 60;
-const MAX_RETAINED_EVENT_ARRIVALS: i64 = 100_000;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct RetentionPruneReport {
@@ -10,7 +9,6 @@ pub struct RetentionPruneReport {
     pub completed_event_claims: usize,
     pub native_turn_attempts: usize,
     pub channel_readiness_attempts: usize,
-    pub event_arrivals: usize,
 }
 
 impl RetentionPruneReport {
@@ -19,7 +17,6 @@ impl RetentionPruneReport {
             + self.completed_event_claims
             + self.native_turn_attempts
             + self.channel_readiness_attempts
-            + self.event_arrivals
     }
 }
 
@@ -102,28 +99,11 @@ impl Store {
                 ops.push(PersistOp::DeleteChannelReadinessAttempts(readiness_ids));
             }
 
-            let cutoff_seq = mem.latest_arrival_sequence() - MAX_RETAINED_EVENT_ARRIVALS;
-            let arrival_seqs: Vec<i64> = mem
-                .arrival_by_seq
-                .range(..cutoff_seq)
-                .map(|(&seq, _)| seq)
-                .collect();
-            let event_arrivals = arrival_seqs.len();
-            if !arrival_seqs.is_empty() {
-                for &seq in &arrival_seqs {
-                    if let Some(event_id) = mem.arrival_by_seq.remove(&seq) {
-                        mem.arrival_by_event.remove(&event_id);
-                    }
-                }
-                ops.push(PersistOp::DeleteEventArrivals(arrival_seqs));
-            }
-
             Ok(RetentionPruneReport {
                 delivered_inbox,
                 completed_event_claims,
                 native_turn_attempts,
                 channel_readiness_attempts,
-                event_arrivals,
             })
         })
     }

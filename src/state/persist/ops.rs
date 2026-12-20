@@ -42,7 +42,6 @@ pub(in crate::state) enum PersistOp {
         sequence: i64,
         event_id: String,
     },
-    DeleteEventArrivals(Vec<i64>),
 
     InsertMessageAttachment {
         event_id: String,

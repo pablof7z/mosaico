@@ -36,8 +36,11 @@ contents:
 
 The arrival sequence is a local route fence. It lets automatic ambient context
 distinguish events observed before and after a session joined without copying
-the event. The attachment directory is a local filesystem binding joined onto
-a view-owned message while that message is present.
+the event. Arrival rows are permanent idempotency tombstones: the relay may
+continue projecting an old event indefinitely, so deleting its row would make
+the next complete-view replay misclassify it as newly arrived and repeat local
+effects. The attachment directory is a local filesystem binding joined onto a
+view-owned message while that message is present.
 
 The remaining tables are product-local authority:
 

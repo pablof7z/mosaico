@@ -205,12 +205,6 @@ pub(super) fn apply_op(tx: &Transaction<'_>, op: &PersistOp) -> Result<()> {
             )?;
             stmt.execute(params![sequence, event_id])?;
         }
-        PersistOp::DeleteEventArrivals(seqs) => {
-            let mut stmt = tx.prepare_cached("DELETE FROM event_arrivals WHERE sequence=?1")?;
-            for seq in seqs {
-                stmt.execute(params![seq])?;
-            }
-        }
         PersistOp::InsertMessageAttachment {
             event_id,
             directory,
