@@ -40,7 +40,7 @@ pub(super) fn spawn_demux(state: Arc<DaemonState>) {
         let state = task_state;
         let mut retries = claim_retries::Driver::new();
         let mut observed = HashSet::new();
-        apply_current_since(&state, &mut observed, true).await;
+        apply_current_since(&state, &mut observed).await;
         loop {
             let due = retries.wait(&state);
             tokio::select! {
@@ -48,7 +48,7 @@ pub(super) fn spawn_demux(state: Arc<DaemonState>) {
                     if changed.is_err() {
                         return;
                     }
-                    apply_current_since(&state, &mut observed, false).await;
+                    apply_current_since(&state, &mut observed).await;
                     retries.view_changed();
                 }
                 () = state.dedup.claim_retry_scheduled.notified() => {}
@@ -69,20 +69,17 @@ pub(super) fn spawn_demux(state: Arc<DaemonState>) {
 
 #[cfg(test)]
 async fn apply_current(state: &Arc<DaemonState>) {
-    apply_current_since(state, &mut HashSet::new(), true).await;
+    apply_current_since(state, &mut HashSet::new()).await;
 }
 
-/// Replay the complete current level once when this demux starts, then dispatch
-/// only events newly added to the level. The in-memory set tracks exactly the
-/// previous level, so its size is bounded by the relay projection. If an event
-/// leaves and later returns, its durable arrival row prevents repeated product
-/// effects. A daemon or demux restart replays the complete level once,
-/// preserving recovery after a crash between recording and dispatch.
-async fn apply_current_since(
-    state: &Arc<DaemonState>,
-    observed: &mut HashSet<String>,
-    replay_current: bool,
-) {
+/// Dispatch each event once per continuous presence in the complete level. The
+/// in-memory set tracks exactly the previous level, so its size is bounded by
+/// the relay projection. The first populated level after startup is dispatched
+/// even when the demux initially observed an empty view, preserving recovery
+/// after a crash between recording an arrival and completing its local effects.
+/// If an event leaves and later returns, it is dispatched once to permit a fresh
+/// claim cycle; its durable arrival row still prevents first-arrival effects.
+async fn apply_current_since(state: &Arc<DaemonState>, observed: &mut HashSet<String>) {
     let previous = std::mem::take(observed);
     let view = state.nip29_view().current();
     let hosted = locally_hosted_pubkeys(state);
@@ -95,9 +92,7 @@ async fn apply_current_since(
             continue;
         }
         let first_arrival = arrival::record_before_dispatch(state, &event_id).await;
-        if replay_current || first_arrival {
-            dispatch_inbound(state, event, first_arrival);
-        }
+        dispatch_inbound(state, event, first_arrival);
     }
 
     apply_status_departures(state, &current_statuses);
@@ -250,7 +245,7 @@ mod replay_tests {
     use super::*;
 
     #[test]
-    fn unchanged_views_skip_arrival_claims_and_reintroduced_events_use_tombstones() {
+    fn unchanged_views_skip_dispatch_and_reintroduced_events_start_a_new_cycle() {
         let store = Store::open_memory().unwrap();
         let mut previous = HashSet::new();
         previous.insert("event".to_string());
@@ -270,6 +265,9 @@ mod replay_tests {
             "the event returned to the view"
         );
         let (_, first_arrival) = store.claim_event_arrival("event").unwrap();
-        assert!(!first_arrival, "the durable tombstone prevents redispatch");
+        assert!(
+            !first_arrival,
+            "the durable tombstone suppresses only first-arrival effects"
+        );
     }
 }
