@@ -4,6 +4,7 @@
 //! session. Its npub is the permanent resume selector; a current leased handle
 //! is optional presentation data.
 
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::Store;
 
 /// One expired local session, permanently named by npub with an optional lease.
@@ -29,6 +30,7 @@ pub(crate) struct ExpiredSessionRow {
 /// Reads [`Store::list_resumable_sessions`] and keeps only stopped rows.
 pub(crate) fn load_expired_sessions(
     store: &Store,
+    view: &Nip29View,
     host: &str,
     limit: u32,
 ) -> Vec<ExpiredSessionRow> {
@@ -43,20 +45,20 @@ pub(crate) fn load_expired_sessions(
             npub: crate::idref::npub(&s.pubkey).unwrap_or_default(),
             handle: store.handle_for_pubkey(&s.pubkey).ok().flatten(),
             host: host.to_string(),
-            channels: channel_paths(store, &s.pubkey),
+            channels: channel_paths(store, view, &s.pubkey),
             last_seen: s.last_seen,
             resumable: true,
         })
         .collect()
 }
 
-fn channel_paths(store: &Store, pubkey: &str) -> Vec<String> {
+fn channel_paths(store: &Store, view: &Nip29View, pubkey: &str) -> Vec<String> {
     store
         .list_session_routes(pubkey)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(channel, _)| {
-            let path = crate::channel_ref::full_channel_ref(store, &channel);
+            let path = crate::channel_ref::full_channel_ref(view, &channel);
             (!path.is_empty()).then_some(path)
         })
         .collect()
@@ -65,7 +67,8 @@ fn channel_paths(store: &Store, pubkey: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{RegisterSession, TestGroup, TestGroupDelivery};
+    use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery};
+    use crate::state::RegisterSession;
 
     fn register(store: &Store, ext: &str, channel: &str) -> String {
         let pubkey = format!("pk-{ext}");
@@ -95,7 +98,8 @@ mod tests {
     #[test]
     fn only_stopped_sessions_are_listed_by_permanent_pubkey() {
         let store = Store::open_memory().unwrap();
-        store.install_test_group_delivery(TestGroupDelivery::new([
+        let view = Nip29ViewStore::default();
+        view.install_test_group_delivery(TestGroupDelivery::new([
             TestGroup::new("proj").metadata("main", "", "", 1)
         ]));
         let running_id = register(&store, "running", "proj");
@@ -104,7 +108,7 @@ mod tests {
             .mark_runtime_stopped(&stopped_id, crate::state::StopReason::HeadlessExit, 50)
             .unwrap();
 
-        let rows = load_expired_sessions(&store, "laptop", 50);
+        let rows = load_expired_sessions(&store, &view.current(), "laptop", 50);
         assert_eq!(
             rows.len(),
             1,

@@ -38,14 +38,15 @@ pub(super) async fn rpc_invite(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: InviteParams = serde_json::from_value(params.clone()).context("invite params")?;
+    let p: InviteParams = serde::Deserialize::deserialize(params).context("invite params")?;
     let session = p.session.as_deref().filter(|s| !s.trim().is_empty());
     let Some(session_id) = session else {
         anyhow::bail!("invite requires a session; use dispatch to start a new agent session");
     };
 
     let channel_h = resolve_target_channel(state, &p)?;
-    let work_root = state.with_store(|s| work_root_for(s, &channel_h))?;
+    let view = state.view();
+    let work_root = state.with_store(|s| work_root_for(s, &view, &channel_h))?;
     let mut result = invite_session(state, &channel_h, &work_root, session_id).await?;
     if let Some(obj) = result.as_object_mut() {
         obj.insert("channel".into(), serde_json::json!(p.channel));
@@ -96,13 +97,11 @@ fn resolve_target_channel(state: &Arc<DaemonState>, p: &InviteParams) -> Result<
             .context("invite must run inside an agent session or channel directory")?;
     }
     absolute::require_full_path("channel", &p.channel)?;
-    match state.with_store(|s| absolute::resolve_absolute_channel_ref(s, &p.channel)) {
+    let view = state.view();
+    match absolute::resolve_absolute_channel_ref(&view, &p.channel) {
         ChannelResolution::Unique(h) => Ok(h),
         ChannelResolution::NotFound => {
-            anyhow::bail!(
-                "{}",
-                state.with_store(|s| absolute::describe_missing_channel(s, &p.channel))
-            )
+            anyhow::bail!("{}", absolute::describe_missing_channel(&view, &p.channel))
         }
     }
 }
@@ -114,8 +113,7 @@ pub(super) async fn invite_agent(
     spec: &str,
     cwd: Option<&str>,
 ) -> Result<serde_json::Value> {
-    let channel_ref =
-        state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel_h));
+    let channel_ref = crate::channel_ref::full_channel_ref(&state.view(), channel_h);
     if channel_ref.is_empty() {
         anyhow::bail!("channel metadata is incomplete; refresh channel state and try again");
     }
@@ -165,16 +163,16 @@ pub(super) async fn invite_agent(
 
     let before = live_session_ids(state);
     super::pty_rpc::provision_before_spawn(state, &target.slug, work_root, Some(channel_h)).await?;
-    let spawn = crate::session_host::spawn_agent(
+    let spawn = crate::daemon::server::session_ops::spawn_agent(
         state,
         &target.slug,
         work_root,
-        crate::session_host::SpawnRequest {
+        crate::daemon::server::session_ops::SpawnRequest {
             group: Some(channel_h),
             client_cwd: cwd.map(std::path::Path::new),
             session_name: None,
             extra_args: &[],
-            intent: crate::session_host::LaunchIntent::Managed,
+            intent: crate::daemon::server::session_ops::LaunchIntent::Managed,
         },
     )
     .await?;
@@ -196,20 +194,19 @@ pub(super) async fn ensure_backend_admin(
     channel_h: &str,
     backend_pubkey: &str,
 ) -> Result<()> {
-    let channel = state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel_h));
+    let view = state.view();
+    let channel = crate::channel_ref::full_channel_ref(&view, channel_h);
     if channel.is_empty() {
         anyhow::bail!("channel metadata is incomplete; refresh channel state and try again");
     }
     let management = state.backend_keys();
     let management_pubkey = management.public_key().to_hex();
-    let parent = state
-        .with_store(|store| store.channel_parent(channel_h).unwrap_or(None))
-        .filter(|parent| !parent.is_empty());
+    let parent = view.channel_parent(channel_h).into_child();
     let provider = state.provider();
     let ready = provider.ensure_channel_ready(
         crate::fabric::nip29::readiness::ChannelCtx {
             channel: channel_h,
-            expect_member: &management_pubkey,
+            expect_member: Some(&management_pubkey),
             parent_hint: parent.as_deref(),
             name: None,
         },

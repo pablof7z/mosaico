@@ -1,4 +1,4 @@
-use crate::state::Store;
+use crate::fabric::nip29::view::Nip29View;
 
 const MAX_CHANNEL_REF_DEPTH: usize = 32;
 
@@ -8,11 +8,11 @@ pub(crate) const CHANNEL_PATH_PREFIX: char = '#';
 
 /// Full, agent-facing channel path for reply instructions. The workspace is its
 /// root channel, so descendants extend the durable root `h` directly.
-pub(crate) fn full_channel_ref(store: &Store, channel_h: &str) -> String {
+pub(crate) fn full_channel_ref(view: &Nip29View, channel_h: &str) -> String {
     let mut parts = Vec::new();
     let mut cur = channel_h.to_string();
     for _ in 0..MAX_CHANNEL_REF_DEPTH {
-        let Some(channel) = store.get_channel(&cur).ok().flatten() else {
+        let Some(channel) = view.get_channel(&cur) else {
             return String::new();
         };
         if channel.parent.is_empty() {
@@ -70,35 +70,38 @@ pub(crate) const MISSING_CHANNEL_NAME_HINT: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{TestGroup, TestGroupDelivery};
+    use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery};
 
     #[test]
     fn full_channel_ref_walks_to_workspace_root() {
-        let store = Store::open_memory().unwrap();
-        store.install_test_group_delivery(TestGroupDelivery::new([
+        let view = Nip29ViewStore::default();
+        view.install_test_group_delivery(TestGroupDelivery::new([
             TestGroup::new("root-h").metadata("workspace", "", "", 1),
             TestGroup::new("child-h").metadata("channel", "", "root-h", 2),
             TestGroup::new("qa-h").metadata("qa", "", "child-h", 3),
         ]));
 
-        assert_eq!(full_channel_ref(&store, "qa-h"), "#root-h/channel/qa");
+        assert_eq!(
+            full_channel_ref(&view.current(), "qa-h"),
+            "#root-h/channel/qa"
+        );
     }
 
     #[test]
     fn full_channel_ref_never_exposes_unknown_h() {
-        let store = Store::open_memory().unwrap();
+        let view = Nip29ViewStore::default();
 
-        assert_eq!(full_channel_ref(&store, "opaque"), "");
+        assert_eq!(full_channel_ref(&view.current(), "opaque"), "");
     }
 
     #[test]
     fn workspace_is_the_root_channel() {
-        let store = Store::open_memory().unwrap();
-        store.install_test_group_delivery(TestGroupDelivery::new([
+        let view = Nip29ViewStore::default();
+        view.install_test_group_delivery(TestGroupDelivery::new([
             TestGroup::new("workspace").metadata("workspace", "", "", 1)
         ]));
 
-        assert_eq!(full_channel_ref(&store, "workspace"), "#workspace");
+        assert_eq!(full_channel_ref(&view.current(), "workspace"), "#workspace");
     }
 
     #[test]

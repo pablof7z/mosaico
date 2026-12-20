@@ -37,19 +37,21 @@ pub(super) async fn initialize_created_group(
         )
         .await?;
     }
-    if !ctx.expect_member.is_empty() && !required.iter().any(|key| key == ctx.expect_member) {
-        let outcome = provider
-            .grant_member_published(ctx.channel, ctx.expect_member, keys)
-            .await;
-        admins::confirmed_or_published(
-            provider,
-            ctx.channel,
-            &[ctx.expect_member.to_string()],
-            "member",
-            outcome,
-            format!("initial member grant in {}", ctx.channel),
-        )
-        .await?;
+    if let Some(expect_member) = ctx.expect_member {
+        if !required.iter().any(|key| key == expect_member) {
+            let outcome = provider
+                .grant_member_published(ctx.channel, expect_member, keys)
+                .await;
+            admins::confirmed_or_published(
+                provider,
+                ctx.channel,
+                &[expect_member.to_string()],
+                "member",
+                outcome,
+                format!("initial member grant in {}", ctx.channel),
+            )
+            .await?;
+        }
     }
     Ok(())
 }
@@ -76,7 +78,10 @@ pub(super) async fn ensure_invariants(
         keys,
     )
     .await?;
-    if ctx.expect_member.is_empty() || required_admins.iter().any(|key| key == ctx.expect_member) {
+    let Some(expect_member) = ctx.expect_member else {
+        return Ok(granted_admins);
+    };
+    if required_admins.iter().any(|key| key == expect_member) {
         return Ok(granted_admins);
     }
 
@@ -84,7 +89,7 @@ pub(super) async fn ensure_invariants(
         .view
         .current()
         .groups()
-        .is_channel_member(ctx.channel, ctx.expect_member)
+        .is_channel_member(ctx.channel, expect_member)
     {
         return Ok(granted_admins);
     }
@@ -97,20 +102,20 @@ pub(super) async fn ensure_invariants(
             ChannelReadinessError::reason(format!("reading membership failed: {error:#}"))
         })?;
     let groups = crate::group_projection::GroupProjection::new(std::slice::from_ref(&snapshot));
-    if groups.is_channel_member(ctx.channel, ctx.expect_member) {
+    if groups.is_channel_member(ctx.channel, expect_member) {
         return Ok(granted_admins);
     }
 
     let outcome = provider
-        .grant_member_published(ctx.channel, ctx.expect_member, keys)
+        .grant_member_published(ctx.channel, expect_member, keys)
         .await;
     admins::confirmed_or_published(
         provider,
         ctx.channel,
-        &[ctx.expect_member.to_string()],
+        &[expect_member.to_string()],
         "member",
         outcome,
-        format!("member grant for {} in {}", ctx.expect_member, ctx.channel),
+        format!("member grant for {} in {}", expect_member, ctx.channel),
     )
     .await?;
     Ok(true)

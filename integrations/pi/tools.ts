@@ -178,6 +178,74 @@ const tools: ToolSpec[] = [
     }, ["message"]),
   },
   {
+    name: "mosaico_ask",
+    label: "Mosaico Ask",
+    description: "Post a structured question (single_choice, multiple_choice, or freeform) to a channel, optionally waiting for a correlated answer or reply.",
+    parameters: object({
+      message,
+      questions: {
+        type: "array",
+        description: "1..=3 structured question objects ({id, kind, title, short_title?, description?, options?}).",
+        items: object({
+          id: string,
+          kind: { type: "string", enum: ["single_choice", "multiple_choice", "freeform"] } as Schema,
+          title: string,
+          short_title: string,
+          description: string,
+          options: {
+            type: "array",
+            items: object({
+              id: string,
+              title: string,
+              description: string,
+            }, ["id", "title"]),
+          } as Schema,
+        }, ["id", "kind", "title"]),
+      } as Schema,
+      channel,
+      tags: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Agent slug to tag, or slug@backend for an agent on another backend; delivers the message to their directed inbox.",
+      } as Schema,
+      force: {
+        type: "boolean",
+        description:
+          "Bypass the mention-guard: publish even when the body contains @mention-like text and no tags are set.",
+      } as Schema,
+      seconds: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "Seconds to wait for a correlated answer or reply after posting.",
+      } as Schema,
+    }, ["message", "questions"]),
+  },
+  {
+    name: "mosaico_answer",
+    label: "Mosaico Answer",
+    description: "Submit a structured answer to a question-bearing channel message.",
+    parameters: object({
+      id: {
+        type: "string",
+        description: "Question message id (full hex or 6+ char prefix).",
+      } as Schema,
+      answers: {
+        type: "array",
+        description: "Array of {question_id, values} objects answering the target message's questions.",
+        items: object({
+          question_id: string,
+          values: strings,
+        }, ["question_id", "values"]),
+      } as Schema,
+      content: {
+        type: "string",
+        description: "Optional custom readable summary text; auto-generated when omitted.",
+      } as Schema,
+    }, ["id", "answers"]),
+  },
+  {
     name: "mosaico_reply",
     label: "Mosaico Reply",
     description: "Reply substantively to one message in its original channel; react for a bare acknowledgement.",

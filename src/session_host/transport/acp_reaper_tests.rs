@@ -7,13 +7,11 @@ use crate::session_host::transport::{
     EndpointRef, PreparedLaunch, ResumeSpec, RpcLaunchSpec, SessionTransport,
 };
 
-use super::registry::remove_after_exit_confirmation;
-
 fn short_lived_cfg() -> SpawnConfig {
     let cwd = std::env::temp_dir();
     SpawnConfig {
         // Exits ~immediately, closing stdout -> reader EOF -> exit signal.
-        program: "sh".into(),
+        program: "/bin/sh".into(),
         args: vec!["-c".into(), "exit 0".into()],
         cwd: cwd.clone(),
         env: vec![],
@@ -62,7 +60,7 @@ async fn assert_failed_handshake_reaps_descendant(resume: bool) {
     let scratch = tempfile::tempdir().unwrap();
     let descendant_pid = scratch.path().join("descendant.pid");
     let spec = failing_app_server_spec(scratch.path(), &descendant_pid);
-    let transport = RpcTransport::new(TransportKind::AppServer);
+    let transport = RpcTransport::new(TransportKind::AppServer, AcpRegistry::new());
     let result = if resume {
         transport
             .resume(
@@ -103,7 +101,8 @@ async fn failed_exit_confirmation_preserves_registry_ownership() {
         .await
         .expect("spawn controlled RPC child");
     let endpoint_id = format!("acp-failed-confirmation-{}", std::process::id());
-    register_child(
+    let registry = AcpRegistry::new();
+    registry.register_child(
         &endpoint_id,
         handle,
         "native-failed-confirmation".into(),
@@ -114,13 +113,20 @@ async fn failed_exit_confirmation_preserves_registry_ownership() {
         kind: TransportKind::Acp,
         endpoint_id: endpoint_id.clone(),
     };
-    let transport = RpcTransport::new(TransportKind::Acp);
+    let transport = RpcTransport::new(TransportKind::Acp, registry.clone());
 
     let forced = std::io::Error::other("forced kill confirmation failure");
-    assert!(remove_after_exit_confirmation(&endpoint_id, Err(forced)).is_err());
+    assert!(registry
+        .remove_after_exit_confirmation(&endpoint_id, None, Err(forced))
+        .is_err());
     assert!(
         transport.is_live(&endpoint),
         "failed exit confirmation must retain registry ownership"
+    );
+    let isolated = RpcTransport::new(TransportKind::Acp, AcpRegistry::new());
+    assert!(
+        !isolated.is_live(&endpoint),
+        "distinct AcpRegistry instances must not share child state"
     );
 
     transport.kill(&endpoint).await.unwrap();
@@ -132,7 +138,8 @@ async fn self_exiting_child_is_reaped_from_registry() {
         .await
         .expect("spawn short-lived child");
     let endpoint_id = format!("acp-test-{}", std::process::id());
-    register_child(
+    let registry = AcpRegistry::new();
+    registry.register_child(
         &endpoint_id,
         handle,
         "native-test".into(),
@@ -143,7 +150,7 @@ async fn self_exiting_child_is_reaped_from_registry() {
     // The reaper should drop the entry once the child exits. Poll briefly.
     let mut reaped = false;
     for _ in 0..100 {
-        if registry().lock().unwrap().get(&endpoint_id).is_none() {
+        if registry.lock().get(&endpoint_id).is_none() {
             reaped = true;
             break;
         }
@@ -158,5 +165,5 @@ async fn self_exiting_child_is_reaped_from_registry() {
         kind: TransportKind::Acp,
         endpoint_id,
     };
-    assert!(!RpcTransport::new(TransportKind::Acp).is_live(&ep));
+    assert!(!RpcTransport::new(TransportKind::Acp, registry).is_live(&ep));
 }

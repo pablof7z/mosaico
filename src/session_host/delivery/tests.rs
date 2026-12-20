@@ -6,9 +6,10 @@
 //! off the session's transport kind.
 
 use super::*;
+use crate::session_host::transport::{transport_for_kind, EndpointRef, TransportKind};
 
 fn endpoint_is_live(kind: TransportKind, endpoint_id: &str) -> bool {
-    let transport = transport_for_kind(kind);
+    let transport = transport_for_kind(kind, &AcpRegistry::new());
     transport.is_live(&EndpointRef {
         kind,
         endpoint_id: endpoint_id.to_string(),
@@ -79,8 +80,9 @@ fn session_has_live_delivery_path_true_only_for_a_live_locator() {
         .unwrap();
     let rec = store.get_session("pk-probe").unwrap().unwrap();
 
+    let registry = AcpRegistry::new();
     assert!(
-        !session_has_live_delivery_path(&store, &rec),
+        !session_has_live_delivery_path(&store, &rec, &registry),
         "no locator at all must read as unavailable"
     );
 
@@ -96,7 +98,7 @@ fn session_has_live_delivery_path_true_only_for_a_live_locator() {
         )
         .unwrap();
     assert!(
-        !session_has_live_delivery_path(&store, &rec),
+        !session_has_live_delivery_path(&store, &rec, &registry),
         "a locator to a socket nobody is listening on must read as unavailable"
     );
 
@@ -112,7 +114,7 @@ fn session_has_live_delivery_path_true_only_for_a_live_locator() {
         )
         .unwrap();
     assert!(
-        session_has_live_delivery_path(&store, &rec),
+        session_has_live_delivery_path(&store, &rec, &registry),
         "a PTY locator resolving to a live listener must read as available"
     );
 
@@ -126,7 +128,7 @@ fn session_has_live_delivery_path_true_only_for_a_live_locator() {
         )
         .unwrap();
     assert!(
-        session_has_live_delivery_path(&store, &rec),
+        session_has_live_delivery_path(&store, &rec, &registry),
         "a newer locator under a claimed foreign harness cannot shadow the admitted endpoint"
     );
 }

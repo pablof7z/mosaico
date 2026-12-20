@@ -3,7 +3,13 @@ import { daemonCall, mosaicoHome, type Params } from "./daemon.ts"
 import { basename, join } from "node:path"
 import { homedir } from "node:os"
 
-export { DaemonConnection, daemonCall, mosaicoHome, type Params } from "./daemon.ts"
+export {
+  DaemonConnection,
+  ProtocolMismatchError,
+  daemonCall,
+  mosaicoHome,
+  type Params,
+} from "./daemon.ts"
 
 export type Details = Record<string, unknown> | null
 

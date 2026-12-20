@@ -118,18 +118,17 @@ fn session_start_params_forward_agent_session_name_as_a_soft_hint() {
         "MOSAICO_SESSION_NAME" => Some(String::new()),
         _ => None,
     };
-    let params = super::session_start_params(
-        env,
+    let obs = super::SessionObservation {
         host,
-        "codex",
-        "codex",
-        std::path::Path::new("/tmp"),
-        None,
-        None,
-        None,
-        false,
-        None,
-    );
+        observed_harness: "codex",
+        agent_slug: "codex",
+        cwd: std::path::Path::new("/tmp"),
+        harness_session_id: None,
+        resume_id: None,
+        watch_pid: None,
+        profile: None,
+    };
+    let params = super::session_start_params(env, &obs, false);
 
     assert_eq!(params["session_name_hint"], "orchestrator-child-7");
     assert_eq!(params["pid_is_shared"], false);

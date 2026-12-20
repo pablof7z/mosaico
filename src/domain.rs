@@ -30,6 +30,58 @@ impl AgentRef {
     }
 }
 
+/// Relay-observed parent relationship for a channel.
+///
+/// Distinguishes three states that `Option<String>` previously conflated via a
+/// `Some("")` sentinel: an unknown channel (local fallback allowed), an
+/// observed root channel (suppresses local fallback), and an observed child.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ObservedParent {
+    /// Channel is absent from the relay group projection; local fallback is allowed.
+    Unknown,
+    /// Channel is observed on the relay as a root channel; suppresses local fallback.
+    Root,
+    /// Channel is observed on the relay as a child of the given parent channel id.
+    Child(String),
+}
+
+impl ObservedParent {
+    pub fn from_parent_field(parent: String) -> Self {
+        if parent.is_empty() {
+            Self::Root
+        } else {
+            Self::Child(parent)
+        }
+    }
+
+    pub fn as_child(&self) -> Option<&str> {
+        match self {
+            Self::Child(parent) => Some(parent.as_str()),
+            Self::Unknown | Self::Root => None,
+        }
+    }
+
+    pub fn into_child(self) -> Option<String> {
+        match self {
+            Self::Child(parent) => Some(parent),
+            Self::Unknown | Self::Root => None,
+        }
+    }
+}
+
+/// Whether a published `kind:0` identity belongs to a session/human or a backend daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileKind {
+    Agent,
+    Backend,
+}
+
+impl ProfileKind {
+    pub fn is_backend(self) -> bool {
+        matches!(self, Self::Backend)
+    }
+}
+
 /// The agent's published identity card. Resolves `pubkey -> slug`, tells a peer
 /// which machine the agent lives on, and declares the human owner(s) it belongs
 /// to so a recipient can decide whether to authorize it.
@@ -45,10 +97,9 @@ pub struct Profile {
     pub workspace: String,
     /// Owner pubkeys this agent claims (the human's whitelisted pubkeys).
     pub owners: Vec<String>,
-    /// True when published by the mosaico backend process itself (not an AI
-    /// agent). Used to suppress backend identities from agent-facing context
-    /// injections.
-    pub is_backend: bool,
+    /// Distinguishes mosaico backend identities from agent/human identities.
+    /// Used to suppress backend identities from agent-facing context injections.
+    pub kind: ProfileKind,
     /// `(slug, description)` for each agent this backend manages. Only populated
     /// on the backend profile (empty for agent sessions); serialized as
     /// `["agent", slug, description]` tags so clients can offer an add-agent
@@ -73,7 +124,7 @@ impl Profile {
             host: host.into(),
             workspace: String::new(),
             owners,
-            is_backend: false,
+            kind: ProfileKind::Agent,
             agents: Vec::new(),
             workspaces: Vec::new(),
         }
@@ -86,7 +137,7 @@ impl Profile {
             host: host.into(),
             workspace: String::new(),
             owners,
-            is_backend: true,
+            kind: ProfileKind::Backend,
             agents: Vec::new(),
             workspaces: Vec::new(),
         }

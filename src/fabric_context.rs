@@ -1,3 +1,4 @@
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::{InboxRow, Session, Store};
 
 pub(crate) const COORDINATION_GUIDE_REMINDER: &str = "Read Mosaico's skill resource \
@@ -34,18 +35,23 @@ pub(crate) fn render_view_text(view: &FabricView) -> String {
     render_view(view)
 }
 
-fn derive_view(store: &Store, input: FabricContextInput<'_>) -> anyhow::Result<FabricView> {
-    Ok(derive_view_with_inputs(store, input)?.0)
+fn derive_view(
+    store: &Store,
+    view: &Nip29View,
+    input: FabricContextInput<'_>,
+) -> anyhow::Result<FabricView> {
+    Ok(derive_view_with_inputs(store, view, input)?.0)
 }
 
 /// [`derive_view`] that also hands back the frozen capture.
 fn derive_view_with_inputs(
     store: &Store,
+    view: &Nip29View,
     input: FabricContextInput<'_>,
 ) -> anyhow::Result<(FabricView, ViewInputs)> {
     let cursor = input.cursor;
     let now = input.now;
-    let inputs = capture_inputs(store, &input)?;
+    let inputs = capture_inputs(store, view, &input)?;
     let view = assemble::assemble_view(&inputs, cursor, now);
     Ok((view, inputs))
 }
@@ -72,6 +78,8 @@ pub(crate) struct FabricContextInput<'a> {
     /// A native extension's active daemon delivery lease is a real return path
     /// even though it is not a process-hosting transport locator.
     pub(crate) extension_delivery_live: bool,
+    /// Owned handle to daemon-managed stdio RPC child liveness.
+    pub(crate) liveness: crate::session_presence::DeliveryLiveness,
     pub(crate) force: bool,
 }
 
@@ -96,10 +104,12 @@ pub(crate) struct FabricMessageSeed {
 #[cfg(test)]
 pub(crate) fn render_fabric_context(
     store: &Store,
+    nip29: &Nip29View,
     input: FabricContextInput<'_>,
 ) -> Option<String> {
     let force = input.force;
-    let view = derive_view(store, input).expect("fabric test fixture has valid channel ancestry");
+    let view =
+        derive_view(store, nip29, input).expect("fabric test fixture has valid channel ancestry");
     if !force && view.is_empty() {
         return None;
     }
@@ -109,15 +119,16 @@ pub(crate) fn render_fabric_context(
 #[cfg(test)]
 pub(crate) fn render_fabric_context_human(
     store: &Store,
+    nip29: &Nip29View,
     input: FabricContextInput<'_>,
     colors: NameColors,
 ) -> anyhow::Result<Option<String>> {
     let force = input.force;
-    let view = derive_view(store, input)?;
+    let view = derive_view(store, nip29, input)?;
     if !force && view.is_empty() {
         return Ok(None);
     }
-    Ok(Some(render_human_view(store, &view, colors)))
+    Ok(Some(render_human_view(nip29, &view, colors)))
 }
 
 /// Operator view for one requested root. Agent snapshots still receive the
@@ -125,47 +136,66 @@ pub(crate) fn render_fabric_context_human(
 /// appends the other roots as compact summaries itself.
 pub(crate) fn render_fabric_context_human_scoped(
     store: &Store,
+    nip29: &Nip29View,
     input: FabricContextInput<'_>,
     colors: NameColors,
 ) -> anyhow::Result<Option<String>> {
     let force = input.force;
-    let (mut view, inputs) = derive_view_with_inputs(store, input)?;
+    let (mut view, inputs) = derive_view_with_inputs(store, nip29, input)?;
     if let Some(workspaces) = &mut view.workspaces {
         workspaces.retain(|workspace| workspace.name == inputs.meta.current_workspace);
     }
     if !force && view.is_empty() {
         return Ok(None);
     }
-    Ok(Some(render_human_view(store, &view, colors)))
+    Ok(Some(render_human_view(nip29, &view, colors)))
 }
 
 /// Test-only agent XML entry point for a full all-workspaces snapshot.
 #[cfg(test)]
 pub(crate) fn render_fabric_all_workspaces(
     store: &Store,
+    nip29: &Nip29View,
     roots: &[String],
     now: u64,
     local_host: &str,
     backend_pubkey: &str,
 ) -> String {
     let scope = roots.first().map(String::as_str).unwrap_or_default();
-    let view = derive_view(store, root_input(scope, now, local_host, backend_pubkey))
-        .expect("fabric test fixtures have valid channel ancestry");
+    let view = derive_view(
+        store,
+        nip29,
+        root_input(
+            scope,
+            now,
+            local_host,
+            backend_pubkey,
+            &crate::session_presence::DeliveryLiveness::default(),
+        ),
+    )
+    .expect("fabric test fixtures have valid channel ancestry");
     render_view(&view)
 }
 
 /// Human-rendered counterpart of [`render_fabric_all_workspaces`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_fabric_all_workspaces_human(
     store: &Store,
+    nip29: &Nip29View,
     roots: &[String],
     now: u64,
     local_host: &str,
     backend_pubkey: &str,
+    liveness: &crate::session_presence::DeliveryLiveness,
     colors: NameColors,
 ) -> anyhow::Result<String> {
     let scope = roots.first().map(String::as_str).unwrap_or_default();
-    let view = derive_view(store, root_input(scope, now, local_host, backend_pubkey))?;
-    Ok(render_human_view(store, &view, colors))
+    let view = derive_view(
+        store,
+        nip29,
+        root_input(scope, now, local_host, backend_pubkey, liveness),
+    )?;
+    Ok(render_human_view(nip29, &view, colors))
 }
 
 fn root_input<'a>(
@@ -173,6 +203,7 @@ fn root_input<'a>(
     now: u64,
     local_host: &'a str,
     backend_pubkey: &'a str,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> FabricContextInput<'a> {
     FabricContextInput {
         session: None,
@@ -187,6 +218,7 @@ fn root_input<'a>(
         warnings: &[],
         headless: false,
         extension_delivery_live: false,
+        liveness: liveness.clone(),
         force: true,
     }
 }
@@ -195,6 +227,7 @@ fn root_input<'a>(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_full_session_state(
     store: &Store,
+    nip29: &Nip29View,
     session: &Session,
     self_slug: &str,
     backend_pubkey: &str,
@@ -202,9 +235,11 @@ pub(crate) fn render_full_session_state(
     now: u64,
     headless: bool,
     extension_delivery_live: bool,
+    liveness: &crate::session_presence::DeliveryLiveness,
 ) -> anyhow::Result<String> {
     let (view, _) = derive_view_with_inputs(
         store,
+        nip29,
         FabricContextInput {
             session: Some(session),
             scope: "",
@@ -218,6 +253,7 @@ pub(crate) fn render_full_session_state(
             warnings: &[],
             headless,
             extension_delivery_live,
+            liveness: liveness.clone(),
             force: true,
         },
     )?;

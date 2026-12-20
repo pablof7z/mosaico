@@ -26,7 +26,7 @@ pub(in crate::daemon::server) async fn ensure_session_room(
         .ensure_channel_ready(
             crate::fabric::nip29::readiness::ChannelCtx {
                 channel: room_h,
-                expect_member: member_pubkey,
+                expect_member: Some(member_pubkey),
                 parent_hint: Some(parent),
                 name: Some(name),
             },

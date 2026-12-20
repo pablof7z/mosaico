@@ -25,7 +25,7 @@ pub(super) fn rpc_agent_save(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: AgentSaveParams =
-        serde_json::from_value(params.clone()).context("agent_save params")?;
+        serde::Deserialize::deserialize(params).context("agent_save params")?;
     let (identity, created) = state.mutate(|| {
         crate::identity::save_local_agent(
             &crate::config::mosaico_home(),
@@ -59,7 +59,7 @@ pub(super) fn rpc_agent_key_status(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: AgentKeyParams =
-        serde_json::from_value(params.clone()).context("agent_key_status params")?;
+        serde::Deserialize::deserialize(params).context("agent_key_status params")?;
     let status = state.mutate(|| {
         crate::identity::durable_key_status(&crate::config::mosaico_home(), &params.slug)
     })?;
@@ -76,7 +76,7 @@ pub(super) fn rpc_agent_key_create(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: AgentKeyParams =
-        serde_json::from_value(params.clone()).context("agent_key_create params")?;
+        serde::Deserialize::deserialize(params).context("agent_key_create params")?;
     let created = state.mutate(|| {
         crate::identity::create_missing_durable_key(&crate::config::mosaico_home(), &params.slug)
     })?;
@@ -94,7 +94,7 @@ pub(super) fn rpc_agent_remove(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: AgentRemoveParams =
-        serde_json::from_value(params.clone()).context("agent_remove params")?;
+        serde::Deserialize::deserialize(params).context("agent_remove params")?;
     let removed = state.mutate(|| {
         crate::identity::remove_local_agent(&crate::config::mosaico_home(), &params.slug)
     })?;

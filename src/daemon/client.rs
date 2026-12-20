@@ -10,7 +10,7 @@
 
 use super::protocol::{
     client_hello, daemon_too_new_message, handshake_decision, please_exit, HandshakeDecision,
-    Request, Response, Welcome, DAEMON_HANDSHAKE_IO_TIMEOUT, DAEMON_RESPAWN_GRACE,
+    Request, Response, ResponsePayload, Welcome, DAEMON_HANDSHAKE_IO_TIMEOUT, DAEMON_RESPAWN_GRACE,
 };
 use super::socket_path;
 use anyhow::{bail, Context, Result};
@@ -52,12 +52,8 @@ impl Client {
                     tokio::time::sleep(DAEMON_RESPAWN_GRACE).await;
                     spawn_daemon_if_absent().await?;
                 }
+                Ok(ConnectOutcome::DaemonTooNew(message)) => bail!("{message}"),
                 Err(e) => {
-                    // A protocol-too-new error (newer daemon, older client) is a
-                    // hard stop — don't keep retrying.
-                    if e.to_string().contains("is newer than this binary") {
-                        return Err(e);
-                    }
                     last_err = Some(e);
                     spawn_daemon_if_absent().await?;
                 }
@@ -74,6 +70,7 @@ impl Client {
             ConnectOutcome::SkewExitRequested => {
                 bail!("daemon protocol skew; hook path will not respawn daemon")
             }
+            ConnectOutcome::DaemonTooNew(message) => bail!("{message}"),
         }
     }
 
@@ -93,13 +90,12 @@ impl Client {
             if resp.id != id {
                 bail!("response id mismatch: got {}, want {id}", resp.id);
             }
-            if resp.item.is_some() {
-                continue; // progress frame — wait for the terminal ok/error
+            match resp.payload {
+                ResponsePayload::Item(_) => continue,
+                ResponsePayload::Error(err) => bail!("{}", err.message),
+                ResponsePayload::Ok(val) => return Ok(val),
+                ResponsePayload::End(_) => bail!("daemon ended stream instead of returning ok"),
             }
-            if let Some(err) = resp.error {
-                bail!("{}", err.message);
-            }
-            return resp.ok.context("daemon returned neither ok nor error");
         }
     }
 
@@ -124,14 +120,14 @@ impl Client {
             if resp.id != id {
                 continue;
             }
-            if let Some(item) = resp.item {
-                on_item(item);
-                continue;
+            match resp.payload {
+                ResponsePayload::Item(item) => {
+                    on_item(item);
+                }
+                ResponsePayload::Error(err) => bail!("{}", err.message),
+                ResponsePayload::Ok(val) => return Ok(val),
+                ResponsePayload::End(_) => bail!("daemon ended stream instead of returning ok"),
             }
-            if let Some(err) = resp.error {
-                bail!("{}", err.message);
-            }
-            return resp.ok.context("daemon returned neither ok nor error");
         }
     }
 
@@ -151,14 +147,11 @@ impl Client {
             if frame.id != id {
                 continue;
             }
-            if let Some(err) = frame.error {
-                bail!("{}", err.message);
-            }
-            if frame.end.unwrap_or(false) {
-                return Ok(());
-            }
-            if let Some(item) = frame.item {
-                on_item(item);
+            match frame.payload {
+                ResponsePayload::Error(err) => bail!("{}", err.message),
+                ResponsePayload::End(true) => return Ok(()),
+                ResponsePayload::End(false) | ResponsePayload::Ok(_) => {}
+                ResponsePayload::Item(item) => on_item(item),
             }
         }
     }
@@ -220,10 +213,10 @@ impl Client {
             HandshakeDecision::DaemonTooNew {
                 daemon_protocol,
                 client_protocol,
-            } => bail!(
-                "{}",
-                daemon_too_new_message(daemon_protocol, client_protocol)
-            ),
+            } => Ok(ConnectOutcome::DaemonTooNew(daemon_too_new_message(
+                daemon_protocol,
+                client_protocol,
+            ))),
         }
     }
 }
@@ -231,6 +224,7 @@ impl Client {
 enum ConnectOutcome {
     Ready(Client),
     SkewExitRequested,
+    DaemonTooNew(String),
 }
 
 // ── framing helpers (newline-delimited JSON) ─────────────────────────────────

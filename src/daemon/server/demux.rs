@@ -5,7 +5,7 @@
 //! arrival, inbox, and event-claim rows make local effects replay-safe.
 
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 mod arrival;
 mod attachments;
@@ -39,7 +39,8 @@ pub(super) fn spawn_demux(state: Arc<DaemonState>) {
     let task = tokio::spawn(async move {
         let state = task_state;
         let mut retries = claim_retries::Driver::new();
-        apply_current(&state).await;
+        let mut observed = HashSet::new();
+        apply_current_since(&state, &mut observed).await;
         loop {
             let due = retries.wait(&state);
             tokio::select! {
@@ -47,7 +48,7 @@ pub(super) fn spawn_demux(state: Arc<DaemonState>) {
                     if changed.is_err() {
                         return;
                     }
-                    apply_current(&state).await;
+                    apply_current_since(&state, &mut observed).await;
                     retries.view_changed();
                 }
                 () = state.dedup.claim_retry_scheduled.notified() => {}
@@ -66,18 +67,43 @@ pub(super) fn spawn_demux(state: Arc<DaemonState>) {
     }
 }
 
+#[cfg(test)]
 async fn apply_current(state: &Arc<DaemonState>) {
+    apply_current_since(state, &mut HashSet::new()).await;
+}
+
+/// Dispatch each event once per continuous presence in the complete level. The
+/// in-memory set tracks exactly the previous level, so its size is bounded by
+/// the relay projection. The first populated level after startup is dispatched
+/// even when the demux initially observed an empty view, preserving recovery
+/// after a crash between recording an arrival and completing its local effects.
+/// If an event leaves and later returns, it is dispatched once to permit a fresh
+/// claim cycle; its durable arrival row still prevents first-arrival effects.
+async fn apply_current_since(state: &Arc<DaemonState>, observed: &mut HashSet<String>) {
+    let previous = std::mem::take(observed);
     let view = state.nip29_view().current();
     let hosted = locally_hosted_pubkeys(state);
     let mut current_statuses = BTreeSet::new();
 
     for event in view.content() {
         apply_current_status(state, event, &hosted, &mut current_statuses);
-        let first_arrival = arrival::record_before_dispatch(state, &event.id.to_hex()).await;
+        let event_id = event.id.to_hex();
+        if !is_new_to_level(&previous, observed, &event_id) {
+            continue;
+        }
+        let first_arrival = arrival::record_before_dispatch(state, &event_id).await;
         dispatch_inbound(state, event, first_arrival);
     }
 
     apply_status_departures(state, &current_statuses);
+}
+
+fn is_new_to_level(
+    previous: &HashSet<String>,
+    current: &mut HashSet<String>,
+    event_id: &str,
+) -> bool {
+    current.insert(event_id.to_owned()) && !previous.contains(event_id)
 }
 
 fn apply_current_status(
@@ -149,7 +175,7 @@ fn dispatch_inbound(state: &Arc<DaemonState>, event: &Event, first_arrival: bool
         from = %crate::util::pubkey_short(&event.pubkey.to_hex()),
         "incoming event"
     );
-    let decoded = state.with_store(|s| state.provider().decode_product_event(event, s));
+    let decoded = state.provider().decode_product_event(event);
     let now = now_secs();
     if attachments::required(&decoded) {
         let state = state.clone();
@@ -212,4 +238,36 @@ fn finish_incoming(
         }
     }
     chat_ops::dispatch(state, event);
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_views_skip_dispatch_and_reintroduced_events_start_a_new_cycle() {
+        let store = Store::open_memory().unwrap();
+        let mut previous = HashSet::new();
+        previous.insert("event".to_string());
+
+        let mut current = HashSet::new();
+        assert!(
+            !is_new_to_level(&previous, &mut current, "event"),
+            "an unchanged view skips SQLite"
+        );
+
+        let (_, first_arrival) = store.claim_event_arrival("event").unwrap();
+        assert!(first_arrival);
+        previous.clear();
+        current.clear();
+        assert!(
+            is_new_to_level(&previous, &mut current, "event"),
+            "the event returned to the view"
+        );
+        let (_, first_arrival) = store.claim_event_arrival("event").unwrap();
+        assert!(
+            !first_arrival,
+            "the durable tombstone suppresses only first-arrival effects"
+        );
+    }
 }

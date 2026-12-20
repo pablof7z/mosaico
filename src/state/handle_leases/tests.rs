@@ -1,19 +1,4 @@
 use super::*;
-use crate::state::{Profile, TestRelayDelivery};
-
-fn remote_profile(name: &str) -> Profile {
-    Profile {
-        pubkey: "remote-pubkey".into(),
-        name: name.into(),
-        slug: name.into(),
-        agent_slug: "codex".into(),
-        host: "remote-backend".into(),
-        is_backend: false,
-        agents: Vec::new(),
-        workspaces: Vec::new(),
-        updated_at: 10,
-    }
-}
 
 fn allocate(store: &Store, pubkey: &str, now: u64) -> HandleAllocation {
     store.allocate_handle(pubkey, "codex", now).unwrap()
@@ -33,31 +18,6 @@ fn first_allocation_uses_one_word_tier_and_resume_keeps_it() {
         first.handle,
         "resume before actual reclamation keeps the expired lease"
     );
-}
-
-#[test]
-fn relay_profile_projection_never_blocks_local_allocation() {
-    let store = Store::open_memory().unwrap();
-    let wanted_codename = candidates("local-new").next().unwrap();
-    let wanted_handle = crate::idref::session_handle("codex", &wanted_codename);
-    store.install_test_relay_delivery(
-        TestRelayDelivery::new().profiles([remote_profile(&wanted_handle)]),
-    );
-
-    let allocated = allocate(&store, "local-new", 20);
-    assert_eq!(allocated.handle, wanted_handle);
-}
-
-#[test]
-fn relay_profile_projection_never_blocks_custom_name() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_relay_delivery(
-        TestRelayDelivery::new().profiles([remote_profile("quill-codex")]),
-    );
-
-    store
-        .ensure_custom_handle_available("codex", "quill")
-        .expect("the relay projection is never handle authority");
 }
 
 #[test]
@@ -206,4 +166,47 @@ fn custom_name_rejects_an_existing_handle() {
         error.to_string().contains("forensic-researcher-codex"),
         "unexpected error: {error:#}"
     );
+}
+
+fn remote_profile(name: &str) -> crate::state::Profile {
+    crate::state::Profile {
+        pubkey: "remote-pubkey".into(),
+        name: name.into(),
+        slug: name.into(),
+        agent_slug: "codex".into(),
+        host: "remote-backend".into(),
+        kind: crate::domain::ProfileKind::Agent,
+        agents: Vec::new(),
+        workspaces: Vec::new(),
+        updated_at: 10,
+    }
+}
+
+#[test]
+fn relay_profile_projection_never_blocks_local_allocation() {
+    let store = Store::open_memory().unwrap();
+    let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
+    let wanted_codename = candidates("local-new").next().unwrap();
+    let wanted_handle = crate::idref::session_handle("codex", &wanted_codename);
+    view_store.install_test_relay_delivery(
+        crate::fabric::nip29::view::TestRelayDelivery::new()
+            .profiles([remote_profile(&wanted_handle)]),
+    );
+
+    let allocated = allocate(&store, "local-new", 20);
+    assert_eq!(allocated.handle, wanted_handle);
+}
+
+#[test]
+fn relay_profile_projection_never_blocks_custom_name() {
+    let store = Store::open_memory().unwrap();
+    let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
+    view_store.install_test_relay_delivery(
+        crate::fabric::nip29::view::TestRelayDelivery::new()
+            .profiles([remote_profile("quill-codex")]),
+    );
+
+    store
+        .ensure_custom_handle_available("codex", "quill")
+        .expect("the relay projection is never handle authority");
 }

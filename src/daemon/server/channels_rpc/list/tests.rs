@@ -1,16 +1,62 @@
-use super::projection::{build, ListMode};
+use super::projection::ListMode;
 use super::*;
-use crate::state::{Profile, RelayEvent, Store, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RelayEvent, Store};
+use std::ops::Deref;
 
-fn topology() -> Store {
+struct ListFixture {
+    store: Store,
+    view: Nip29ViewStore,
+}
+
+impl Deref for ListFixture {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl ListFixture {
+    fn new() -> Self {
+        Self {
+            store: Store::open_memory().unwrap(),
+            view: Nip29ViewStore::default(),
+        }
+    }
+
+    fn install_test_group_delivery(&self, delivery: TestGroupDelivery) {
+        self.view.install_test_group_delivery(delivery);
+    }
+
+    fn install_test_relay_delivery(&self, delivery: TestRelayDelivery) {
+        self.view.install_test_relay_delivery(delivery);
+    }
+}
+
+fn build(
+    fixture: &ListFixture,
+    mode: ListMode,
+    now: u64,
+    backend_pubkey: &str,
+) -> anyhow::Result<super::ChannelList> {
+    super::projection::build(
+        &fixture.store,
+        &fixture.view.current(),
+        mode,
+        now,
+        backend_pubkey,
+    )
+}
+
+fn topology() -> ListFixture {
     topology_with_records(None, None)
 }
 
 fn topology_with_records(
     own_admins: Option<Vec<String>>,
     own_members: Option<Vec<String>>,
-) -> Store {
-    let store = Store::open_memory().unwrap();
+) -> ListFixture {
+    let store = ListFixture::new();
     let mut own = TestGroup::new("own").metadata("general", "Primary workspace", "", 1);
     if let Some(admins) = own_admins {
         own = own.admins(admins);
@@ -142,7 +188,7 @@ fn counts_named_agents_from_the_retained_group_level() {
                     slug: "reviewer".into(),
                     agent_slug: "reviewer".into(),
                     host: "laptop".into(),
-                    is_backend: false,
+                    kind: crate::domain::ProfileKind::Agent,
                     agents: Vec::new(),
                     workspaces: Vec::new(),
                     updated_at: 1,
@@ -153,7 +199,7 @@ fn counts_named_agents_from_the_retained_group_level() {
                     slug: "pablo".into(),
                     agent_slug: String::new(),
                     host: "laptop".into(),
-                    is_backend: false,
+                    kind: crate::domain::ProfileKind::Agent,
                     agents: Vec::new(),
                     workspaces: Vec::new(),
                     updated_at: 1,
@@ -164,7 +210,7 @@ fn counts_named_agents_from_the_retained_group_level() {
                     slug: "backend".into(),
                     agent_slug: "backend".into(),
                     host: "laptop".into(),
-                    is_backend: true,
+                    kind: crate::domain::ProfileKind::Backend,
                     agents: Vec::new(),
                     workspaces: Vec::new(),
                     updated_at: 1,
@@ -198,7 +244,7 @@ fn counts_named_agents_from_the_retained_group_level() {
 
 #[test]
 fn compact_empty_root_has_no_zero_subchannel_suffix() {
-    let store = Store::open_memory().unwrap();
+    let store = ListFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("solo").metadata(
         "general",
         "No children",
@@ -222,7 +268,7 @@ fn hydrated_roster_with_an_unclassified_identity_omits_the_agent_count() {
 
 #[test]
 fn explicit_workspace_keeps_a_cold_registered_root_visible() {
-    let store = Store::open_memory().unwrap();
+    let store = ListFixture::new();
     let view = build(&store, ListMode::Workspace("cold".into()), 10, "").unwrap();
 
     let root = &view.sections[0].channels[0];

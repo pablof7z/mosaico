@@ -3,6 +3,8 @@
 //! These structs carry relay-owned data only (never SQLite persistence), so
 //! `fabric::nip29::view` can build them without depending on `state`.
 
+use crate::domain::ProfileKind;
+
 /// kind:0 metadata for any pubkey.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -11,7 +13,7 @@ pub struct Profile {
     pub slug: String,
     pub agent_slug: String,
     pub host: String,
-    pub is_backend: bool,
+    pub kind: ProfileKind,
     pub agents: Vec<(String, String)>,
     pub workspaces: Vec<String>,
     pub updated_at: u64,
@@ -80,4 +82,81 @@ pub struct Message {
 pub struct MessageRecipient {
     pub message_id: String,
     pub recipient_pubkey: String,
+}
+
+pub const CHANNEL_ABOUT_MAX_CHARS: usize = 80;
+pub const ARCHIVED_CHANNEL_ABOUT_PREFIX: &str = "[ARCHIVED]";
+
+pub fn is_archived_channel_about(about: &str) -> bool {
+    about.starts_with(ARCHIVED_CHANNEL_ABOUT_PREFIX)
+}
+
+pub fn archived_channel_about(about: &str) -> String {
+    let archived = if is_archived_channel_about(about) {
+        about.to_string()
+    } else if about.trim().is_empty() {
+        ARCHIVED_CHANNEL_ABOUT_PREFIX.to_string()
+    } else {
+        format!("{ARCHIVED_CHANNEL_ABOUT_PREFIX} {about}")
+    };
+    archived.chars().take(CHANNEL_ABOUT_MAX_CHARS).collect()
+}
+
+/// kind:39000 group metadata. A channel is the one abstraction; `parent` is the
+/// only distinction (`""` = a root channel at the top of the tree).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Channel {
+    pub channel_h: String,
+    pub name: String,
+    pub about: String,
+    pub parent: String,
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+
+impl Channel {
+    /// The channel's human display name, if it has one — the single source of
+    /// truth for "is this channel named?".
+    ///
+    /// A ROOT channel (`parent` empty) keeps the workspace slug as its durable
+    /// NIP-29 group id and uses `general` as its human channel name.
+    /// A session/task room (`parent` set) whose `name` merely defaulted to its
+    /// opaque id is genuinely unnamed. An empty `name` is always unnamed.
+    pub fn human_name(&self) -> Option<&str> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        if !self.parent.is_empty() && name == self.channel_h {
+            return None;
+        }
+        Some(name)
+    }
+
+    pub fn is_archived(&self) -> bool {
+        is_archived_channel_about(&self.about)
+    }
+}
+
+/// kind:39001 (admins) / kind:39002 (members) row. `role` of `"admin"` is the
+/// only management authority over the channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelMember {
+    pub channel_h: String,
+    pub pubkey: String,
+    pub role: String,
+}
+
+/// One current NIP-25 reaction plus the target body projected from Nostr runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactionRow {
+    pub reaction_id: String,
+    pub target_message_id: String,
+    pub channel_h: String,
+    pub reactor_pubkey: String,
+    pub emoji: String,
+    pub created_at: u64,
+    /// The reacted-to message body from the same Nostr runtime view. Reactions whose
+    /// target is absent are excluded from `ReactionRow` queries.
+    pub target_body: String,
 }

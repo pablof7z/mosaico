@@ -13,16 +13,19 @@ pub(super) struct RemoteSession {
 
 pub(super) fn remote_session(state: &Arc<DaemonState>, selector: &str) -> Result<RemoteSession> {
     let selector = selector.trim().trim_start_matches('@');
-    let matches = state.with_store(|s| remote_sessions(s, selector))?;
+    let matches = remote_sessions(&state.view(), selector)?;
     one_remote_session(selector, matches)
 }
 
-fn remote_sessions(store: &crate::state::Store, selector: &str) -> Result<Vec<RemoteSession>> {
+fn remote_sessions(
+    view: &crate::fabric::nip29::view::Nip29View,
+    selector: &str,
+) -> Result<Vec<RemoteSession>> {
     if let Some(pubkey) = crate::idref::normalize_pubkey(selector) {
-        let Some(profile) = store.get_profile(&pubkey)? else {
+        let Some(profile) = view.get_profile(&pubkey) else {
             return Ok(Vec::new());
         };
-        if profile.is_backend
+        if profile.kind.is_backend()
             || profile.agent_slug.is_empty()
             || profile.name == profile.agent_slug
             || profile.slug == profile.agent_slug
@@ -36,10 +39,10 @@ fn remote_sessions(store: &crate::state::Store, selector: &str) -> Result<Vec<Re
         }]);
     }
 
-    let Some(pubkey) = store.resolve_profile_handle_pubkey(selector)? else {
+    let Some(pubkey) = view.resolve_profile_handle_pubkey(selector)? else {
         return Ok(Vec::new());
     };
-    let Some(profile) = store.get_profile(&pubkey)? else {
+    let Some(profile) = view.get_profile(&pubkey) else {
         return Ok(Vec::new());
     };
     if profile.name == profile.agent_slug || profile.slug == profile.agent_slug {
@@ -67,7 +70,8 @@ fn one_remote_session(selector: &str, matches: Vec<RemoteSession>) -> Result<Rem
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Profile, Status, Store, TestRelayDelivery};
+    use crate::fabric::nip29::view::TestRelayDelivery;
+    use crate::state::{Profile, Status};
     use nostr::key::Keys;
     use nostr::nips::nip19::ToBech32;
 
@@ -78,7 +82,7 @@ mod tests {
             slug: handle.into(),
             agent_slug: "codex".into(),
             host: "remote".into(),
-            is_backend: false,
+            kind: crate::domain::ProfileKind::Agent,
             agents: Vec::new(),
             workspaces: Vec::new(),
             updated_at: 1,
@@ -87,13 +91,13 @@ mod tests {
 
     #[test]
     fn historical_remote_npub_resolves_without_status() {
-        let store = Store::open_memory().unwrap();
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
         let pubkey = Keys::generate().public_key();
-        store.install_test_relay_delivery(
+        view.install_test_relay_delivery(
             TestRelayDelivery::new().profiles([profile(&pubkey.to_hex(), "old-codex")]),
         );
 
-        let matches = remote_sessions(&store, &pubkey.to_bech32().unwrap()).unwrap();
+        let matches = remote_sessions(&view.current(), &pubkey.to_bech32().unwrap()).unwrap();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].pubkey, pubkey.to_hex());
         assert_eq!(matches[0].backend, "remote");
@@ -101,7 +105,7 @@ mod tests {
 
     #[test]
     fn expired_remote_handle_remains_resolvable() {
-        let store = Store::open_memory().unwrap();
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
         let pubkey = Keys::generate().public_key().to_hex();
         let status = Status {
             pubkey: pubkey.clone(),
@@ -117,28 +121,30 @@ mod tests {
             updated_at: 1,
             expiration: 1,
         };
-        store.install_test_relay_delivery(
+        view.install_test_relay_delivery(
             TestRelayDelivery::new()
                 .profiles([profile(&pubkey, "old-codex")])
                 .statuses([status]),
         );
 
-        let matches = remote_sessions(&store, "old-codex").unwrap();
+        let matches = remote_sessions(&view.current(), "old-codex").unwrap();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].pubkey, pubkey);
     }
 
     #[test]
     fn backend_npub_is_not_a_resumable_session() {
-        let store = Store::open_memory().unwrap();
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
         let pubkey = Keys::generate().public_key();
         let mut profile = profile(&pubkey.to_hex(), "remote");
         profile.agent_slug = "remote".into();
-        profile.is_backend = true;
-        store.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile]));
+        profile.kind = crate::domain::ProfileKind::Backend;
+        view.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile]));
 
-        assert!(remote_sessions(&store, &pubkey.to_bech32().unwrap())
-            .unwrap()
-            .is_empty());
+        assert!(
+            remote_sessions(&view.current(), &pubkey.to_bech32().unwrap())
+                .unwrap()
+                .is_empty()
+        );
     }
 }

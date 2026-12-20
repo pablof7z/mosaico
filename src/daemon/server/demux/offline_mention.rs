@@ -63,7 +63,8 @@ pub(super) async fn handle(
             )
         }
         None => {
-            let root = match state.with_store(|store| work_root_for(store, channel)) {
+            let view = state.view();
+            let root = match state.with_store(|store| work_root_for(store, &view, channel)) {
                 Ok(root) => root,
                 Err(error) => {
                     tracing::error!(channel, %error, "mention spawn workspace ancestry lookup failed");
@@ -73,8 +74,9 @@ pub(super) async fn handle(
             (root, Some(channel.to_string()), true)
         }
     };
+    let view = state.view();
     let has_path = match state.with_store(|s| {
-        crate::workspace::WorkspacePathResolver::new(s).path_for_channel(&work_root)
+        crate::workspace::WorkspacePathResolver::new(s, &view).path_for_channel(&work_root)
     }) {
         Ok(path) => path.is_some(),
         Err(error) => {
@@ -105,12 +107,12 @@ pub(super) async fn handle(
                 work_root = %work_root,
                 "resuming exact session on mention"
             );
-            return match crate::session_host::resume_agent(
+            return match crate::daemon::server::session_ops::resume_agent(
                 state,
                 target,
                 &locator.locator_value,
-                crate::session_host::ResumeRequest::without_args(
-                    crate::session_host::LaunchIntent::Managed,
+                crate::daemon::server::session_ops::ResumeRequest::without_args(
+                    crate::daemon::server::session_ops::LaunchIntent::Managed,
                 ),
             )
             .await
@@ -158,7 +160,7 @@ pub(super) async fn handle(
                 channel,
                 "per-session mention target has no native resume locator; attempting exact fresh relaunch"
             );
-            return match crate::session_host::spawn_ephemeral_agent_for_pubkey(
+            return match crate::daemon::server::session_ops::spawn_ephemeral_agent_for_pubkey(
                 state,
                 &agent_slug,
                 &work_root,
@@ -229,7 +231,7 @@ pub(super) async fn handle(
     }
 
     tracing::info!(agent = %agent_slug, pubkey = %mentioned_pk, channel, work_root = %work_root, "starting stable agent on exact mention");
-    match crate::session_host::spawn_ephemeral_agent_for_pubkey(
+    match crate::daemon::server::session_ops::spawn_ephemeral_agent_for_pubkey(
         state,
         &agent_slug,
         &work_root,
@@ -268,7 +270,7 @@ async fn finish_recovery(
     // The direct router rang once when it parked the inbox row, before an
     // offline executor existed. Ring again after resume/spawn; the durable
     // inbox claim makes this safe and closes the executor-readiness race.
-    crate::session_host::ring_doorbells(state.clone());
+    crate::daemon::server::session_ops::ring_doorbells(state.clone());
     if !mention_route_active {
         return RecoveryOutcome::Complete;
     }
@@ -283,12 +285,9 @@ async fn finish_recovery(
 
 fn target_label(state: &Arc<DaemonState>, pubkey: &str, fallback: &str) -> String {
     state
-        .with_store(|s| {
-            s.get_profile(pubkey)
-                .ok()
-                .flatten()
-                .and_then(|p| (!p.name.is_empty()).then_some(p.name))
-        })
+        .view()
+        .get_profile(pubkey)
+        .and_then(|p| (!p.name.is_empty()).then_some(p.name))
         .unwrap_or_else(|| fallback.to_string())
 }
 

@@ -1,8 +1,6 @@
 use super::*;
-use crate::state::{
-    Profile, RegisterSession, RelayEvent, StopReason, TestGroup, TestGroupDelivery,
-    TestRelayDelivery,
-};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RegisterSession, RelayEvent, StopReason};
 
 const A1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const A2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
@@ -33,7 +31,11 @@ fn profile(pubkey: &str, slug: &str, is_backend: bool) -> Profile {
         slug: slug.into(),
         agent_slug: String::new(),
         host: "test-host".into(),
-        is_backend,
+        kind: if is_backend {
+            crate::domain::ProfileKind::Backend
+        } else {
+            crate::domain::ProfileKind::Agent
+        },
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 1,
@@ -56,12 +58,11 @@ fn event(id: &str, kind: u16, author: &str, body: &str, at: u64, tags: &str) -> 
 #[tokio::test]
 async fn store_adapter_separates_conversation_busy_and_non_agent_audiences() {
     let state = DaemonState::new_for_test_with_whitelisted(vec![HUMAN.into()]).await;
+    state.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("root").metadata("root", "", "", 1),
+        TestGroup::new("child").metadata("child", "", "root", 2),
+    ]));
     state.with_store(|store| {
-        store.install_test_group_delivery(TestGroupDelivery::new([
-            TestGroup::new("root").metadata("root", "", "", 1),
-            TestGroup::new("child").metadata("child", "", "root", 2),
-        ]));
-
         let a1_generation = seed_session(store, A1, "a1");
         let a2_generation = seed_session(store, A2, "a2");
         seed_session(store, A3, "a3");
@@ -84,58 +85,58 @@ async fn store_adapter_separates_conversation_busy_and_non_agent_audiences() {
                 902,
             )
             .unwrap();
-
-        let mut events = Vec::new();
-        for (id, author, at) in [
-            (1, A1, 800),
-            (2, A2, 805),
-            (3, A3, 810),
-            (4, A1, 815),
-            (5, A2, 820),
-            (6, A3, 825),
-            (7, STOPPED, 830),
-            (8, HUMAN, 835),
-            (9, BACKEND, 840),
-        ] {
-            events.push(event(
-                &format!("message-{id}"),
-                9,
-                author,
-                &format!("substantive coordination message {id}"),
-                at,
-                "[]",
-            ));
-        }
-        events.push(event(
-            "reaction-silent",
-            7,
-            SILENT,
-            "👀",
-            850,
-            r#"[["e","message-1"]]"#,
-        ));
-        events.push(event(
-            "reaction-human",
-            7,
-            HUMAN,
-            "👍",
-            851,
-            r#"[["e","message-1"]]"#,
-        ));
-        store.install_test_relay_delivery(
-            TestRelayDelivery::new()
-                .profiles([
-                    profile(A1, "a1", false),
-                    profile(A2, "a2", false),
-                    profile(A3, "a3", false),
-                    profile(SILENT, "silent", false),
-                    profile(STOPPED, "stopped", false),
-                    profile(HUMAN, "human", false),
-                    profile(BACKEND, "backend", true),
-                ])
-                .events(events),
-        );
     });
+
+    let mut events = Vec::new();
+    for (id, author, at) in [
+        (1, A1, 800),
+        (2, A2, 805),
+        (3, A3, 810),
+        (4, A1, 815),
+        (5, A2, 820),
+        (6, A3, 825),
+        (7, STOPPED, 830),
+        (8, HUMAN, 835),
+        (9, BACKEND, 840),
+    ] {
+        events.push(event(
+            &format!("message-{id}"),
+            9,
+            author,
+            &format!("substantive coordination message {id}"),
+            at,
+            "[]",
+        ));
+    }
+    events.push(event(
+        "reaction-silent",
+        7,
+        SILENT,
+        "👀",
+        850,
+        r#"[["e","message-1"]]"#,
+    ));
+    events.push(event(
+        "reaction-human",
+        7,
+        HUMAN,
+        "👍",
+        851,
+        r#"[["e","message-1"]]"#,
+    ));
+    state.install_test_relay_delivery(
+        TestRelayDelivery::new()
+            .profiles([
+                profile(A1, "a1", false),
+                profile(A2, "a2", false),
+                profile(A3, "a3", false),
+                profile(SILENT, "silent", false),
+                profile(STOPPED, "stopped", false),
+                profile(HUMAN, "human", false),
+                profile(BACKEND, "backend", true),
+            ])
+            .events(events),
+    );
 
     let evidence = current_evidence(&state, "root", 1_000)
         .unwrap()

@@ -1,11 +1,10 @@
-use crate::fabric_context::{
-    assemble, capture_inputs, render_fabric_context, render_view_text, FabricContextInput,
-};
+use crate::fabric_context::{assemble, render_view_text, FabricContextInput};
 use crate::state::RelayEvent;
 
 use super::{
-    idle_status, profile, root_group_with_roster, seed_profiles, seed_store, session, task_group,
-    TestGroupDelivery, TestRelayDelivery, OTHER_PK, SELF_PK,
+    capture_inputs, idle_status, profile, render_fabric_context, root_group_with_roster,
+    seed_profiles, seed_store, session, task_group, TestGroupDelivery, TestRelayDelivery, OTHER_PK,
+    SELF_PK,
 };
 
 /// The daemon's own management pubkey is excluded from the roster by identity,
@@ -41,6 +40,7 @@ fn backend_pubkey_excluded_from_roster_without_a_current_profile() {
             warnings: &[],
             headless: false,
             extension_delivery_live: false,
+            liveness: Default::default(),
             force: true,
         };
         let text = render_fabric_context(&store, build).expect("roster should render");
@@ -57,6 +57,7 @@ fn backend_pubkey_excluded_from_roster_without_a_current_profile() {
             warnings: &[],
             headless: false,
             extension_delivery_live: false,
+            liveness: Default::default(),
             force: true,
         };
         let captured = capture_inputs(&store, &cap_input).unwrap();
@@ -134,6 +135,7 @@ fn backend_traffic_excluded_from_chatter() {
             warnings: &[],
             headless: false,
             extension_delivery_live: false,
+            liveness: Default::default(),
             force: false,
         };
         let text = render_fabric_context(&store, build).expect("chatter should render");
@@ -150,6 +152,7 @@ fn backend_traffic_excluded_from_chatter() {
             warnings: &[],
             headless: false,
             extension_delivery_live: false,
+            liveness: Default::default(),
             force: false,
         };
         let captured = capture_inputs(&store, &cap_input).unwrap();

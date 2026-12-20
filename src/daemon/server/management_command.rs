@@ -136,7 +136,8 @@ async fn execute_command(
 }
 
 async fn add_agent(state: &Arc<DaemonState>, channel_h: &str, spec: &str) -> Result<String> {
-    let work_root = state.with_store(|s| work_root_for(s, channel_h))?;
+    let view = state.view();
+    let work_root = state.with_store(|s| work_root_for(s, &view, channel_h))?;
     let out = super::invite_rpc::invite_agent(state, channel_h, &work_root, spec, None).await?;
     let who = out
         .get("online_agent")
@@ -195,15 +196,13 @@ async fn archive_named_channel(
     channel_ref: &str,
 ) -> Result<String> {
     absolute::require_full_path("channel", channel_ref)?;
-    let target =
-        state.with_store(
-            |s| match absolute::resolve_absolute_channel_ref(s, channel_ref) {
-                ChannelResolution::Unique(h) => Ok(h),
-                ChannelResolution::NotFound => {
-                    anyhow::bail!("{}", absolute::describe_missing_channel(s, channel_ref))
-                }
-            },
-        )?;
+    let view = state.view();
+    let target = match absolute::resolve_absolute_channel_ref(&view, channel_ref) {
+        ChannelResolution::Unique(h) => h,
+        ChannelResolution::NotFound => {
+            anyhow::bail!("{}", absolute::describe_missing_channel(&view, channel_ref))
+        }
+    };
     if !is_admin(state, &target, signer)? {
         anyhow::bail!(
             "signer {} is not an admin of channel {}",
@@ -230,7 +229,7 @@ async fn archive_named_channel(
 /// the literal role string "admin" that NIP-29 does not require a relay to
 /// write.
 fn is_admin(state: &Arc<DaemonState>, channel_h: &str, signer: &str) -> Result<bool> {
-    state.with_store(|s| s.is_channel_admin(channel_h, signer))
+    Ok(state.view().is_channel_admin(channel_h, signer))
 }
 
 async fn publish_reply(
@@ -265,7 +264,7 @@ async fn stop_local_process(
 }
 
 fn channel_label(state: &Arc<DaemonState>, channel_h: &str) -> String {
-    let path = state.with_store(|store| crate::channel_ref::full_channel_ref(store, channel_h));
+    let path = crate::channel_ref::full_channel_ref(&state.view(), channel_h);
     if !path.is_empty() {
         return path;
     }

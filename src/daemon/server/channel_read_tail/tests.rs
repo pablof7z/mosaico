@@ -1,7 +1,6 @@
 use super::*;
-use crate::state::{
-    Message, Profile, RelayEvent, Store, TestGroup, TestGroupDelivery, TestRelayDelivery,
-};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Message, Profile, RelayEvent};
 use crate::util::CHAT_RENDER_WORD_LIMIT;
 
 fn row(body: String) -> Message {
@@ -24,7 +23,11 @@ fn profile(pubkey: &str, name: &str, slug: &str, host: &str, is_backend: bool) -
         slug: slug.into(),
         agent_slug: String::new(),
         host: host.into(),
-        is_backend,
+        kind: if is_backend {
+            crate::domain::ProfileKind::Backend
+        } else {
+            crate::domain::ProfileKind::Agent
+        },
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 1,
@@ -85,17 +88,18 @@ fn chat_log_json_exposes_the_materialized_attachment_directory() {
 
 #[test]
 fn root_channel_read_backfill_and_live_scopes_include_nested_descendants() {
-    let store = crate::state::Store::open_memory().unwrap();
-    store.install_test_group_delivery(TestGroupDelivery::new([
+    let view = crate::fabric::nip29::view::Nip29ViewStore::default();
+    view.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("root").metadata("channel", "", "", 1),
         TestGroup::new("task").metadata("Task", "", "root", 2),
         TestGroup::new("deep").metadata("Deep", "", "task", 3),
         TestGroup::new("leaf").metadata("Leaf", "", "deep", 4),
         TestGroup::new("other").metadata("Other", "", "", 5),
     ]));
+    let snap = view.current();
 
     assert_eq!(
-        channel_read_scopes_for_store(&store, "root"),
+        read_scope::channel_read_scopes_for_view(&snap, "root"),
         vec![
             "deep".to_string(),
             "leaf".to_string(),
@@ -104,11 +108,11 @@ fn root_channel_read_backfill_and_live_scopes_include_nested_descendants() {
         ]
     );
     assert_eq!(
-        channel_read_scopes_for_store(&store, "task"),
+        read_scope::channel_read_scopes_for_view(&snap, "task"),
         vec!["task".to_string()]
     );
     assert_eq!(
-        channel_read_scopes_for_store(&store, "unknown"),
+        read_scope::channel_read_scopes_for_view(&snap, "unknown"),
         vec!["unknown".to_string()]
     );
 }
@@ -117,7 +121,9 @@ fn root_channel_read_backfill_and_live_scopes_include_nested_descendants() {
 fn channel_read_live_lag_is_terminal_stream_error() {
     let resp = stream_lag_error(42, "channel read --live", 3);
 
-    let err = resp.error.expect("lag response is an error");
+    let crate::daemon::protocol::ResponsePayload::Error(err) = resp.payload else {
+        panic!("lag response is an error");
+    };
     assert_eq!(err.code, "stream_lagged");
     assert!(err
         .message
@@ -129,7 +135,9 @@ fn channel_read_live_lag_is_terminal_stream_error() {
 fn tail_lag_is_terminal_stream_error() {
     let resp = stream_lag_error(7, "tail", 11);
 
-    let err = resp.error.expect("lag response is an error");
+    let crate::daemon::protocol::ResponsePayload::Error(err) = resp.payload else {
+        panic!("lag response is an error");
+    };
     assert_eq!(err.code, "stream_lagged");
     assert!(err.message.contains("tail dropped 11 live event"));
 }
@@ -146,15 +154,13 @@ async fn chat_row_to_json_rewrites_nostr_mentions_in_body() {
     use nostr::nips::nip19::ToBech32;
 
     let state = DaemonState::new_for_test().await;
-    state.with_store(|s| {
-        s.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile(
-            TARGET_PK,
-            "target@laptop",
-            "target",
-            "laptop",
-            false,
-        )]));
-    });
+    state.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile(
+        TARGET_PK,
+        "target@laptop",
+        "target",
+        "laptop",
+        false,
+    )]));
     let npub = PublicKey::from_hex(TARGET_PK).unwrap().to_bech32().unwrap();
     let msg = row(format!("please ask nostr:{npub} for review"));
 
@@ -164,8 +170,8 @@ async fn chat_row_to_json_rewrites_nostr_mentions_in_body() {
 
 #[test]
 fn is_backend_row_true_when_author_is_flagged_backend() {
-    let store = Store::open_memory().unwrap();
-    store.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile(
+    let view = crate::fabric::nip29::view::Nip29ViewStore::default();
+    view.install_test_relay_delivery(TestRelayDelivery::new().profiles([profile(
         BACKEND_PK,
         "laptop (mosaico)",
         "hub",
@@ -175,14 +181,14 @@ fn is_backend_row_true_when_author_is_flagged_backend() {
     let mut msg = row("mgmt ok: 14 agent(s) on laptop".to_string());
     msg.author_pubkey = BACKEND_PK.to_string();
 
-    assert!(is_backend_row(&store, "", &msg));
+    assert!(is_backend_row(&view.current(), "", &msg));
 }
 
 #[test]
 fn is_backend_row_true_when_recipient_is_flagged_backend() {
-    let store = Store::open_memory().unwrap();
+    let view = crate::fabric::nip29::view::Nip29ViewStore::default();
     let msg = row("list agents".to_string());
-    store.install_test_relay_delivery(
+    view.install_test_relay_delivery(
         TestRelayDelivery::new()
             .profiles([profile(
                 BACKEND_PK,
@@ -194,15 +200,15 @@ fn is_backend_row_true_when_recipient_is_flagged_backend() {
             .events([relay_message(&msg, &format!(r#"[["p","{BACKEND_PK}"]]"#))]),
     );
 
-    assert!(is_backend_row(&store, "", &msg));
+    assert!(is_backend_row(&view.current(), "", &msg));
 }
 
 #[test]
 fn is_backend_row_false_for_ordinary_chat() {
-    let store = Store::open_memory().unwrap();
+    let view = crate::fabric::nip29::view::Nip29View::default();
     let msg = row("hi Pablo".to_string());
 
-    assert!(!is_backend_row(&store, "", &msg));
+    assert!(!is_backend_row(&view, "", &msg));
 }
 
 #[tokio::test]

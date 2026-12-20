@@ -52,26 +52,39 @@ struct OneShotFetch {
     done: tokio::sync::oneshot::Sender<Result<Vec<Event>>>,
 }
 
+/// Subscription demand ledger guarded by a single mutex so demand install,
+/// opening-id tracking, and EOSE completion stay atomic without nested locks.
+#[derive(Default)]
+struct DemandLedger {
+    demands: BTreeMap<String, Demand>,
+    /// Subscription ids sent but not yet installed as a demand. Their EOSE may
+    /// arrive before the install, so completion pruning must keep them.
+    opening: BTreeSet<SubscriptionId>,
+    completed: BTreeSet<SubscriptionId>,
+}
+
 /// Thin daemon-owned adapter around one `nostr-sdk` client.
 pub(crate) struct NostrRuntime {
     client: Client,
     relay: RelayUrl,
-    demands: Mutex<BTreeMap<String, Demand>>,
-    completed: Mutex<BTreeSet<SubscriptionId>>,
+    ledger: Mutex<DemandLedger>,
     /// Active one-shot REQ fetches collecting raw relay events until EOSE or CLOSED.
     one_shot_fetches: Mutex<BTreeMap<SubscriptionId, OneShotFetch>>,
     /// Source of per-REQ subscription ids. A replaced demand never reuses the
     /// id of the subscription it replaces; see `replace_demand`.
     subscription_sequence: std::sync::atomic::AtomicU64,
-    /// Subscription ids sent but not yet installed as a demand. Their EOSE may
-    /// arrive before the install, so completion pruning must keep them.
-    opening: Mutex<BTreeSet<SubscriptionId>>,
     reference_read: tokio::sync::Mutex<()>,
     changed: watch::Sender<u64>,
     send_timeout: Duration,
 }
 
 impl NostrRuntime {
+    fn lock_ledger(&self) -> std::sync::MutexGuard<'_, DemandLedger> {
+        self.ledger
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
     pub(crate) fn new(relay: &str) -> Result<Self> {
         Self::with_send_timeout(relay, DEFAULT_SEND_TIMEOUT)
     }
@@ -88,11 +101,9 @@ impl NostrRuntime {
         Ok(Self {
             client,
             relay,
-            demands: Mutex::new(BTreeMap::new()),
-            completed: Mutex::new(BTreeSet::new()),
+            ledger: Mutex::new(DemandLedger::default()),
             one_shot_fetches: Mutex::new(BTreeMap::new()),
             subscription_sequence: std::sync::atomic::AtomicU64::new(0),
-            opening: Mutex::new(BTreeSet::new()),
             reference_read: tokio::sync::Mutex::new(()),
             changed,
             send_timeout,
@@ -130,11 +141,7 @@ impl NostrRuntime {
                             {
                                 let _ = fetch.done.send(Ok(fetch.events));
                             }
-                            runtime
-                                .completed
-                                .lock()
-                                .expect("Nostr completion state poisoned")
-                                .insert(owned);
+                            runtime.lock_ledger().completed.insert(owned);
                             true
                         }
                         RelayMessage::Closed {
@@ -152,11 +159,7 @@ impl NostrRuntime {
                                     "relay closed subscription {owned}: {message}"
                                 )));
                             }
-                            runtime
-                                .completed
-                                .lock()
-                                .expect("Nostr completion state poisoned")
-                                .remove(&owned);
+                            runtime.lock_ledger().completed.remove(&owned);
                             true
                         }
                         _ => false,
@@ -211,14 +214,13 @@ impl NostrRuntime {
 
     #[cfg(feature = "stress-harness")]
     pub(crate) fn active_demand_count(&self) -> usize {
-        self.demands.lock().expect("Nostr demands poisoned").len()
+        self.lock_ledger().demands.len()
     }
 
     #[cfg(feature = "stress-harness")]
     pub(crate) fn profile_author_count(&self) -> usize {
-        self.demands
-            .lock()
-            .expect("Nostr demands poisoned")
+        self.lock_ledger()
+            .demands
             .get("mosaico-profiles")
             .and_then(|demand| demand.filters.first())
             .map(|filter| filter.authors.as_ref().map_or(0, |authors| authors.len()))

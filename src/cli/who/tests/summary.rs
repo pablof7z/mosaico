@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn two_roots(store: &Store) {
+fn two_roots(store: &WhoFixture) {
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1),
         TestGroup::new("other").metadata("other", "", "", 1),
@@ -17,8 +17,8 @@ fn in_other(status: Status) -> Status {
     }
 }
 
-fn other_agents(store: &Store) -> Vec<String> {
-    load_who_snapshot(store, Some("proj"), 100, "laptop")
+fn other_agents(store: &WhoFixture) -> Vec<String> {
+    load_who_snapshot(store, &Default::default(), Some("proj"), 100, "laptop")
         .unwrap()
         .other_roots
         .into_iter()
@@ -29,7 +29,7 @@ fn other_agents(store: &Store) -> Vec<String> {
 
 #[test]
 fn a_peer_closing_offline_elsewhere_is_not_counted() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     two_roots(&store);
     let (live_profile, live) = peer("pk-live", "live-peer", "laptop", "Working", true, 90);
     let (gone_profile, gone) = peer("pk-gone", "gone-peer", "laptop", "Done", false, 90);
@@ -52,7 +52,7 @@ fn a_peer_closing_offline_elsewhere_is_not_counted() {
 
 #[test]
 fn a_local_session_elsewhere_is_counted_only_with_a_heartbeat() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     two_roots(&store);
     register_local_in(&store, "coder", "pk-local", "other", "ext", 90);
     assert!(
@@ -67,7 +67,7 @@ fn a_local_session_elsewhere_is_counted_only_with_a_heartbeat() {
 
 #[test]
 fn a_status_without_an_expiration_elsewhere_is_not_counted() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     two_roots(&store);
     let (profile, status) = peer("pk-stuck", "stuck-peer", "laptop", "Working", true, 90);
     install_peers(

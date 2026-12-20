@@ -113,14 +113,17 @@ pub(in crate::daemon::server) async fn rpc_turn_start(
     // drift. The receipt is the graph's OWN dependency trace — it replaces the
     // hand-rolled turn_start_audit and is consistent with the render by construction.
     let backend_pubkey = state.backend_pubkey();
+    let view = state.view();
     let mut turn = crate::turn_context::assemble_turn_start(
         &state.store,
+        &view,
         &rec,
         &backend_pubkey,
         &state.host(),
         prev_started,
         &state.runtime.hook_contexts,
         super::session_delivery::extension_delivery_live(state, &rec),
+        state.rpc_registry(),
     )?;
     if let Some(nudge) = super::channel_move::maybe_nudge(state, &rec, now) {
         turn.append_advisory(&nudge, "channel-topology-nudge");
@@ -173,14 +176,17 @@ pub(in crate::daemon::server) async fn rpc_turn_check(
     }
     let delta_since = drive_cursor_request(state, &rec, now, rec.is_working())
         .context("applying cursor turn_check projection")?;
+    let view = state.view();
     let mut turn = crate::turn_context::assemble_turn_check(
         &state.store,
+        &view,
         &rec,
         &state.host(),
         delta_since,
         now,
         &state.runtime.hook_contexts,
         super::session_delivery::extension_delivery_live(state, &rec),
+        state.rpc_registry(),
     )?;
     if let Some(nudge) = super::channel_move::maybe_nudge(state, &rec, now) {
         turn.append_advisory(&nudge, "channel-topology-nudge");
@@ -244,7 +250,7 @@ pub(in crate::daemon::server) async fn rpc_turn_end(
                 emit_turn_for_routes(state, rec, now, &agent_label, "idle", elapsed_s);
             }
         }
-        crate::session_host::ring_doorbells(state.clone());
+        crate::daemon::server::session_ops::ring_doorbells(state.clone());
     }
     Ok(serde_json::json!({ "ok": true }))
 }

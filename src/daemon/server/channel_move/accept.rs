@@ -11,7 +11,7 @@ pub(in crate::daemon::server) async fn rpc_accept(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: AcceptParams = serde_json::from_value(params.clone()).context("channel_move_accept")?;
+    let p: AcceptParams = serde::Deserialize::deserialize(params).context("channel_move_accept")?;
     let name = p.name.trim();
     if name.is_empty() || name.contains('.') || name.contains('/') {
         anyhow::bail!("--yes-lets-move requires one concise child-channel name");
@@ -27,8 +27,9 @@ pub(in crate::daemon::server) async fn rpc_accept(
     let Some(offer) = current_offer(state, &caller.pubkey, now) else {
         anyhow::bail!("no channel-move suggestion for this session; wait for a new topology nudge");
     };
-    let existing =
-        state.with_store(|store| store.channel_id_for_name(&offer.evidence.parent, name))?;
+    let existing = state
+        .view()
+        .channel_id_for_name(&offer.evidence.parent, name);
     let joined_parent = state.with_store(|store| {
         store
             .has_session_route(&caller.pubkey, &offer.evidence.parent)
@@ -62,13 +63,16 @@ pub(in crate::daemon::server) async fn rpc_accept(
     let (child_h, child_path, created) = match existing {
         Some(child_h) => {
             channel_membership_rpc::ensure_joinable(state, &caller, &child_h).await?;
-            let child_path = state
-                .with_store(|store| channel_resolve::channel_reference_for(store, &child_h))?;
+            let view = state.view();
+            let child_path = state.with_store(|store| {
+                channel_resolve::channel_reference_for(store, &view, &child_h)
+            })?;
             (child_h, child_path, false)
         }
         None => {
+            let view = state.view();
             let parent_path = state.with_store(|store| {
-                channel_resolve::channel_reference_for(store, &offer.evidence.parent)
+                channel_resolve::channel_reference_for(store, &view, &offer.evidence.parent)
             })?;
             let create_params = move_create_params(params, &parent_path, name, about);
             let created = channels_rpc::rpc_channel_create(state, &create_params).await?;
@@ -76,9 +80,10 @@ pub(in crate::daemon::server) async fn rpc_accept(
                 .as_str()
                 .context("channel create returned no channel path")?
                 .to_string();
-            let child_h = match state.with_store(|store| {
-                channel_resolve::absolute::resolve_absolute_channel_ref(store, &child_path)
-            }) {
+            let child_h = match channel_resolve::absolute::resolve_absolute_channel_ref(
+                &state.view(),
+                &child_path,
+            ) {
                 ChannelResolution::Unique(channel) => channel,
                 _ => anyhow::bail!("created channel path {child_path:?} did not resolve uniquely"),
             };
@@ -178,8 +183,9 @@ pub(in crate::daemon::server) async fn rpc_accept(
         if pointer_exists(state, &offer.evidence.parent, &pointer, offer.offered_at)? {
             false
         } else {
+            let view = state.view();
             let parent_path = state.with_store(|store| {
-                channel_resolve::channel_reference_for(store, &offer.evidence.parent)
+                channel_resolve::channel_reference_for(store, &view, &offer.evidence.parent)
             })?;
             let mut send_params = channel_send::caller_params(params);
             if let Some(obj) = send_params.as_object_mut() {
@@ -280,9 +286,8 @@ fn pointer_exists(
     since: u64,
 ) -> Result<bool> {
     Ok(state
-        .with_store(|store| {
-            store.recent_chat_messages_for_channel(parent, since.saturating_sub(1), 200)
-        })?
+        .view()
+        .recent_chat_messages_for_channel(parent, since.saturating_sub(1), 200)
         .iter()
         .any(|message| message.body.trim() == pointer))
 }

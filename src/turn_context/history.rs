@@ -1,3 +1,4 @@
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::{RelayEvent, Session, Store};
 
 const HISTORY_SCAN_LIMIT: u32 = 1_000;
@@ -7,13 +8,14 @@ const FRESH_CLUSTER_SECS: u64 = 10 * 60;
 
 pub(crate) fn prejoin_notices(
     store: &Store,
+    view: &Nip29View,
     session: &Session,
     joined: &[(String, u64)],
     now: u64,
 ) -> anyhow::Result<Vec<String>> {
     let mut notices = Vec::new();
     for (channel, _) in joined {
-        if let Some(notice) = prejoin_notice(store, session, channel, now)? {
+        if let Some(notice) = prejoin_notice(store, view, session, channel, now)? {
             notices.push(notice);
         }
     }
@@ -22,19 +24,52 @@ pub(crate) fn prejoin_notices(
 
 pub(crate) fn prejoin_notice(
     store: &Store,
+    view: &Nip29View,
     session: &Session,
     channel: &str,
     now: u64,
 ) -> anyhow::Result<Option<String>> {
-    let events = store.prejoin_chat_for_session(&session.pubkey, channel, HISTORY_SCAN_LIMIT)?;
+    let events =
+        prejoin_chat_for_session(store, view, &session.pubkey, channel, HISTORY_SCAN_LIMIT)?;
     let Some(cluster) = newest_cluster(&events) else {
         return Ok(None);
     };
-    let channel_ref = crate::channel_ref::full_channel_ref(store, channel);
+    let channel_ref = crate::channel_ref::full_channel_ref(view, channel);
     if channel_ref.is_empty() {
         return Ok(None);
     }
-    Ok(Some(render_notice(store, &channel_ref, cluster, now)))
+    Ok(Some(render_notice(view, &channel_ref, cluster, now)))
+}
+
+fn prejoin_chat_for_session(
+    store: &Store,
+    view: &Nip29View,
+    pubkey: &str,
+    channel_h: &str,
+    limit: u32,
+) -> anyhow::Result<Vec<RelayEvent>> {
+    let Some(joined_sequence) = store.joined_event_sequence(pubkey, channel_h)? else {
+        return Ok(Vec::new());
+    };
+    let mut events = Vec::new();
+    for event in view
+        .events()
+        .iter()
+        .filter(|event| event.channel_h == channel_h)
+    {
+        if event.kind != crate::fabric::nip29::wire::KIND_CHAT as u32 {
+            continue;
+        }
+        if store
+            .event_arrival_sequence(&event.id)?
+            .is_some_and(|sequence| sequence <= joined_sequence)
+        {
+            events.push(event.clone());
+        }
+    }
+    events.sort_by(|left, right| (&right.created_at, &right.id).cmp(&(&left.created_at, &left.id)));
+    events.truncate(limit as usize);
+    Ok(events)
 }
 
 fn newest_cluster(events: &[RelayEvent]) -> Option<&[RelayEvent]> {
@@ -53,7 +88,7 @@ fn newest_cluster(events: &[RelayEvent]) -> Option<&[RelayEvent]> {
     Some(&events[..len])
 }
 
-fn render_notice(store: &Store, channel_ref: &str, events: &[RelayEvent], now: u64) -> String {
+fn render_notice(view: &Nip29View, channel_ref: &str, events: &[RelayEvent], now: u64) -> String {
     let newest = events.first().map(|event| event.created_at).unwrap_or(now);
     let oldest = events
         .last()
@@ -61,7 +96,7 @@ fn render_notice(store: &Store, channel_ref: &str, events: &[RelayEvent], now: u
         .unwrap_or(newest);
     let span = newest.saturating_sub(oldest).max(60);
     let age = now.saturating_sub(newest);
-    let authors = render_authors(store, events);
+    let authors = render_authors(view, events);
     let count = events.len();
     let message_word = if count == 1 { "message" } else { "messages" };
     let summary = if age <= FRESH_CLUSTER_SECS {
@@ -84,7 +119,7 @@ fn render_notice(store: &Store, channel_ref: &str, events: &[RelayEvent], now: u
     )
 }
 
-fn render_authors(store: &Store, events: &[RelayEvent]) -> String {
+fn render_authors(view: &Nip29View, events: &[RelayEvent]) -> String {
     let mut authors = Vec::new();
     for event in events {
         if authors
@@ -99,10 +134,8 @@ fn render_authors(store: &Store, events: &[RelayEvent]) -> String {
         .iter()
         .take(3)
         .map(|pubkey| {
-            let label = store
+            let label = view
                 .resolve_slug_for_pubkey(pubkey)
-                .ok()
-                .flatten()
                 .unwrap_or_else(|| crate::util::pubkey_short(pubkey));
             format!("@{}", label.trim_start_matches('@'))
         })
@@ -190,13 +223,62 @@ mod tests {
 
     #[test]
     fn notice_uses_the_installed_coordination_guide_path() {
-        let store = Store::open_memory().unwrap();
+        let view = Nip29View::default();
         let events = vec![event("a", 10_000)];
-        let notice = render_notice(&store, "#room", &events, 10_000);
+        let notice = render_notice(&view, "#room", &events, 10_000);
         assert!(
             notice.contains("`~/.agents/skills/mosaico/references/coordination-guide.md`"),
             "{notice}"
         );
         assert!(!notice.contains("mosaico://"), "{notice}");
+    }
+
+    #[test]
+    fn prejoin_chat_for_session_returns_chat_up_to_join_sequence_newest_first() {
+        use crate::fabric::nip29::view::{Nip29ViewStore, TestRelayDelivery};
+
+        let store = Store::open_memory().unwrap();
+        let view_store = Nip29ViewStore::default();
+        assert_eq!(store.record_event_arrival("m1").unwrap(), 1);
+        assert_eq!(store.record_event_arrival("m2").unwrap(), 2);
+        let mut non_chat = event("x1", 25);
+        non_chat.kind = crate::fabric::nip29::wire::KIND_REACTION as u32;
+        non_chat.channel_h = "h1".into();
+        assert_eq!(store.record_event_arrival("x1").unwrap(), 3);
+        store.grant_session_route("pk-sess", "h1", 1).unwrap();
+        assert_eq!(store.record_event_arrival("m3").unwrap(), 4);
+
+        let chat = |id: &str, at: u64| RelayEvent {
+            id: id.into(),
+            kind: crate::fabric::nip29::wire::KIND_CHAT as u32,
+            pubkey: "pk".into(),
+            created_at: at,
+            channel_h: "h1".into(),
+            d_tag: String::new(),
+            content: String::new(),
+            tags_json: "[]".into(),
+        };
+        view_store.install_test_relay_delivery(TestRelayDelivery::new().events([
+            chat("m1", 10),
+            chat("m2", 20),
+            chat("m3", 30),
+            non_chat,
+        ]));
+        let view = view_store.current();
+
+        let ids = |events: Vec<RelayEvent>| events.into_iter().map(|e| e.id).collect::<Vec<_>>();
+        let prejoin = prejoin_chat_for_session(&store, &view, "pk-sess", "h1", 100).unwrap();
+        assert_eq!(
+            ids(prejoin),
+            vec!["m2", "m1"],
+            "newest-first, fenced by join sequence, excluding non-chat"
+        );
+        assert_eq!(
+            ids(prejoin_chat_for_session(&store, &view, "pk-sess", "h1", 1).unwrap()),
+            vec!["m2"]
+        );
+        assert!(prejoin_chat_for_session(&store, &view, "nobody", "h1", 100)
+            .unwrap()
+            .is_empty());
     }
 }

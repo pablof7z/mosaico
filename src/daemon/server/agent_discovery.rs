@@ -19,7 +19,7 @@ pub(in crate::daemon::server) fn rpc_agent_inventory(
     }
 
     let params: Params =
-        serde_json::from_value(params.clone()).context("agent_inventory params")?;
+        serde::Deserialize::deserialize(params).context("agent_inventory params")?;
     let inventory = state.agent_inventory(params.cwd.as_deref())?;
     Ok(serde_json::to_value(inventory)?)
 }
@@ -31,10 +31,11 @@ impl DaemonState {
     ) -> Result<crate::agent_inventory::AgentInventory> {
         self.refresh_agent_catalog()?;
         let config = self.config();
+        let catalog = self.catalog.snapshot();
         Ok(crate::agent_inventory::AgentInventory::build(
             &crate::config::mosaico_home(),
-            &self.installed_harnesses(),
-            &self.agent_catalog(),
+            &catalog.harnesses,
+            &catalog.agents,
             workspace,
             &config.blacklisted_agents,
             &config.harness_order,
@@ -42,17 +43,18 @@ impl DaemonState {
     }
 
     pub(crate) fn installed_harnesses(&self) -> Vec<Harness> {
-        self.catalog.harnesses.lock().unwrap().clone()
+        self.catalog.snapshot().harnesses.clone()
     }
 
     pub(crate) fn agent_catalog(&self) -> AgentCatalog {
-        self.catalog.agents.lock().unwrap().clone()
+        self.catalog.snapshot().agents.clone()
     }
 
     pub(crate) fn refresh_agent_catalog(&self) -> Result<bool> {
         let roots = DiscoveryRoots::installed()?;
+        let view = self.view();
         let workspaces = self.with_store(|store| -> Result<Vec<PathBuf>> {
-            let bindings = crate::workspace::WorkspacePathResolver::new(store).bindings()?;
+            let bindings = crate::workspace::WorkspacePathResolver::new(store, &view).bindings()?;
             Ok(bindings
                 .into_iter()
                 .map(|binding| PathBuf::from(binding.abs_path))
@@ -60,14 +62,7 @@ impl DaemonState {
         })?;
         let discovered = discover(&roots, workspaces)?;
         let installed = crate::config::detect_available_harnesses()?;
-        let current = self.catalog.agents.lock().unwrap().clone();
-        let current_harnesses = self.installed_harnesses();
-        if current == discovered && current_harnesses == installed {
-            return Ok(false);
-        }
-        *self.catalog.agents.lock().unwrap() = discovered;
-        *self.catalog.harnesses.lock().unwrap() = installed;
-        Ok(true)
+        Ok(self.catalog.update_if_changed(discovered, installed))
     }
 
     pub(crate) fn resolve_native_agent(
@@ -77,9 +72,8 @@ impl DaemonState {
         harness: Option<Harness>,
     ) -> Result<NativeAgentProfile> {
         self.catalog
+            .snapshot()
             .agents
-            .lock()
-            .unwrap()
             .resolve(slug, workspace, harness)
     }
 }

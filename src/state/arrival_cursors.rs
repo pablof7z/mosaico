@@ -7,14 +7,17 @@ use super::*;
 
 impl Store {
     pub(crate) fn claim_event_arrival(&self, event_id: &str) -> Result<(u64, bool)> {
-        let inserted = self.conn.execute(
-            "INSERT OR IGNORE INTO event_arrivals (event_id) VALUES (?1)",
+        if let Some(sequence) = self.event_arrival_sequence(event_id)? {
+            return Ok((sequence, false));
+        }
+        self.conn.execute(
+            "INSERT INTO event_arrivals (event_id) VALUES (?1)",
             [event_id],
-        )? > 0;
+        )?;
         let sequence = self
             .event_arrival_sequence(event_id)?
             .context("event arrival row disappeared after insertion")?;
-        Ok((sequence, inserted))
+        Ok((sequence, true))
     }
 
     #[cfg(test)]

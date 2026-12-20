@@ -54,7 +54,7 @@ pub(super) fn route(state: &Arc<DaemonState>, mention: DirectMention<'_>) -> Res
     }
 
     if newly_parked {
-        crate::session_host::ring_doorbells(state.clone());
+        crate::daemon::server::session_ops::ring_doorbells(state.clone());
     }
     if !targets.is_empty() {
         let chat = ChatMessage::plain(
@@ -98,8 +98,9 @@ fn owned_among(state: &DaemonState, candidates: &[String]) -> Result<BTreeSet<St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fabric::nip29::view::TestRelayDelivery;
     use crate::identity::LocalAgentUpdate;
-    use crate::state::{RegisterSession, RelayEvent, TestRelayDelivery};
+    use crate::state::{RegisterSession, RelayEvent};
     use crate::test_env::EnvGuard;
     use nostr::key::Keys;
 
@@ -160,7 +161,7 @@ mod tests {
         });
 
         let targets = vec![stable_pk.clone(), revoked_pk.clone(), remote_pk.clone()];
-        state.with_store(|store| seed_message(store, "event", &sender_pk, &targets));
+        seed_message(&state, "event", &sender_pk, &targets);
         let report = route(
             &state,
             DirectMention {
@@ -186,14 +187,14 @@ mod tests {
                 .peek_pending_for_pubkey(&remote_pk)
                 .unwrap()
                 .is_empty());
-            let recipients = store.message_recipients("event").unwrap();
-            assert_eq!(recipients.len(), 3);
-            assert!(recipients.iter().all(|edge| {
-                edge.recipient_pubkey == stable_pk
-                    || edge.recipient_pubkey == revoked_pk
-                    || edge.recipient_pubkey == remote_pk
-            }));
         });
+        let recipients = state.view().message_recipients("event");
+        assert_eq!(recipients.len(), 3);
+        assert!(recipients.iter().all(|edge| {
+            edge.recipient_pubkey == stable_pk
+                || edge.recipient_pubkey == revoked_pk
+                || edge.recipient_pubkey == remote_pk
+        }));
 
         let mut retryable = Vec::new();
         for _ in 0..20 {
@@ -216,12 +217,12 @@ mod tests {
         }));
     }
 
-    fn seed_message(store: &Store, event_id: &str, sender_pk: &str, targets: &[String]) {
+    fn seed_message(state: &DaemonState, event_id: &str, sender_pk: &str, targets: &[String]) {
         let tags = targets
             .iter()
             .map(|target| vec!["p", target.as_str()])
             .collect::<Vec<_>>();
-        store.install_test_relay_delivery(TestRelayDelivery::new().events([RelayEvent {
+        state.install_test_relay_delivery(TestRelayDelivery::new().events([RelayEvent {
             id: event_id.into(),
             kind: 9,
             pubkey: sender_pk.into(),

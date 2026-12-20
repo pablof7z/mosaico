@@ -1,5 +1,5 @@
 use super::*;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use nip29_questions::{Question, QuestionKind, QuestionOption};
 use std::collections::BTreeSet;
 
@@ -21,20 +21,19 @@ pub(in crate::cli) struct ChannelAskRequest {
 
 pub(in crate::cli) async fn channel_ask(req: ChannelAskRequest) -> Result<()> {
     let (message, questions) = resolve_ask_payload(&req)?;
-    let wait_intent = req.wait.is_some();
-    let params = crate::cli::rpc_params(serde_json::json!({
-        "message": message,
-        "attachments": [],
-        "tags": req.tags,
-        "force": req.force,
-        "channel": req.channel,
-        "wait_intent": wait_intent,
-        "questions": questions,
-    }));
-    let v = daemon_call_async("channel_send", params).await?;
+    let transport = crate::cli::context::CliRpcTransport::current_process();
+    let cmd = crate::client_ops::AskCommand::new(
+        message,
+        questions,
+        req.tags,
+        req.force,
+        req.channel,
+        req.wait,
+    )?;
+    let v = crate::client_ops::ask_only(&transport, &cmd).await?;
     super::notices::print_send_notices(&v)?;
-    if let Some(timeout_secs) = req.wait {
-        return super::wait::wait_for_reply(&v, timeout_secs).await;
+    if let Some(timeout_secs) = cmd.wait_seconds {
+        return super::wait::wait_for_reply(&transport, &v, timeout_secs).await;
     }
     let id = v["id"].as_str().unwrap_or("?");
     println!("sent question {id}");
@@ -56,11 +55,7 @@ pub(crate) fn resolve_ask_payload(req: &ChannelAskRequest) -> Result<(String, Ve
         (Some(_), Some(_)) => bail!("pass either --questions-json or --title, not both"),
         (None, None) => bail!("pass either --questions-json or --title"),
     };
-    let validated = nip29_questions::validate_questions(&questions)
-        .map_err(|e| anyhow::anyhow!("invalid questions: {e}"))?;
-    if validated.is_empty() {
-        bail!("at least one question is required");
-    }
+    let validated = crate::client_ops::validate_questions(&questions)?;
     let message = match &req.message {
         Some(raw) if !raw.trim().is_empty() => expand_message_argument_newlines(raw.clone()),
         _ => validated[0].title.clone(),
@@ -69,28 +64,7 @@ pub(crate) fn resolve_ask_payload(req: &ChannelAskRequest) -> Result<(String, Ve
 }
 
 fn parse_questions_json_spec(spec: &str) -> Result<Vec<Question>> {
-    let raw = if spec == "-" {
-        let mut buf = String::new();
-        io::stdin()
-            .read_to_string(&mut buf)
-            .context("reading --questions-json from stdin")?;
-        buf
-    } else if let Some(path) = spec.strip_prefix('@') {
-        std::fs::read_to_string(path)
-            .with_context(|| format!("reading --questions-json from {path:?}"))?
-    } else {
-        spec.to_string()
-    };
-    let value: serde_json::Value =
-        serde_json::from_str(&raw).context("parsing --questions-json")?;
-    if value.is_array() {
-        serde_json::from_value(value).context("decoding questions array")
-    } else if value.is_object() {
-        let single: Question = serde_json::from_value(value).context("decoding question object")?;
-        Ok(vec![single])
-    } else {
-        bail!("--questions-json must be a JSON array of questions or a single question object")
-    }
+    super::read_json_array_or_single(spec, "--questions-json", "questions", "question")
 }
 
 fn build_single_question(

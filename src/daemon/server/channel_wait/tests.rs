@@ -6,9 +6,8 @@ mod active_registry;
 mod ambient;
 #[path = "tests/withdrawn.rs"]
 mod withdrawn;
-use crate::state::{
-    Message, Profile, RegisterSession, RelayEvent, TestGroup, TestGroupDelivery, TestRelayDelivery,
-};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Message, Profile, RegisterSession, RelayEvent};
 
 const SELF_PUBKEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const X_CHANNEL: &str = "x-h";
@@ -16,14 +15,14 @@ const Y_CHANNEL: &str = "y-h";
 const Z_CHANNEL: &str = "z-h";
 
 fn seed_session(state: &Arc<DaemonState>) -> Session {
+    state.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("root").metadata("root", "", "", 1),
+        TestGroup::new(X_CHANNEL).metadata("x", "", "root", 2),
+        TestGroup::new(Y_CHANNEL).metadata("y", "", "root", 3),
+        TestGroup::new(Z_CHANNEL).metadata("z", "", "root", 4),
+    ]));
     state
         .with_store(|store| {
-            store.install_test_group_delivery(TestGroupDelivery::new([
-                TestGroup::new("root").metadata("root", "", "", 1),
-                TestGroup::new(X_CHANNEL).metadata("x", "", "root", 2),
-                TestGroup::new(Y_CHANNEL).metadata("y", "", "root", 3),
-                TestGroup::new(Z_CHANNEL).metadata("z", "", "root", 4),
-            ]));
             store.reserve_hook_session_for_test(&RegisterSession {
                 pubkey: SELF_PUBKEY.into(),
                 observed_harness: "codex".into(),
@@ -51,23 +50,24 @@ fn deliver_chat(
     let tags = reply_to
         .map(|target| serde_json::json!([["e", target]]).to_string())
         .unwrap_or_else(|| "[]".to_string());
-    state
-        .with_store(|store| {
-            let mut events = store.events_by_kind(9, u32::MAX)?;
-            events.push(RelayEvent {
-                id: id.into(),
-                kind: 9,
-                pubkey: author.into(),
-                created_at: 10,
-                channel_h: channel.into(),
-                d_tag: String::new(),
-                content: body.into(),
-                tags_json: tags,
-            });
-            store.install_test_relay_delivery(TestRelayDelivery::new().events(events));
-            Ok::<(), anyhow::Error>(())
-        })
-        .unwrap();
+    let mut events: Vec<RelayEvent> = state
+        .view()
+        .events()
+        .iter()
+        .filter(|event| event.kind == 9)
+        .cloned()
+        .collect();
+    events.push(RelayEvent {
+        id: id.into(),
+        kind: 9,
+        pubkey: author.into(),
+        created_at: 10,
+        channel_h: channel.into(),
+        d_tag: String::new(),
+        content: body.into(),
+        tags_json: tags,
+    });
+    state.install_test_relay_delivery(TestRelayDelivery::new().events(events));
 }
 
 #[tokio::test]
@@ -94,16 +94,16 @@ async fn no_channel_uses_all_joined_channels_and_explicit_channels_narrow() {
 async fn explicit_channel_filters_resolve_across_every_joined_workspace() {
     let state = DaemonState::new_for_test().await;
     let rec = seed_session(&state);
+    state.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("root").metadata("root", "", "", 1),
+        TestGroup::new(X_CHANNEL).metadata("x", "", "root", 2),
+        TestGroup::new(Y_CHANNEL).metadata("y", "", "root", 3),
+        TestGroup::new(Z_CHANNEL).metadata("z", "", "root", 4),
+        TestGroup::new("other").metadata("other", "", "", 5),
+        TestGroup::new("other-y").metadata("y", "", "other", 6),
+    ]));
     state
         .with_store(|store| {
-            store.install_test_group_delivery(TestGroupDelivery::new([
-                TestGroup::new("root").metadata("root", "", "", 1),
-                TestGroup::new(X_CHANNEL).metadata("x", "", "root", 2),
-                TestGroup::new(Y_CHANNEL).metadata("y", "", "root", 3),
-                TestGroup::new(Z_CHANNEL).metadata("z", "", "root", 4),
-                TestGroup::new("other").metadata("other", "", "", 5),
-                TestGroup::new("other-y").metadata("y", "", "other", 6),
-            ]));
             store.grant_session_route(SELF_PUBKEY, "other-y", 7)?;
             Ok::<(), anyhow::Error>(())
         })
@@ -205,30 +205,25 @@ async fn ambient_wait_excludes_management_and_callers_own_chat() {
 async fn from_filter_resolves_a_human_member_across_the_channel_union() {
     let state = DaemonState::new_for_test().await;
     seed_session(&state);
-    state
-        .with_store(|store| {
-            store.install_test_relay_delivery(TestRelayDelivery::new().profiles([Profile {
-                pubkey: "human-pk".into(),
-                name: "pablo".into(),
-                slug: "pablo".into(),
-                agent_slug: String::new(),
-                host: String::new(),
-                is_backend: false,
-                agents: Vec::new(),
-                workspaces: Vec::new(),
-                updated_at: 1,
-            }]));
-            store.install_test_group_delivery(TestGroupDelivery::new([
-                TestGroup::new("root").metadata("root", "", "", 1),
-                TestGroup::new(X_CHANNEL).metadata("x", "", "root", 2),
-                TestGroup::new(Y_CHANNEL)
-                    .metadata("y", "", "root", 3)
-                    .members(vec!["human-pk".into()]),
-                TestGroup::new(Z_CHANNEL).metadata("z", "", "root", 4),
-            ]));
-            Ok::<(), anyhow::Error>(())
-        })
-        .unwrap();
+    state.install_test_relay_delivery(TestRelayDelivery::new().profiles([Profile {
+        pubkey: "human-pk".into(),
+        name: "pablo".into(),
+        slug: "pablo".into(),
+        agent_slug: String::new(),
+        host: String::new(),
+        kind: crate::domain::ProfileKind::Agent,
+        agents: Vec::new(),
+        workspaces: Vec::new(),
+        updated_at: 1,
+    }]));
+    state.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("root").metadata("root", "", "", 1),
+        TestGroup::new(X_CHANNEL).metadata("x", "", "root", 2),
+        TestGroup::new(Y_CHANNEL)
+            .metadata("y", "", "root", 3)
+            .members(vec!["human-pk".into()]),
+        TestGroup::new(Z_CHANNEL).metadata("z", "", "root", 4),
+    ]));
     let params = WaitParams {
         from_labels: vec!["pablo".into()],
         ..WaitParams::default()
@@ -256,23 +251,24 @@ fn deliver_chat_with_tags(
     body: &str,
     tags: serde_json::Value,
 ) {
-    state
-        .with_store(|store| {
-            let mut events = store.events_by_kind(9, u32::MAX)?;
-            events.push(RelayEvent {
-                id: id.into(),
-                kind: 9,
-                pubkey: author.into(),
-                created_at: 10,
-                channel_h: channel.into(),
-                d_tag: String::new(),
-                content: body.into(),
-                tags_json: tags.to_string(),
-            });
-            store.install_test_relay_delivery(TestRelayDelivery::new().events(events));
-            Ok::<(), anyhow::Error>(())
-        })
-        .unwrap();
+    let mut events: Vec<RelayEvent> = state
+        .view()
+        .events()
+        .iter()
+        .filter(|event| event.kind == 9)
+        .cloned()
+        .collect();
+    events.push(RelayEvent {
+        id: id.into(),
+        kind: 9,
+        pubkey: author.into(),
+        created_at: 10,
+        channel_h: channel.into(),
+        d_tag: String::new(),
+        content: body.into(),
+        tags_json: tags.to_string(),
+    });
+    state.install_test_relay_delivery(TestRelayDelivery::new().events(events));
 }
 
 #[tokio::test]
@@ -422,4 +418,100 @@ async fn question_wait_accepts_plain_text_reply_fallback() {
     .expect("plain text reply should unblock question wait");
     assert_eq!(matched.message_id, reply_id);
     assert!(matched.answer.is_none());
+}
+
+fn arrival_event(id: &str, tags_json: &str) -> RelayEvent {
+    RelayEvent {
+        id: id.to_string(),
+        kind: crate::fabric::nip29::wire::KIND_CHAT as u32,
+        pubkey: "author".to_string(),
+        created_at: 1,
+        channel_h: "channel".to_string(),
+        d_tag: String::new(),
+        content: id.to_string(),
+        tags_json: tags_json.to_string(),
+    }
+}
+
+fn install_arrival_delivery(
+    store: &Store,
+    view_store: &crate::fabric::nip29::view::Nip29ViewStore,
+    events: impl IntoIterator<Item = RelayEvent>,
+) {
+    let events: Vec<RelayEvent> = events.into_iter().collect();
+    for event in &events {
+        store.record_event_arrival(&event.id).unwrap();
+    }
+    view_store.install_test_relay_delivery(TestRelayDelivery::new().events(events));
+}
+
+#[test]
+fn wait_cursor_follows_relay_arrival_order() {
+    let store = Store::open_memory().unwrap();
+    let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
+    install_arrival_delivery(&store, &view_store, [arrival_event("first", "[]")]);
+    let cursor = store.latest_message_arrival_sequence().unwrap();
+    install_arrival_delivery(
+        &store,
+        &view_store,
+        [arrival_event("first", "[]"), arrival_event("second", "[]")],
+    );
+
+    let rows = messages_after_arrival_sequence(&store, &view_store.current(), cursor, 10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].message.message_id, "second");
+}
+
+#[test]
+fn reply_target_comes_from_the_observed_message_tags() {
+    let store = Store::open_memory().unwrap();
+    let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
+    install_arrival_delivery(
+        &store,
+        &view_store,
+        [arrival_event(
+            "reply",
+            r#"[["e","root","","root"],["e","parent","","reply"]]"#,
+        )],
+    );
+    let rows = messages_after_arrival_sequence(&store, &view_store.current(), 0, 10).unwrap();
+    assert_eq!(rows[0].reply_target.as_deref(), Some("parent"));
+}
+
+#[test]
+fn wait_cursor_returns_chat_in_arrival_order_and_stops_at_the_limit() {
+    let store = Store::open_memory().unwrap();
+    let view_store = crate::fabric::nip29::view::Nip29ViewStore::default();
+    install_arrival_delivery(&store, &view_store, [arrival_event("c", "[]")]);
+    store.record_event_arrival("ghost").unwrap();
+    let mut reaction = arrival_event("r", r#"[["e","c"]]"#);
+    reaction.kind = crate::fabric::nip29::wire::KIND_REACTION as u32;
+    reaction.content = "+".to_string();
+    install_arrival_delivery(
+        &store,
+        &view_store,
+        [
+            arrival_event("a", "[]"),
+            arrival_event("b", "[]"),
+            arrival_event("c", "[]"),
+            reaction,
+        ],
+    );
+
+    let view = view_store.current();
+    let ids = |limit| {
+        messages_after_arrival_sequence(&store, &view, 0, limit)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.message.message_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(10), ["c", "a", "b"]);
+    assert_eq!(
+        ids(2),
+        ["c", "a"],
+        "skipped arrivals do not count toward the limit"
+    );
+    assert_eq!(ids(1), ["c"]);
+    assert!(ids(0).is_empty());
 }

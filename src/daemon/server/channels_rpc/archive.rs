@@ -8,7 +8,7 @@ pub(in crate::daemon::server) async fn rpc_channel_archive(
     struct P {
         channel: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_archive params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_archive params")?;
     let _rec = resolve_caller(state, params, "channel archive")?;
     let channel = resolve_target_channel(state, &p.channel)?;
 
@@ -19,8 +19,10 @@ pub(in crate::daemon::server) async fn archive_channel(
     state: &Arc<DaemonState>,
     channel: &str,
 ) -> Result<serde_json::Value> {
-    let channel_ref = state
-        .with_store(|store| super::super::channel_resolve::channel_reference_for(store, channel))?;
+    let view = state.view();
+    let channel_ref = state.with_store(|store| {
+        super::super::channel_resolve::channel_reference_for(store, &view, channel)
+    })?;
     let delivered = state.provider().group_snapshot(channel).await?;
     let snapshots = [delivered];
     let groups = crate::group_projection::GroupProjection::new(&snapshots);

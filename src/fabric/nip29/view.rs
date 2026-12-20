@@ -15,6 +15,13 @@ use crate::group_snapshot::{decode_snapshots, GroupAvailability, GroupSnapshot};
 
 #[path = "view/decode.rs"]
 mod decode;
+#[path = "view/queries.rs"]
+mod queries;
+#[cfg(test)]
+#[path = "view/test_support.rs"]
+mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::{TestGroup, TestGroupDelivery, TestRelayDelivery};
 
 use decode::{
     decode_message, decode_reaction, profile_from_event, relay_event, statuses_from_event,
@@ -37,7 +44,6 @@ pub(crate) struct Nip29View {
     profile_index: HashMap<String, usize>,
     statuses: Vec<Status>,
     events: Vec<RelayEvent>,
-    event_index: HashMap<String, usize>,
     messages: Vec<MessageProjection>,
     message_index: HashMap<String, usize>,
     reactions: Vec<ReactionProjection>,
@@ -110,7 +116,6 @@ impl Nip29View {
                 status.slug = profiles[index].slug.clone();
             }
         }
-        let event_index = first_index(events.iter().map(|event| &event.id));
         let messages = events.iter().filter_map(decode_message).collect::<Vec<_>>();
         let message_index = first_index(messages.iter().map(|row| &row.message.message_id));
         let reactions = events.iter().filter_map(decode_reaction).collect();
@@ -122,7 +127,6 @@ impl Nip29View {
             profile_index,
             statuses,
             events,
-            event_index,
             messages,
             message_index,
             reactions,
@@ -158,10 +162,6 @@ impl Nip29View {
 
     pub(crate) fn events(&self) -> &[RelayEvent] {
         &self.events
-    }
-
-    pub(crate) fn event(&self, id: &str) -> Option<&RelayEvent> {
-        self.event_index.get(id).map(|&index| &self.events[index])
     }
 
     pub(crate) fn messages(&self) -> &[MessageProjection] {
@@ -291,6 +291,9 @@ fn group_matches(snapshot: &GroupSnapshot, scope: &GroupScope) -> bool {
             .any(|member| scope.subjects.contains(&member.pubkey.to_hex()))
 }
 
+#[cfg(test)]
+#[path = "view/queries_tests.rs"]
+mod queries_tests;
 #[cfg(test)]
 #[path = "view/tests.rs"]
 mod tests;

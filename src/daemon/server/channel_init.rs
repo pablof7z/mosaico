@@ -12,7 +12,7 @@ pub(in crate::daemon::server) async fn rpc_channel_init(
         path: String,
     }
 
-    let p: P = serde_json::from_value(params.clone()).context("channel_init params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_init params")?;
     let channel = root_slug(&p.channel)?;
     let path = std::path::Path::new(&p.path);
     if !path.is_absolute() {
@@ -22,8 +22,9 @@ pub(in crate::daemon::server) async fn rpc_channel_init(
         .canonicalize()
         .with_context(|| format!("canonicalizing workspace path {}", path.display()))?;
 
+    let view = state.view();
     state.with_store(|store| {
-        crate::workspace::WorkspacePathResolver::new(store).bind_root_path(
+        crate::workspace::WorkspacePathResolver::new(store, &view).bind_root_path(
             &channel,
             &canonical,
             now_secs(),
@@ -36,7 +37,7 @@ pub(in crate::daemon::server) async fn rpc_channel_init(
     let readiness = provider.ensure_channel_ready(
         crate::fabric::nip29::readiness::ChannelCtx {
             channel: &channel,
-            expect_member: &management_pubkey,
+            expect_member: Some(&management_pubkey),
             parent_hint: None,
             name: None,
         },

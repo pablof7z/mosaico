@@ -141,12 +141,11 @@ fn ping(socket: &Path) -> anyhow::Result<()> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let response: Response = serde_json::from_str(&line)?;
-    if response
-        .ok
-        .as_ref()
-        .and_then(|value| value["pong"].as_bool())
-        != Some(true)
-    {
+    let pong = match response.payload {
+        mosaico::daemon::protocol::ResponsePayload::Ok(value) => value["pong"].as_bool(),
+        _ => None,
+    };
+    if pong != Some(true) {
         anyhow::bail!("unexpected ping response: {line}");
     }
     Ok(())

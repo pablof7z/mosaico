@@ -1,5 +1,6 @@
 //! Canonical store aggregation for the human and JSON `who` projections.
 
+use crate::fabric::nip29::view::Nip29View;
 use crate::identity::SessionIdentity;
 use crate::state::{Channel, ChannelMember, Profile, Session, Status, Store};
 use anyhow::{Context, Result};
@@ -27,10 +28,12 @@ pub(crate) struct WhoAggregation {
 }
 
 impl WhoAggregation {
-    pub(crate) fn load(store: &Store) -> Result<Self> {
-        let channels = store
-            .list_channels()
-            .context("who aggregation: failed to list channels")?;
+    pub(crate) fn load(
+        store: &Store,
+        view: &Nip29View,
+        liveness: &crate::session_presence::DeliveryLiveness,
+    ) -> Result<Self> {
+        let channels = view.list_channels();
         let local_sessions = store
             .list_running_sessions()
             .context("who aggregation: failed to list live local sessions")?;
@@ -39,9 +42,7 @@ impl WhoAggregation {
             .context("who aggregation: failed to list local session pubkeys")?
             .into_iter()
             .collect();
-        let backend_profiles = store
-            .list_backend_profiles()
-            .context("who aggregation: failed to list backend profiles")?;
+        let backend_profiles = view.list_backend_profiles();
         let local_spawnable = crate::session_host::spawnable_agents()
             .into_iter()
             .map(|(slug, command, byline)| (slug, (command, byline)))
@@ -55,21 +56,11 @@ impl WhoAggregation {
         for channel in &channels {
             members.insert(
                 channel.channel_h.clone(),
-                store
-                    .list_channel_members(&channel.channel_h)
-                    .with_context(|| {
-                        format!(
-                            "who aggregation: failed to list members for {}",
-                            channel.channel_h
-                        )
-                    })?,
+                view.list_channel_members(&channel.channel_h),
             );
         }
         let mut statuses = BTreeMap::<String, Vec<Status>>::new();
-        for status in store
-            .list_status_sessions(None, None)
-            .context("who aggregation: failed to read statuses")?
-        {
+        for status in view.list_status_sessions(None, None) {
             statuses
                 .entry(status.channel_h.clone())
                 .or_default()
@@ -98,10 +89,7 @@ impl WhoAggregation {
         let mut profiles = BTreeMap::new();
         let mut identities = BTreeMap::new();
         for pubkey in referenced_pubkeys {
-            if let Some(profile) = store
-                .get_profile(&pubkey)
-                .with_context(|| format!("who aggregation: failed to read profile {pubkey}"))?
-            {
+            if let Some(profile) = view.get_profile(&pubkey) {
                 profiles.insert(pubkey.clone(), profile);
             }
             match store.session_identity(&pubkey) {
@@ -133,7 +121,7 @@ impl WhoAggregation {
                     .max_by_key(|row| row.last_seen);
                 (
                     session.pubkey.clone(),
-                    crate::session_presence::local(store, session, published),
+                    crate::session_presence::local(store, session, published, liveness),
                 )
             })
             .collect();
@@ -211,8 +199,11 @@ impl WhoAggregation {
         )
     }
 
-    pub(crate) fn session_routes(&self, pubkey: &str) -> Vec<String> {
-        self.session_routes.get(pubkey).cloned().unwrap_or_default()
+    pub(crate) fn session_routes(&self, pubkey: &str) -> &[String] {
+        self.session_routes
+            .get(pubkey)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     pub(crate) fn backend_profiles_for_root(&self, root: Option<&str>) -> Vec<&Profile> {

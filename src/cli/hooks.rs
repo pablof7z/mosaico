@@ -118,23 +118,7 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
                 .ok()
                 .filter(|s| !s.is_empty())
                 .is_some();
-            // PID to watch: an explicit `pid`/`watch_pid` in the payload (set by
-            // programmatic hosts like opencode, which know their own process)
-            // wins; otherwise walk the process tree for the harness's ancestor.
-            let watch_pid = obj
-                .and_then(|o| o.get("pid").or_else(|| o.get("watch_pid")))
-                .and_then(|v| v.as_i64())
-                .map(|n| n as i32)
-                .or_else(|| find_ancestor_harness().map(|(_, pid)| pid));
-            let observed_harness = std::env::var("MOSAICO_OBSERVED_HARNESS")
-                .ok()
-                .filter(|value| !value.is_empty())
-                .and_then(|value| match crate::session::Harness::from_str(&value) {
-                    crate::session::Harness::Unknown => None,
-                    harness => Some(harness.as_str()),
-                })
-                .or_else(|| watch_pid.and_then(harness_for_process))
-                .or_else(|| find_ancestor_harness().map(|(harness, _)| harness));
+            let (watch_pid, observed_harness) = observed_process_info(obj);
             let Some(observed_harness) = observed_harness else {
                 eprintln!(
                     "[mosaico] cannot observe a supported harness process for claimed host {:?}; session-start skipped",
@@ -143,10 +127,6 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
                 return Ok(());
             };
 
-            // The raw hook id is NOT canonical identity — it is the harness's
-            // external session id, one locator among several (resume token, hosted
-            // PTY, watched pid). We REPORT what we observed; the daemon owns
-            // identity and decides whether to mint, reattach, or supersede.
             let harness_session_id = if sid.is_empty() {
                 None
             } else {
@@ -154,22 +134,19 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
             };
 
             if harness_session_id.is_none() && host.requires_harness_session && !has_pty_anchor {
-                // Fail open: a harness that owns its id but dropped it here sent a
-                // malformed payload — reporting an anchorless observation would
-                // mint an orphan session later hooks could never match.
                 return Ok(());
             }
 
-            if let Err(e) = report_observation(
+            if let Err(e) = report_observation(observation::SessionObservation {
                 host,
                 observed_harness,
-                &agent_slug,
-                &cwd,
+                agent_slug: &agent_slug,
+                cwd: &cwd,
                 harness_session_id,
                 resume_id,
                 watch_pid,
-                profile.clone(),
-            )
+                profile: profile.clone(),
+            })
             .await
             {
                 let detail = format!("{e:#}");
@@ -183,65 +160,31 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
             }
         }
         "user-prompt-submit" => {
-            // Reassert the session before the turn starts: if the daemon lost it
-            // (restart, version-skew kill, crash), this re-registers the live
-            // session instead of silently dropping awareness for the whole turn.
             let mut degraded_notice: Option<String> = None;
             if !sid.is_empty() {
-                let watch_pid = obj
-                    .and_then(|o| o.get("pid").or_else(|| o.get("watch_pid")))
-                    .and_then(|v| v.as_i64())
-                    .map(|n| n as i32)
-                    .or_else(|| find_ancestor_harness().map(|(_, pid)| pid));
-                let observed_harness = std::env::var("MOSAICO_OBSERVED_HARNESS")
-                    .ok()
-                    .filter(|value| !value.is_empty())
-                    .and_then(|value| match crate::session::Harness::from_str(&value) {
-                        crate::session::Harness::Unknown => None,
-                        harness => Some(harness.as_str()),
-                    })
-                    .or_else(|| watch_pid.and_then(harness_for_process))
-                    .or_else(|| find_ancestor_harness().map(|(harness, _)| harness));
-                // Re-report the observation (not a fresh identity): the daemon
-                // resolves the incoming id back to the canonical session via its
-                // aliases and re-registers the live session if it was lost.
+                let (watch_pid, observed_harness) = observed_process_info(obj);
                 if let Some(observed_harness) = observed_harness {
-                    if let Err(e) = report_observation(
+                    if let Err(e) = report_observation(observation::SessionObservation {
                         host,
                         observed_harness,
-                        &agent_slug,
-                        &cwd,
-                        Some(sid.clone()),
-                        resume_id.clone(),
+                        agent_slug: &agent_slug,
+                        cwd: &cwd,
+                        harness_session_id: Some(sid.clone()),
+                        resume_id: resume_id.clone(),
                         watch_pid,
                         profile,
-                    )
+                    })
                     .await
                     {
                         let detail = format!("{e:#}");
                         eprintln!("[mosaico] session reassert skipped: {detail}");
-                        degraded_notice = Some(
-                            "<mosaico>\n⚠ Fabric temporarily unavailable — this session could not be \
-                             reasserted with the daemon, so your inbox and channel awareness for this \
-                             turn may be incomplete. Do NOT assume the channel is quiet or that you have \
-                             no mentions.\n</mosaico>"
-                                .to_string(),
-                        );
+                        degraded_notice = Some(observation::FABRIC_UNAVAILABLE_NOTICE.to_string());
                     }
                 } else {
                     eprintln!(
                         "[mosaico] session reassert skipped: could not observe a supported harness process"
                     );
-                    // Don't silently drop awareness for the turn: hand the turn a
-                    // visible degradation marker so the agent knows the fabric was
-                    // temporarily unavailable rather than assuming a quiet channel.
-                    degraded_notice = Some(
-                        "<mosaico>\n⚠ Fabric temporarily unavailable — this session could not be \
-                         reasserted with the daemon, so your inbox and channel awareness for this \
-                         turn may be incomplete. Do NOT assume the channel is quiet or that you have \
-                         no mentions.\n</mosaico>"
-                            .to_string(),
-                    );
+                    degraded_notice = Some(observation::FABRIC_UNAVAILABLE_NOTICE.to_string());
                 }
             }
             let user_prompt = extract_user_prompt(obj);
@@ -284,4 +227,24 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
         }
     }
     Ok(())
+}
+
+fn observed_process_info(
+    obj: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> (Option<i32>, Option<&'static str>) {
+    let watch_pid = obj
+        .and_then(|o| o.get("pid").or_else(|| o.get("watch_pid")))
+        .and_then(|v| v.as_i64())
+        .and_then(|n| i32::try_from(n).ok())
+        .or_else(|| find_ancestor_harness().map(|(_, pid)| pid));
+    let observed_harness = std::env::var("MOSAICO_OBSERVED_HARNESS")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .and_then(|value| match crate::session::Harness::from_str(&value) {
+            crate::session::Harness::Unknown => None,
+            harness => Some(harness.as_str()),
+        })
+        .or_else(|| watch_pid.and_then(harness_for_process))
+        .or_else(|| find_ancestor_harness().map(|(harness, _)| harness));
+    (watch_pid, observed_harness)
 }

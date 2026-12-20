@@ -17,7 +17,7 @@ pub(super) fn session_parent_hint(
     room_parent: Option<&str>,
     existing: Option<&crate::state::Session>,
 ) -> Result<String> {
-    let relay_parent = state.with_store(|store| store.channel_parent(channel))?;
+    let relay_parent = state.view().channel_parent(channel);
     let resolution_parent = state.with_store(|store| store.channel_resolution_parent(channel))?;
     let pending_parent = room_parent
         .or(resolution_parent.as_deref())
@@ -117,7 +117,7 @@ async fn ensure_existing_channel_ready(
     let open = async {
         let ctx = crate::fabric::nip29::readiness::ChannelCtx {
             channel,
-            expect_member: agent_pubkey,
+            expect_member: Some(agent_pubkey),
             parent_hint: readiness_parent,
             name,
         };
@@ -159,11 +159,9 @@ mod tests {
             "parent"
         );
 
-        state.with_store(|store| {
-            store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-                crate::state::TestGroup::new("leaf-h").metadata("leaf", "", "", 2),
-            ]));
-        });
+        state.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("leaf-h").metadata("leaf", "", "", 2),
+        ]));
         assert_eq!(
             session_parent_hint(&state, "leaf-h", "workspace", None, None).unwrap(),
             "",

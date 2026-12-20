@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
-import { DaemonConnection, caller, daemonCall, isHostedPi } from "./protocol.ts"
+import { DaemonConnection, ProtocolMismatchError, caller, daemonCall, isHostedPi } from "./protocol.ts"
 
 const DELIVERY_TYPE = "mosaico.delivery"
 const DELIVERY_TIMEOUT_MS = 40_000
@@ -72,7 +72,11 @@ export class DeliveryPump {
           }) as { kind?: string }
           if (result.kind === "delivery") await this.deliver(result as Delivery)
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof ProtocolMismatchError) {
+          this.running = false
+          return
+        }
         if (this.running) await pause(1_000)
       } finally {
         this.connection?.close()

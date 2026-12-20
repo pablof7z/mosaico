@@ -1,4 +1,4 @@
-use super::{Channel, Store};
+use super::Store;
 use crate::state::Result;
 use std::collections::BTreeSet;
 
@@ -19,11 +19,8 @@ impl Store {
         Ok(managed != 0)
     }
 
-    /// Nostr runtime-observed groups tracked by a local root binding or
-    /// child-resolution intent. Pending intents without Nostr runtime metadata are
-    /// excluded: configuration reconciliation must never fabricate a group
-    /// merely because creation was once attempted.
-    pub fn list_managed_channels(&self) -> Result<Vec<Channel>> {
+    /// All channel ids tracked by a local root binding or child-resolution intent.
+    pub fn managed_channel_ids(&self) -> Result<BTreeSet<String>> {
         let mut statement = self.conn.prepare(
             "SELECT channel_h FROM workspace_roots
              UNION
@@ -32,12 +29,6 @@ impl Store {
         let managed = statement
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-        Ok(self
-            .view()
-            .groups()
-            .list_channels()
-            .into_iter()
-            .filter(|channel| managed.contains(&channel.channel_h))
-            .collect())
+        Ok(managed)
     }
 }

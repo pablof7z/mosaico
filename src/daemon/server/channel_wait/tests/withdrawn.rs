@@ -11,7 +11,7 @@ async fn chat_briefly_absent_from_the_view_is_delivered_when_it_returns() {
         .with_store(|store| store.latest_message_arrival_sequence())
         .unwrap();
     deliver_chat(&state, "late", X_CHANNEL, "peer-pk", "hello", None);
-    state.with_store(|store| store.install_test_relay_delivery(TestRelayDelivery::new()));
+    state.install_test_relay_delivery(TestRelayDelivery::new());
     let filter = AuthorFilter::from_params(&WaitParams::default()).unwrap();
     let drain = |cursor: &mut u64| {
         drain_matching(

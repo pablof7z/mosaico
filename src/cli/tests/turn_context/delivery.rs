@@ -5,10 +5,12 @@ use super::*;
 #[test]
 fn turn_check_chat_shown_once_not_per_tool_call() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     // A kind:9 chat event in `proj`, created at 120 (after the cursor 50).
     install_relay_delivery(
         &store,
+        &view,
         [],
         [crate::state::RelayEvent {
             id: "chat-new".to_string(),
@@ -23,8 +25,15 @@ fn turn_check_chat_shown_once_not_per_tool_call() {
     );
     let m = Mutex::new(store);
 
-    let text = assemble_turn_check_context(&m, &test_session("sess-me"), "laptop", Some(50), 200)
-        .expect("fresh chat past the cursor must surface");
+    let text = assemble_turn_check_context(
+        &m,
+        &view.current(),
+        &test_session("sess-me"),
+        "laptop",
+        Some(50),
+        200,
+    )
+    .expect("fresh chat past the cursor must surface");
     assert!(
         text.contains("<chatter>"),
         "chat should render inside the unified fabric update; got: {text:?}"
@@ -34,7 +43,14 @@ fn turn_check_chat_shown_once_not_per_tool_call() {
         "chat activity section expected; got: {text:?}"
     );
     // Cursor advanced past the row (since=150 > 120): no re-emit.
-    let text2 = assemble_turn_check_context(&m, &test_session("sess-me"), "laptop", Some(150), 200);
+    let text2 = assemble_turn_check_context(
+        &m,
+        &view.current(),
+        &test_session("sess-me"),
+        "laptop",
+        Some(150),
+        200,
+    );
     assert!(
         text2.is_none(),
         "already-shown chat must not repeat once the cursor passes it; got: {text2:?}"
@@ -46,9 +62,11 @@ fn turn_check_chat_shown_once_not_per_tool_call() {
 #[test]
 fn turn_check_direct_mentions_surface_from_inbox() {
     let store = Store::open_memory().unwrap();
-    seed_channel(&store);
+    let view = Nip29ViewStore::default();
+    seed_channel(&store, &view);
     install_relay_delivery(
         &store,
+        &view,
         [],
         [crate::state::RelayEvent {
             id: "mention-1".to_string(),
@@ -74,8 +92,15 @@ fn turn_check_direct_mentions_surface_from_inbox() {
     assert!(newly, "first enqueue is newly parked");
     let m = Mutex::new(store);
 
-    let ctx = assemble_turn_check_context(&m, &test_session("sess-me"), "laptop", None, 200)
-        .expect("direct mention must surface at the next available hook");
+    let ctx = assemble_turn_check_context(
+        &m,
+        &view.current(),
+        &test_session("sess-me"),
+        "laptop",
+        None,
+        200,
+    )
+    .expect("direct mention must surface at the next available hook");
     assert!(ctx.contains("please review this now"), "got: {ctx:?}");
 
     // Drained → marked delivered → not handled-as-pending again.

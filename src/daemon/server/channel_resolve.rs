@@ -19,10 +19,10 @@ pub(in crate::daemon::server) use paths::channel_reference_for;
 /// Returns `None` only for a genuine human NAME with no local row — the caller
 /// then mints (when `create_if_absent`) or bails.
 fn resolve_locally(
-    store: &crate::state::Store,
+    view: &crate::fabric::nip29::view::Nip29View,
     parent: &str,
     name: &str,
-) -> Result<Option<String>> {
+) -> Option<String> {
     // The channel root's `channel_h` IS its slug and it has no parent, so a request
     // to resolve `name` under a `parent` equal to it is the root asking for ITSELF —
     // return it unchanged, never mint a child of the root literally named after the
@@ -32,12 +32,9 @@ fn resolve_locally(
     // been delivered, so the lookup below misses and, without this guard, an opaque
     // child (parent=slug, name=slug) gets minted — the name-vs-id double-create.
     if parent == name {
-        return Ok(Some(name.to_string()));
+        return Some(name.to_string());
     }
-    if let Some(h) = store.channel_id_for_name(parent, name)? {
-        return Ok(Some(h));
-    }
-    Ok(None)
+    view.channel_id_for_name(parent, name)
 }
 
 /// Resolve a channel NAME to its opaque `channel_h` within `parent`.
@@ -59,7 +56,7 @@ pub(in crate::daemon::server) async fn resolve_channel(
     _agent: Option<&str>,
     create_if_absent: bool,
 ) -> Result<String> {
-    if let Some(h) = state.with_store(|s| resolve_locally(s, parent, name))? {
+    if let Some(h) = resolve_locally(&state.view(), parent, name) {
         return Ok(h);
     }
     if !create_if_absent {
@@ -76,7 +73,7 @@ pub(in crate::daemon::server) async fn resolve_channel(
         .ensure_channel_ready(
             crate::fabric::nip29::readiness::ChannelCtx {
                 channel: &child_h,
-                expect_member: &member,
+                expect_member: Some(&member),
                 parent_hint: Some(parent),
                 // Operator-chosen name rides on the create publish; the relay's
                 // kind:39000 echo reaches Nostr runtime's group observation.
@@ -139,7 +136,7 @@ pub(in crate::daemon::server) async fn rpc_channel_resolve(
         #[serde(default)]
         create_if_absent: bool,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_resolve params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_resolve params")?;
     let channel_h = resolve_channel(
         state,
         &p.channel,

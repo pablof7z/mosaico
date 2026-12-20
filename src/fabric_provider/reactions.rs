@@ -1,6 +1,5 @@
 use super::Nip29Provider;
 use crate::domain::{DomainEvent, Reaction};
-use crate::fabric::NostrEventCodec;
 use anyhow::Result;
 use nostr::key::Keys;
 
@@ -18,7 +17,9 @@ impl Nip29Provider {
         reaction: &Reaction,
         keys: &Keys,
     ) -> Result<String> {
-        let builder = self.wire.encode(&DomainEvent::Reaction(reaction.clone()))?;
+        let builder = self
+            .wire
+            .encode_event(&DomainEvent::Reaction(reaction.clone()))?;
         let channel = reaction.channel.as_str();
         if channel.is_empty() {
             anyhow::bail!("a reaction must name the group it is published into");

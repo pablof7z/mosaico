@@ -3,13 +3,17 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { once } from "node:events"
+import { PROTOCOL } from "../daemon.ts"
 
-export async function daemonFixture(handle) {
+export async function daemonFixture(handle, { protocol = PROTOCOL } = {}) {
   const home = mkdtempSync(join(tmpdir(), "pi-mosaico-daemon-"))
   const socketPath = join(home, "daemon.sock")
   const sockets = new Set()
   const requests = []
+  let connectionCount = 0
+  let currentProtocol = protocol
   const server = createServer(socket => {
+    connectionCount += 1
     sockets.add(socket)
     socket.setEncoding("utf8")
     let buffer = ""
@@ -24,7 +28,7 @@ export async function daemonFixture(handle) {
         if (!line) continue
         const frame = JSON.parse(line)
         if (typeof frame.protocol === "number") {
-          socket.write(`${JSON.stringify({ protocol: 72, daemon_version: "test" })}\n`)
+          socket.write(`${JSON.stringify({ protocol: currentProtocol, daemon_version: "test" })}\n`)
           continue
         }
         requests.push(frame)
@@ -43,6 +47,16 @@ export async function daemonFixture(handle) {
   process.env.MOSAICO_HOME = home
   return {
     requests,
+    sockets,
+    get connectionCount() {
+      return connectionCount
+    },
+    setProtocol(next) {
+      currentProtocol = next
+    },
+    disconnectAll() {
+      for (const socket of sockets) socket.destroy()
+    },
     async close() {
       for (const socket of sockets) socket.destroy()
       await new Promise(resolve => server.close(resolve))

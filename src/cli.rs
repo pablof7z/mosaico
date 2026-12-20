@@ -1,6 +1,5 @@
 #[cfg(test)]
 use crate::state::Store;
-use crate::util::now_secs;
 use anyhow::{bail, Context, Result};
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
@@ -38,8 +37,6 @@ mod turn;
 mod uninstall;
 mod who;
 
-#[cfg(test)]
-use admin::{parse_since, render_tail_event};
 pub use args::{print_help_all, print_help_contextual, Cli};
 use args::{Cmd, DaemonAction};
 pub(crate) fn select_agent_env(active: Option<String>) -> Option<String> {
@@ -273,5 +270,16 @@ where
 mod turn_context_tests;
 
 #[cfg(test)]
-#[path = "cli/tests/tail_render.rs"]
-mod tail_render_tests;
+mod cli_unit_tests {
+    use super::select_agent_env;
+
+    #[test]
+    fn agent_env_accepts_only_non_empty_active_slug() {
+        assert_eq!(
+            select_agent_env(Some("haiku".into())).as_deref(),
+            Some("haiku")
+        );
+        assert_eq!(select_agent_env(None), None);
+        assert_eq!(select_agent_env(Some(String::new())), None);
+    }
+}

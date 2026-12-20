@@ -17,7 +17,7 @@ pub(in crate::daemon::server) async fn rpc_session_end(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let parsed: SessionEndParams =
-        serde_json::from_value(params.clone()).context("parsing session_end params")?;
+        serde::Deserialize::deserialize(params).context("parsing session_end params")?;
     let anchor = CallerAnchor::from_params(params);
     let Some(session) = resolve_session(state, &anchor).ok() else {
         return Ok(serde_json::json!({"ended": false}));
@@ -78,7 +78,7 @@ pub(in crate::daemon::server) async fn rpc_session_kill(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: SessionKillParams =
-        serde_json::from_value(params.clone()).context("parsing session_kill params")?;
+        serde::Deserialize::deserialize(params).context("parsing session_kill params")?;
     let selector = params
         .session
         .as_deref()
@@ -250,15 +250,13 @@ async fn revoke_operator_session(
     let mut failures = Vec::new();
     match signing_keys {
         Ok(keys) => {
-            crate::presence_publisher::drive(
-                &state.reconcilers.status,
-                &state.reconcilers.presence_publisher,
+            super::presence::revoke_generation(
+                state,
+                &session.pubkey,
+                session.runtime_generation,
+                now,
                 &keys,
-                crate::presence_publisher::DriveMeta {
-                    trigger: "operator_session_revoke",
-                    confirmed_scope: None,
-                },
-                |status| status.revoke(&session.pubkey, session.runtime_generation, now),
+                "operator_session_revoke",
             );
         }
         Err(error) => failures.push(format!("status expiration: {error:#}")),

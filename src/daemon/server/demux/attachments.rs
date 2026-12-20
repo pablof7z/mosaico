@@ -20,11 +20,10 @@ pub(super) async fn materialize(
     }
     let event_id = event.id.to_hex();
     let already_materialized = state.with_store(|store| {
-        store
-            .get_message(&event_id)
-            .ok()
-            .flatten()
-            .is_some_and(|message| !message.attachment_dir.is_empty())
+        !store
+            .message_attachment_dir(&event_id)
+            .unwrap_or_default()
+            .is_empty()
     });
     if already_materialized {
         return;

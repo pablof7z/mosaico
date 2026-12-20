@@ -4,50 +4,28 @@ use std::path::Path;
 
 // ── normalized observation reporting ────────────────────────────────────────
 
+pub(super) const FABRIC_UNAVAILABLE_NOTICE: &str =
+    "<mosaico>\n⚠ Fabric temporarily unavailable — this session could not be \
+     reasserted with the daemon, so your inbox and channel awareness for this \
+     turn may be incomplete. Do NOT assume the channel is quiet or that you have \
+     no mentions.\n</mosaico>";
+
+pub(super) struct SessionObservation<'a> {
+    pub(super) host: &'a HostDef,
+    pub(super) observed_harness: &'a str,
+    pub(super) agent_slug: &'a str,
+    pub(super) cwd: &'a Path,
+    pub(super) harness_session_id: Option<String>,
+    pub(super) resume_id: Option<String>,
+    pub(super) watch_pid: Option<i32>,
+    pub(super) profile: Option<String>,
+}
+
 /// Report a normalized session observation to the daemon and return its
 /// authoritative public key.
-///
-/// Hooks no longer decide identity: they describe what they observed (harness,
-/// the harness-owned external locator if any, the resume token, hosted PTY
-/// session, watched pid, cwd) and the daemon resolves the private run internally.
-///
-/// `harness_session_id` is `Some` only for harnesses that own an id of their own
-/// (claude-code, codex, kimi, pi); programmatic hosts use other stable anchors. Each
-/// present locator becomes a session alias the registry uses to reattach future
-/// starts to the same canonical id.
-///
-/// `pty_session` is read from the hook's environment so the daemon can register
-/// a local attach/injection endpoint and reattach a resumed session. Its PTY
-/// metadata owns the socket path.
-///
-/// `AGENT_SESSION_NAME` is a neutral, harness-agnostic env var an external
-/// launcher may set on a child it spawned; it carries only as a soft
-/// `session_name_hint` for a brand-new session and never overrides Mosaico's
-/// own strict `MOSAICO_SESSION_NAME`.
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn report_observation(
-    host: &HostDef,
-    observed_harness: &str,
-    agent_slug: &str,
-    cwd: &Path,
-    harness_session_id: Option<String>,
-    resume_id: Option<String>,
-    watch_pid: Option<i32>,
-    profile: Option<String>,
-) -> Result<String> {
-    let pid_is_shared = watch_pid.is_some_and(process_is_shared_host);
-    let params = session_start_params(
-        |key| std::env::var(key).ok(),
-        host,
-        observed_harness,
-        agent_slug,
-        cwd,
-        harness_session_id,
-        resume_id,
-        watch_pid,
-        pid_is_shared,
-        profile,
-    );
+pub(super) async fn report_observation(obs: SessionObservation<'_>) -> Result<String> {
+    let pid_is_shared = obs.watch_pid.is_some_and(process_is_shared_host);
+    let params = session_start_params(|key| std::env::var(key).ok(), &obs, pid_is_shared);
     let v = super::super::daemon_call_hook_async_with_items("session_start", params, |item| {
         render_init_progress(&item);
     })
@@ -60,18 +38,10 @@ pub(super) async fn report_observation(
 }
 
 /// Build `session_start` params, reading hook environment through `env`.
-#[allow(clippy::too_many_arguments)]
 fn session_start_params(
     env: impl Fn(&str) -> Option<String>,
-    host: &HostDef,
-    observed_harness: &str,
-    agent_slug: &str,
-    cwd: &Path,
-    harness_session_id: Option<String>,
-    resume_id: Option<String>,
-    watch_pid: Option<i32>,
+    obs: &SessionObservation<'_>,
     pid_is_shared: bool,
-    profile: Option<String>,
 ) -> serde_json::Value {
     let var = |key: &str| env(key).filter(|s| !s.is_empty());
     let pty_session = var("MOSAICO_PTY_SESSION");
@@ -80,15 +50,15 @@ fn session_start_params(
     // Sent unconditionally: the server ignores the hint once a pubkey is located.
     let session_name_hint = var("AGENT_SESSION_NAME");
     serde_json::json!({
-        "agent": agent_slug,
-        "claimed_harness": host.name(),
-        "observed_harness": observed_harness,
+        "agent": obs.agent_slug,
+        "claimed_harness": obs.host.name(),
+        "observed_harness": obs.observed_harness,
         "admitted_transport": pty_session.as_ref().map(|_| "pty"),
         "endpoint_provenance": "hook",
-        "harness_session": harness_session_id,
-        "resume_id": resume_id,
-        "cwd": cwd.to_string_lossy(),
-        "watch_pid": watch_pid,
+        "harness_session": obs.harness_session_id,
+        "resume_id": obs.resume_id,
+        "cwd": obs.cwd.to_string_lossy(),
+        "watch_pid": obs.watch_pid,
         "pid_is_shared": pid_is_shared,
         "pty_session": pty_session,
         "pubkey": pubkey,
@@ -97,7 +67,7 @@ fn session_start_params(
         "session_name_hint": session_name_hint,
         // A direct `claude --agent <profile>` observation seeds only the
         // agent-owned profile selection. Launch argv remains driver/preset-owned.
-        "profile": profile,
+        "profile": obs.profile,
     })
 }
 

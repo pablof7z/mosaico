@@ -62,7 +62,12 @@ pub(super) fn managed_admin_targets(
     state: &DaemonState,
     provider: &Nip29Provider,
 ) -> Result<Vec<ManagedAdminTarget>> {
-    let channels = state.with_store(|store| store.list_managed_channels())?;
+    let view = state.view();
+    let channels = state
+        .with_store(|store| store.managed_channel_ids())?
+        .into_iter()
+        .filter_map(|channel_h| view.get_channel(&channel_h))
+        .collect::<Vec<_>>();
     let mut pending = channels
         .into_iter()
         .map(|channel| (channel.channel_h.clone(), channel))
@@ -93,7 +98,7 @@ pub(super) fn managed_admin_targets(
             } else if let Some(parent) = desired.get(&channel.parent) {
                 parent.clone()
             } else {
-                state.with_store(|store| observed_admins(store, &channel.parent))?
+                observed_admins(&view, &channel.parent)
             };
             let channel_desired = provider.desired_admins(&inherited_admins);
             desired.insert(channel_h.clone(), channel_desired);
@@ -107,11 +112,10 @@ pub(super) fn managed_admin_targets(
     Ok(targets)
 }
 
-fn observed_admins(store: &Store, channel: &str) -> Result<Vec<String>> {
-    Ok(store
-        .list_channel_members(channel)?
+fn observed_admins(view: &crate::fabric::nip29::view::Nip29View, channel: &str) -> Vec<String> {
+    view.list_channel_members(channel)
         .into_iter()
         .filter(|member| member.role == "admin")
         .map(|member| member.pubkey)
-        .collect())
+        .collect()
 }

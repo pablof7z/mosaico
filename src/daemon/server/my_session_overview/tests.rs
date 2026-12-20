@@ -1,7 +1,6 @@
 use super::*;
-use crate::state::{
-    Profile, RegisterSession, RelayEvent, TestGroup, TestGroupDelivery, TestRelayDelivery,
-};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RegisterSession, RelayEvent};
 
 fn profile(pubkey: &str, name: &str, agent_slug: &str, is_backend: bool) -> Profile {
     Profile {
@@ -10,7 +9,11 @@ fn profile(pubkey: &str, name: &str, agent_slug: &str, is_backend: bool) -> Prof
         slug: name.into(),
         agent_slug: agent_slug.into(),
         host: "host".into(),
-        is_backend,
+        kind: if is_backend {
+            crate::domain::ProfileKind::Backend
+        } else {
+            crate::domain::ProfileKind::Agent
+        },
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 1,
@@ -47,90 +50,90 @@ fn message(
 async fn projects_only_exact_channels_and_directly_interacted_kind_zero_agents() {
     let state = DaemonState::new_for_test().await;
     let now = crate::util::now_secs();
+    state.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("root").metadata("root", "Main coordination", "", 1),
+        TestGroup::new("joined-h").metadata("joined", "Panel tests", "root", 2),
+        TestGroup::new("sibling-h").metadata("sibling", "", "root", 2),
+    ]));
+    state.install_test_relay_delivery(
+        TestRelayDelivery::new()
+            .profiles([
+                profile("self", "drift-pi", "pi", false),
+                profile("in", "haven-codex", "codex", false),
+                profile("out", "bravo-codex", "codex", false),
+                profile("chatter", "other-codex", "codex", false),
+                profile("human", "pablo", "", false),
+                profile("backend", "mosaico", "", true),
+            ])
+            .events([
+                message(
+                    "incoming",
+                    "root",
+                    "in",
+                    "latest from haven",
+                    now - 20,
+                    &["self"],
+                ),
+                message(
+                    "older",
+                    "root",
+                    "in",
+                    "older from haven",
+                    now - 25,
+                    &["self"],
+                ),
+                message(
+                    "outgoing",
+                    "joined-h",
+                    "self",
+                    "latest to bravo",
+                    now - 10,
+                    &["out"],
+                ),
+                message(
+                    "inactive",
+                    "sibling-h",
+                    "self",
+                    "hidden sibling",
+                    now - 5,
+                    &["out"],
+                ),
+                message(
+                    "to-human",
+                    "root",
+                    "self",
+                    "hidden human",
+                    now - 30,
+                    &["human"],
+                ),
+                message(
+                    "to-backend",
+                    "root",
+                    "self",
+                    "hidden backend",
+                    now - 35,
+                    &["backend"],
+                ),
+                message(
+                    "unrelated",
+                    "root",
+                    "chatter",
+                    "hidden chatter",
+                    now - 8,
+                    &["out"],
+                ),
+                message(
+                    "broadcast",
+                    "root",
+                    "chatter",
+                    "hidden ambient",
+                    now - 3,
+                    &[],
+                ),
+            ]),
+    );
     state
         .with_store(|store| {
-            store.install_test_group_delivery(TestGroupDelivery::new([
-                TestGroup::new("root").metadata("root", "Main coordination", "", 1),
-                TestGroup::new("joined-h").metadata("joined", "Panel tests", "root", 2),
-                TestGroup::new("sibling-h").metadata("sibling", "", "root", 2),
-            ]));
-            store.install_test_relay_delivery(
-                TestRelayDelivery::new()
-                    .profiles([
-                        profile("self", "drift-pi", "pi", false),
-                        profile("in", "haven-codex", "codex", false),
-                        profile("out", "bravo-codex", "codex", false),
-                        profile("chatter", "other-codex", "codex", false),
-                        profile("human", "pablo", "", false),
-                        profile("backend", "mosaico", "", true),
-                    ])
-                    .events([
-                        message(
-                            "incoming",
-                            "root",
-                            "in",
-                            "latest from haven",
-                            now - 20,
-                            &["self"],
-                        ),
-                        message(
-                            "older",
-                            "root",
-                            "in",
-                            "older from haven",
-                            now - 25,
-                            &["self"],
-                        ),
-                        message(
-                            "outgoing",
-                            "joined-h",
-                            "self",
-                            "latest to bravo",
-                            now - 10,
-                            &["out"],
-                        ),
-                        message(
-                            "inactive",
-                            "sibling-h",
-                            "self",
-                            "hidden sibling",
-                            now - 5,
-                            &["out"],
-                        ),
-                        message(
-                            "to-human",
-                            "root",
-                            "self",
-                            "hidden human",
-                            now - 30,
-                            &["human"],
-                        ),
-                        message(
-                            "to-backend",
-                            "root",
-                            "self",
-                            "hidden backend",
-                            now - 35,
-                            &["backend"],
-                        ),
-                        message(
-                            "unrelated",
-                            "root",
-                            "chatter",
-                            "hidden chatter",
-                            now - 8,
-                            &["out"],
-                        ),
-                        message(
-                            "broadcast",
-                            "root",
-                            "chatter",
-                            "hidden ambient",
-                            now - 3,
-                            &[],
-                        ),
-                    ]),
-            );
             let generation = store.reserve_session_with_facts(
                 &RegisterSession {
                     pubkey: "self".into(),
@@ -173,7 +176,7 @@ async fn projects_only_exact_channels_and_directly_interacted_kind_zero_agents()
             crate::state::StandingState::Member,
         );
         assert_eq!(
-            crate::channel_ref::full_channel_ref(store, "joined-h"),
+            crate::channel_ref::full_channel_ref(&state.view(), "joined-h"),
             "#root/joined"
         );
     });

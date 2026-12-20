@@ -27,25 +27,30 @@
 //! to be bare. Message ids are always present so agents can reply or react to
 //! the exact message.
 
-use crate::state::{InboxRow, Store};
+use crate::fabric::nip29::view::Nip29View;
+use crate::state::InboxRow;
 use crate::util::pubkey_short;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 /// Display name for a pubkey: a name resolved for this render, then a current
 /// retained profile Row, else a short hex form.
-fn speaker_label(store: &Store, resolved_names: &BTreeMap<String, String>, pubkey: &str) -> String {
+fn speaker_label(
+    view: &Nip29View,
+    resolved_names: &BTreeMap<String, String>,
+    pubkey: &str,
+) -> String {
     resolved_names
         .get(pubkey)
         .cloned()
-        .or_else(|| store.resolve_slug_for_pubkey(pubkey).ok().flatten())
+        .or_else(|| view.resolve_slug_for_pubkey(pubkey))
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| pubkey_short(pubkey))
 }
 
 /// Direct mentions submitted into a live terminal as a real turn.
 pub(crate) fn render_terminal_mention(
-    store: &Store,
+    view: &Nip29View,
     rows: &[InboxRow],
     resolved_names: &BTreeMap<String, String>,
     _whitelisted: &[String],
@@ -57,11 +62,11 @@ pub(crate) fn render_terminal_mention(
     }
     let mut out = String::from("<mosaico>");
     for row in rows {
-        let channel_ref = crate::channel_ref::full_channel_ref(store, &row.channel_h);
+        let channel_ref = crate::channel_ref::full_channel_ref(view, &row.channel_h);
         if channel_ref.is_empty() {
             return None;
         }
-        let from = speaker_label(store, resolved_names, &row.from_pubkey);
+        let from = speaker_label(view, resolved_names, &row.from_pubkey);
         let _ = write!(
             out,
             "\n  <channel ref=\"{}\">",
@@ -70,7 +75,7 @@ pub(crate) fn render_terminal_mention(
         // Empty recipients: this envelope is already being injected into the
         // target session, so a `for=` attribute would only restate the
         // delivery target.
-        let stored = store.get_message(&row.event_id).ok().flatten();
+        let stored = view.get_message(&row.event_id);
         let questions = stored
             .as_ref()
             .map(|m| m.questions.as_slice())
@@ -95,7 +100,7 @@ pub(crate) fn render_terminal_mention(
                 answers,
             },
         );
-        if should_render_reply_nudge(store, row) {
+        if should_render_reply_nudge(view, row) {
             let _ = write!(
                 out,
                 "\n    Follow up on {}: reply for substantive context or react for an ACK.",
@@ -133,17 +138,15 @@ pub(crate) fn render_agent_wait_timeout(seconds: u64, channels: &[&str]) -> Stri
     lines.join("\n")
 }
 
-fn should_render_reply_nudge(store: &Store, row: &InboxRow) -> bool {
-    store
-        .should_render_reply_nudge(
-            &row.channel_h,
-            &row.event_id,
-            &row.target_pubkey,
-            row.created_at,
-        )
-        .unwrap_or(true)
+fn should_render_reply_nudge(view: &Nip29View, row: &InboxRow) -> bool {
+    view.should_render_reply_nudge(
+        &row.channel_h,
+        &row.event_id,
+        &row.target_pubkey,
+        row.created_at,
+    )
 }
 
-pub(crate) fn has_unresolved_terminal_mention(store: &Store, rows: &[InboxRow]) -> bool {
-    rows.iter().any(|row| should_render_reply_nudge(store, row))
+pub(crate) fn has_unresolved_terminal_mention(view: &Nip29View, rows: &[InboxRow]) -> bool {
+    rows.iter().any(|row| should_render_reply_nudge(view, row))
 }

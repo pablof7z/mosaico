@@ -25,22 +25,21 @@ use crate::domain::DomainEvent;
 use crate::fabric::nip29::readiness::ChannelReadiness;
 use crate::fabric::nip29::view::Nip29ViewStore;
 use crate::fabric::nip29::wire::Nip29WireCodec;
-use crate::fabric::NostrEventCodec;
 use crate::nostr_runtime::NostrRuntime;
 use crate::state::Store;
 
 /// NIP-29 product semantics. Transport remains in [`NostrRuntime`].
 pub struct Nip29Provider {
-    pub wire: Nip29WireCodec,
-    pub store: Arc<Mutex<Store>>,
-    pub(crate) runtime: Arc<NostrRuntime>,
-    pub(crate) view: Arc<Nip29ViewStore>,
+    wire: Nip29WireCodec,
+    store: Arc<Mutex<Store>>,
+    runtime: Arc<NostrRuntime>,
+    view: Arc<Nip29ViewStore>,
     management_pubkey: PublicKey,
     group_read: tokio::sync::Mutex<()>,
     profile_read: tokio::sync::Mutex<()>,
-    pub user_nsec: Option<String>,
-    pub whitelisted_pubkeys: Vec<String>,
-    pub readiness: Arc<ChannelReadiness>,
+    user_nsec: Option<String>,
+    whitelisted_pubkeys: Vec<String>,
+    readiness: Arc<ChannelReadiness>,
     rebuilder: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
@@ -82,7 +81,11 @@ impl Nip29Provider {
     }
 
     pub fn decode(&self, event: &nostr::event::Event) -> Option<DomainEvent> {
-        self.wire.decode(event)
+        self.wire.decode_event(event)
+    }
+
+    pub(crate) fn prune_expired_readiness(&self) {
+        self.readiness.prune_expired();
     }
 
     /// Wakes when the decoded relay-signed group state changes.
@@ -243,7 +246,9 @@ impl Nip29Provider {
         status_requires_membership: Option<bool>,
     ) -> Result<EventId> {
         if matches!(event, DomainEvent::Profile(_)) {
-            return self.publish_built(self.wire.encode(event)?, keys).await;
+            return self
+                .publish_built(self.wire.encode_event(event)?, keys)
+                .await;
         }
         let signer = keys.public_key().to_hex();
         match event {
@@ -268,7 +273,7 @@ impl Nip29Provider {
             }
             DomainEvent::Profile(_) => unreachable!("profiles returned above"),
         }
-        let builder = self.wire.encode(event)?;
+        let builder = self.wire.encode_event(event)?;
         match event {
             DomainEvent::Status(status) => {
                 self.publish_groups(status.channels.iter().cloned(), builder, keys)
@@ -282,6 +287,10 @@ impl Nip29Provider {
             }
             DomainEvent::Profile(_) => unreachable!("profiles returned above"),
         }
+    }
+
+    pub(crate) fn current_view(&self) -> Arc<crate::fabric::nip29::view::Nip29View> {
+        self.view.current()
     }
 
     pub(in crate::fabric_provider) fn with_store<R>(&self, f: impl FnOnce(&Store) -> R) -> R {

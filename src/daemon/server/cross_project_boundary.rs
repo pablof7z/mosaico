@@ -30,8 +30,9 @@ pub(super) fn rpc_classify(
     let Ok(session) = resolve_session(state, &CallerAnchor::from_params(params)) else {
         return Ok(allow());
     };
-    let Ok(bindings) =
-        state.with_store(|store| crate::workspace::WorkspacePathResolver::new(store).bindings())
+    let view = state.view();
+    let Ok(bindings) = state
+        .with_store(|store| crate::workspace::WorkspacePathResolver::new(store, &view).bindings())
     else {
         return Ok(allow());
     };

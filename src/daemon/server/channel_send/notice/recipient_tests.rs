@@ -1,5 +1,70 @@
 use super::*;
-use crate::state::{RegisterSession, Status, TestRelayDelivery};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestRelayDelivery};
+use crate::state::{RegisterSession, Status};
+use std::ops::Deref;
+
+struct RecipientFixture {
+    store: Store,
+    view: Nip29ViewStore,
+}
+
+impl Deref for RecipientFixture {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl RecipientFixture {
+    fn new() -> Self {
+        Self {
+            store: Store::open_memory().unwrap(),
+            view: Nip29ViewStore::default(),
+        }
+    }
+
+    fn install_test_relay_delivery(&self, delivery: TestRelayDelivery) {
+        self.view.install_test_relay_delivery(delivery);
+    }
+}
+
+fn suspension_notices(
+    fixture: &RecipientFixture,
+    recipients: &[TaggedRecipient],
+    liveness: &crate::session_presence::DeliveryLiveness,
+) -> anyhow::Result<Vec<Notice>> {
+    super::suspension_notices(
+        &fixture.store,
+        &fixture.view.current(),
+        recipients,
+        liveness,
+    )
+}
+
+fn reply_suspension_notices(
+    fixture: &RecipientFixture,
+    original: &Message,
+    liveness: &crate::session_presence::DeliveryLiveness,
+) -> anyhow::Result<Vec<Notice>> {
+    super::reply_suspension_notices(&fixture.store, &fixture.view.current(), original, liveness)
+}
+
+fn suspension_notice(
+    fixture: &RecipientFixture,
+    pubkey: &str,
+    channel: &str,
+    label: Option<&str>,
+    liveness: &crate::session_presence::DeliveryLiveness,
+) -> anyhow::Result<Option<Notice>> {
+    super::suspension_notice(
+        &fixture.store,
+        &fixture.view.current(),
+        pubkey,
+        channel,
+        label,
+        liveness,
+    )
+}
 
 fn local_session(store: &Store) {
     store
@@ -34,7 +99,7 @@ fn remote_status(state: SessionState, expiration: u64) -> Status {
 
 #[test]
 fn suspended_local_recipient_emits_recipient_suspension_notice() {
-    let store = Store::open_memory().unwrap();
+    let store = RecipientFixture::new();
     local_session(&store);
 
     let recipients = vec![TaggedRecipient {
@@ -42,7 +107,7 @@ fn suspended_local_recipient_emits_recipient_suspension_notice() {
         pubkey: "local-pk".into(),
         channel: "room".into(),
     }];
-    let notices = suspension_notices(&store, &recipients).unwrap();
+    let notices = suspension_notices(&store, &recipients, &Default::default()).unwrap();
 
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].code, "recipient_suspension");
@@ -55,7 +120,7 @@ fn suspended_local_recipient_emits_recipient_suspension_notice() {
 
 #[test]
 fn suspended_reply_author_emits_recipient_suspension_notice() {
-    let store = Store::open_memory().unwrap();
+    let store = RecipientFixture::new();
     local_session(&store);
     let original = Message {
         message_id: "message".into(),
@@ -68,7 +133,7 @@ fn suspended_reply_author_emits_recipient_suspension_notice() {
         answer: None,
     };
 
-    let notices = reply_suspension_notices(&store, &original).unwrap();
+    let notices = reply_suspension_notices(&store, &original, &Default::default()).unwrap();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].code, "recipient_suspension");
     assert!(notices[0].summary.contains("@local-codex"));
@@ -76,7 +141,7 @@ fn suspended_reply_author_emits_recipient_suspension_notice() {
 
 #[test]
 fn working_and_offline_local_recipients_do_not_get_notices() {
-    let store = Store::open_memory().unwrap();
+    let store = RecipientFixture::new();
     local_session(&store);
     let generation = store
         .get_session("local-pk")
@@ -86,44 +151,54 @@ fn working_and_offline_local_recipients_do_not_get_notices() {
     store
         .apply_session_turn_started("local-pk", generation, 11)
         .unwrap();
-    assert!(suspension_notice(&store, "local-pk", "room", None)
-        .unwrap()
-        .is_none());
+    assert!(
+        suspension_notice(&store, "local-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_none()
+    );
 
     store
         .mark_runtime_stopped("local-pk", crate::state::StopReason::HeadlessExit, 12)
         .unwrap();
-    assert!(suspension_notice(&store, "local-pk", "room", None)
-        .unwrap()
-        .is_none());
+    assert!(
+        suspension_notice(&store, "local-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
 fn fresh_peer_state_controls_the_suspension_notice() {
-    let store = Store::open_memory().unwrap();
+    let store = RecipientFixture::new();
     store.install_test_relay_delivery(
         TestRelayDelivery::new().statuses([remote_status(SessionState::Suspended, 20)]),
     );
-    assert!(suspension_notice(&store, "remote-pk", "room", None)
-        .unwrap()
-        .is_some());
+    assert!(
+        suspension_notice(&store, "remote-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_some()
+    );
 
     store.install_test_relay_delivery(
         TestRelayDelivery::new().statuses([remote_status(SessionState::Idle, 30)]),
     );
-    assert!(suspension_notice(&store, "remote-pk", "room", None)
-        .unwrap()
-        .is_none());
+    assert!(
+        suspension_notice(&store, "remote-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
 fn current_peer_row_is_not_reinterpreted_by_a_second_expiry_clock() {
-    let store = Store::open_memory().unwrap();
+    let store = RecipientFixture::new();
     store.install_test_relay_delivery(
         TestRelayDelivery::new().statuses([remote_status(SessionState::Suspended, 9)]),
     );
 
-    assert!(suspension_notice(&store, "remote-pk", "room", None)
-        .unwrap()
-        .is_some());
+    assert!(
+        suspension_notice(&store, "remote-pk", "room", None, &Default::default())
+            .unwrap()
+            .is_some()
+    );
 }

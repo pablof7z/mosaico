@@ -43,7 +43,7 @@ pub(in crate::daemon::server) fn rpc_channel_list(
         #[serde(default)]
         workspace: Option<String>,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_list params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_list params")?;
     let selected =
         usize::from(p.all) + usize::from(p.recursive) + usize::from(p.workspace.is_some());
     anyhow::ensure!(
@@ -51,6 +51,7 @@ pub(in crate::daemon::server) fn rpc_channel_list(
         "channel list accepts only one of all, recursive, or workspace"
     );
 
+    let view = state.view();
     let mode = if p.recursive {
         projection::ListMode::Recursive
     } else if p.all {
@@ -60,7 +61,7 @@ pub(in crate::daemon::server) fn rpc_channel_list(
     } else {
         let caller = resolve_session(state, &CallerAnchor::from_params(params))
             .context("channel list must be run from a mosaico session or with a list flag")?;
-        let joined = state.with_store(|store| joined_roots(store, &caller.pubkey))?;
+        let joined = state.with_store(|store| joined_roots(store, &view, &caller.pubkey))?;
         projection::ListMode::Caller {
             own: caller.work_root,
             joined,
@@ -68,8 +69,9 @@ pub(in crate::daemon::server) fn rpc_channel_list(
     };
 
     let backend = state.backend_pubkey();
-    let list = state
-        .with_store(|store| projection::build(store, mode, crate::util::now_secs(), &backend))?;
+    let list = state.with_store(|store| {
+        projection::build(store, &view, mode, crate::util::now_secs(), &backend)
+    })?;
     Ok(serde_json::to_value(list)?)
 }
 
@@ -87,10 +89,14 @@ fn normalize_workspace(value: &str) -> Result<String> {
     Ok(workspace.to_string())
 }
 
-fn joined_roots(store: &crate::state::Store, pubkey: &str) -> Result<BTreeSet<String>> {
+fn joined_roots(
+    store: &crate::state::Store,
+    view: &crate::fabric::nip29::view::Nip29View,
+    pubkey: &str,
+) -> Result<BTreeSet<String>> {
     let mut roots = BTreeSet::new();
     for (channel, _) in store.list_session_routes(pubkey)? {
-        match crate::workspace::WorkspacePathResolver::new(store).root_for_channel(&channel) {
+        match crate::workspace::WorkspacePathResolver::new(store, view).root_for_channel(&channel) {
             Ok(root) if !root.is_empty() => {
                 roots.insert(root);
             }

@@ -73,24 +73,31 @@ fn remote_actor_is_the_default_session() {
 
 #[test]
 fn channel_ask_params_validates_questions_and_wait_intent() {
-    let params = channel_ask_params(&json!({
-        "message": "Pick a rollout",
-        "questions": [{
-            "id": "rollout",
-            "kind": "single_choice",
-            "title": "Which rollout?",
-            "options": [{"id": "gradual", "title": "Gradual"}]
-        }],
-        "seconds": 60,
-    }))
-    .unwrap();
+    let params = client_ops::AskCommand::from_json(
+        &json!({
+            "message": "Pick a rollout",
+            "questions": [{
+                "id": "rollout",
+                "kind": "single_choice",
+                "title": "Which rollout?",
+                "options": [{"id": "gradual", "title": "Gradual"}]
+            }],
+            "seconds": 60,
+        }),
+        "mosaico.channel_ask",
+    )
+    .unwrap()
+    .to_rpc_params();
     assert_eq!(params["wait_intent"], true);
     assert_eq!(params["questions"].as_array().unwrap().len(), 1);
 
-    let err = channel_ask_params(&json!({
-        "message": "Pick a rollout",
-        "questions": [],
-    }))
+    let err = client_ops::AskCommand::from_json(
+        &json!({
+            "message": "Pick a rollout",
+            "questions": [],
+        }),
+        "mosaico.channel_ask",
+    )
     .unwrap_err()
     .to_string();
     assert!(err.contains("at least one question"));
@@ -98,19 +105,26 @@ fn channel_ask_params_validates_questions_and_wait_intent() {
 
 #[test]
 fn channel_answer_params_validates_fields() {
-    let params = channel_answer_params(&json!({
-        "id": "abc123",
-        "answers": [{"question_id": "rollout", "values": ["gradual"]}],
-    }))
-    .unwrap();
+    let params = client_ops::AnswerCommand::from_json(
+        &json!({
+            "id": "abc123",
+            "answers": [{"question_id": "rollout", "values": ["gradual"]}],
+        }),
+        "mosaico.channel_answer",
+    )
+    .unwrap()
+    .to_rpc_params();
     assert_eq!(params["id"], "abc123");
     assert_eq!(params["answers"].as_array().unwrap().len(), 1);
 
-    let err = channel_answer_params(&json!({
-        "id": "abc123",
-        "answers": [{"question_id": "rollout", "values": ["gradual"]}],
-        "bogus": 1,
-    }))
+    let err = client_ops::AnswerCommand::from_json(
+        &json!({
+            "id": "abc123",
+            "answers": [{"question_id": "rollout", "values": ["gradual"]}],
+            "bogus": 1,
+        }),
+        "mosaico.channel_answer",
+    )
     .unwrap_err()
     .to_string();
     assert!(err.contains("unsupported mosaico.channel_answer argument"));

@@ -30,7 +30,7 @@ pub(in crate::daemon::server) fn resolve_chat_target(
 ) -> Result<ChatTarget> {
     if let Some(reference) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
         absolute::require_full_path("--channel", reference)?;
-        let channel_h = state.with_store(|s| resolve_chat_channel_ref(s, reference))?;
+        let channel_h = resolve_chat_channel_ref(&state.view(), reference)?;
         let joined = state.with_store(|s| {
             s.has_session_route(&rec.pubkey, &channel_h)
                 .unwrap_or(false)
@@ -57,10 +57,11 @@ pub(in crate::daemon::server) fn resolve_chat_target(
             explicit: false,
         }),
         _ => {
+            let view = state.view();
             let refs = state.with_store(|s| {
                 joined
                     .iter()
-                    .map(|(h, _)| super::channel_resolve::channel_reference_for(s, h))
+                    .map(|(h, _)| super::channel_resolve::channel_reference_for(s, &view, h))
                     .collect::<Result<Vec<_>>>()
             })?;
             anyhow::bail!(
@@ -77,11 +78,14 @@ Pass one explicitly:\n{}",
     }
 }
 
-fn resolve_chat_channel_ref(store: &crate::state::Store, reference: &str) -> Result<String> {
-    match absolute::resolve_absolute_channel_ref(store, reference) {
+fn resolve_chat_channel_ref(
+    view: &crate::fabric::nip29::view::Nip29View,
+    reference: &str,
+) -> Result<String> {
+    match absolute::resolve_absolute_channel_ref(view, reference) {
         super::ChannelResolution::Unique(h) => Ok(h),
         super::ChannelResolution::NotFound => {
-            anyhow::bail!("{}", absolute::describe_missing_channel(store, reference))
+            anyhow::bail!("{}", absolute::describe_missing_channel(view, reference))
         }
     }
 }
@@ -129,14 +133,16 @@ mod tests {
     #[test]
     fn explicit_chat_target_resolves_absolute_path_when_joined() {
         let store = Store::open_memory().unwrap();
-        store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-            crate::state::TestGroup::new("root").metadata("general", "", "", 1),
-            crate::state::TestGroup::new("abcd1234").metadata("planning", "", "root", 1),
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
+        view.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("root").metadata("general", "", "", 1),
+            crate::fabric::nip29::view::TestGroup::new("abcd1234")
+                .metadata("planning", "", "root", 1),
         ]));
         store.grant_session_route("pk", "abcd1234", 1).unwrap();
 
         assert_eq!(
-            resolve_chat_channel_ref(&store, "#root/planning").unwrap(),
+            resolve_chat_channel_ref(&view.current(), "#root/planning").unwrap(),
             "abcd1234"
         );
     }
@@ -157,12 +163,10 @@ mod tests {
     async fn explicit_chat_target_rejects_an_unjoined_but_existing_channel() {
         let state = DaemonState::new_for_test().await;
         let rec = session("root");
-        state.with_store(|store| {
-            store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-                crate::state::TestGroup::new("root").metadata("root", "", "", 1),
-                crate::state::TestGroup::new("other").metadata("other", "", "", 1),
-            ]));
-        });
+        state.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("root").metadata("root", "", "", 1),
+            crate::fabric::nip29::view::TestGroup::new("other").metadata("other", "", "", 1),
+        ]));
 
         let err = resolve_chat_target(&state, &rec, Some("#other"), "channel send")
             .expect_err("an existing but un-joined channel must be rejected");
@@ -176,12 +180,15 @@ mod tests {
     async fn explicit_chat_target_rejects_a_missing_path_with_suggestions() {
         let state = DaemonState::new_for_test().await;
         let rec = session("root");
-        state.with_store(|store| {
-            store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-                crate::state::TestGroup::new("workspace").metadata("general", "", "", 1),
-                crate::state::TestGroup::new("h-alpha").metadata("alpha", "", "workspace", 1),
-            ]));
-        });
+        state.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("workspace").metadata("general", "", "", 1),
+            crate::fabric::nip29::view::TestGroup::new("h-alpha").metadata(
+                "alpha",
+                "",
+                "workspace",
+                1,
+            ),
+        ]));
 
         let err = resolve_chat_target(&state, &rec, Some("#workspace/test/hello"), "channel send")
             .expect_err("a missing path must be rejected, not auto-created");
@@ -189,10 +196,7 @@ mod tests {
         assert!(message.contains("no channel matching"), "{message}");
         assert!(message.contains("#workspace/alpha"), "{message}");
         assert!(
-            state
-                .with_store(|s| s.get_channel("test"))
-                .unwrap()
-                .is_none(),
+            state.view().get_channel("test").is_none(),
             "a rejected path must never be silently created"
         );
     }
@@ -225,9 +229,10 @@ mod tests {
     #[test]
     fn multi_join_without_explicit_channel_errors_with_reruns() {
         let store = Store::open_memory().unwrap();
-        store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-            crate::state::TestGroup::new("root").metadata("root", "", "", 1),
-            crate::state::TestGroup::new("other").metadata("other", "", "", 1),
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
+        view.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("root").metadata("root", "", "", 1),
+            crate::fabric::nip29::view::TestGroup::new("other").metadata("other", "", "", 1),
         ]));
         store
             .reserve_hook_session_for_test(&crate::state::RegisterSession {
@@ -245,9 +250,10 @@ mod tests {
 
         let joined = store.list_session_routes("pk").unwrap();
         assert_eq!(joined.len(), 2);
+        let snap = view.current();
         let refs = joined
             .iter()
-            .map(|(h, _)| channel_reference_for(&store, h))
+            .map(|(h, _)| channel_reference_for(&store, &snap, h))
             .collect::<Result<Vec<_>>>()
             .unwrap();
         assert!(refs.contains(&"#root".to_string()));
@@ -257,14 +263,16 @@ mod tests {
     #[test]
     fn multi_join_rerun_refs_use_relative_channel_paths() {
         let store = Store::open_memory().unwrap();
-        store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-            crate::state::TestGroup::new("root").metadata("root", "", "", 1),
-            crate::state::TestGroup::new("h-epic").metadata("epic", "", "root", 1),
-            crate::state::TestGroup::new("h-plan").metadata("planning", "", "h-epic", 1),
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
+        view.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("root").metadata("root", "", "", 1),
+            crate::fabric::nip29::view::TestGroup::new("h-epic").metadata("epic", "", "root", 1),
+            crate::fabric::nip29::view::TestGroup::new("h-plan")
+                .metadata("planning", "", "h-epic", 1),
         ]));
 
         assert_eq!(
-            channel_reference_for(&store, "h-plan").unwrap(),
+            channel_reference_for(&store, &view.current(), "h-plan").unwrap(),
             "#root/epic/planning"
         );
     }

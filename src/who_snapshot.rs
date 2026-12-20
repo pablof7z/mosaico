@@ -1,6 +1,7 @@
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::Store;
 use anyhow::Result;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 mod row_builders;
 mod scope;
@@ -93,11 +94,13 @@ pub(crate) enum WhoSource {
 
 pub(crate) fn load_who_snapshot(
     store: &Store,
+    view: &Nip29View,
+    liveness: &crate::session_presence::DeliveryLiveness,
     current_root: Option<&str>,
     now: u64,
     daemon_host: &str,
 ) -> Result<WhoSnapshot> {
-    let aggregation = crate::who_aggregation::WhoAggregation::load(store)?;
+    let aggregation = crate::who_aggregation::WhoAggregation::load(store, view, liveness)?;
     build_who_snapshot(&aggregation, current_root, now, daemon_host)
 }
 
@@ -109,41 +112,36 @@ pub(crate) fn build_who_snapshot(
 ) -> Result<WhoSnapshot> {
     // "Remote" is computed daemon-side by comparing each peer's backend label to
     // this daemon's; local sessions are on this daemon → never remote.
-    let local_host = daemon_host.trim().to_string();
-
-    // Pubkeys this daemon signs as — used to drop our own relay echoes from the
-    // peer set. A read failure here would render our OWN sessions as remote peers,
-    // so fail loud rather than mislabel.
-    let my_pubkeys: HashSet<String> = aggregation.local_pubkeys.iter().cloned().collect();
+    let local_host = daemon_host.trim();
 
     let mut rows = Vec::new();
-    let mut unresolved = BTreeSet::new();
-    let mut other_agents: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut unresolved: BTreeSet<&str> = BTreeSet::new();
+    let mut other_agents: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
 
     // ── local sessions on this machine (read failure must error, not go quiet) ──
     for s in &aggregation.local_sessions {
         for scope in aggregation.session_routes(&s.pubkey) {
-            if aggregation.channel(&scope).is_none() && aggregation.workspace_path(&scope).is_none()
-            {
+            let scope = scope.as_str();
+            if aggregation.channel(scope).is_none() && aggregation.workspace_path(scope).is_none() {
                 continue;
             }
-            if is_archived_channel(aggregation, &scope) {
+            if is_archived_channel(aggregation, scope) {
                 continue;
             }
             let in_scope = match current_root {
-                Some(root) => match scope_contains_channel(aggregation, root, &scope) {
+                Some(root) => match scope_contains_channel(aggregation, root, scope) {
                     Some(in_scope) => in_scope,
                     None => {
-                        unresolved.insert(scope.clone());
+                        unresolved.insert(scope);
                         continue;
                     }
                 },
                 None => true,
             };
             if in_scope {
-                rows.push(local_row(aggregation, s, &scope, &local_host, now)?);
-            } else if aggregation.has_heartbeat(&s.pubkey, &scope)
-                && is_root_channel(aggregation, &scope)
+                rows.push(local_row(aggregation, s, scope, local_host, now)?);
+            } else if aggregation.has_heartbeat(&s.pubkey, scope)
+                && is_root_channel(aggregation, scope)
             {
                 // The summary counts agents present elsewhere by heartbeat,
                 // the same fact as agent counts, not by local lifecycle.
@@ -157,28 +155,28 @@ pub(crate) fn build_who_snapshot(
     // ── peers: current Nostr runtime status rows, minus our own keys ────────────────────
     // Scan every channel even when a `current_root` is set: in-scope statuses
     // become rows, root channels out of scope feed the other-workspaces summary.
-    let mut channels: Vec<String> = aggregation
+    let mut channels: Vec<&str> = aggregation
         .channels
         .iter()
         .filter(|c| !c.is_archived())
-        .map(|c| c.channel_h.clone())
+        .map(|c| c.channel_h.as_str())
         .collect();
     if let Some(p) = current_root {
-        if !is_archived_channel(aggregation, p) && !channels.iter().any(|c| c == p) {
-            channels.push(p.to_string());
+        if !is_archived_channel(aggregation, p) && !channels.contains(&p) {
+            channels.push(p);
         }
     }
-    for ch in &channels {
+    for &ch in &channels {
         // A failed status read must not silently drop a channel's peers.
         for st in aggregation.statuses_for(ch) {
-            if my_pubkeys.contains(&st.pubkey) {
+            if aggregation.local_pubkeys.contains(&st.pubkey) {
                 continue;
             }
             let in_scope = match current_root {
                 Some(root) => match scope_contains_channel(aggregation, root, ch) {
                     Some(in_scope) => in_scope,
                     None => {
-                        unresolved.insert(ch.clone());
+                        unresolved.insert(ch);
                         continue;
                     }
                 },
@@ -186,16 +184,16 @@ pub(crate) fn build_who_snapshot(
             };
             if in_scope && aggregation.root_for_channel(ch).is_err() {
                 // A peer row names its work root; not yet known, so skip.
-                unresolved.insert(ch.clone());
+                unresolved.insert(ch);
                 continue;
             }
             if in_scope {
-                rows.push(peer_row(aggregation, st, &local_host, now)?);
+                rows.push(peer_row(aggregation, st, local_host, now)?);
             } else if st.is_heartbeat() && is_root_channel(aggregation, ch) {
                 // The summary counts agents present elsewhere by heartbeat,
                 // not a closing offline status.
                 let slug = peer_slug(aggregation, st);
-                other_agents.entry(ch.clone()).or_default().insert(slug);
+                other_agents.entry(ch).or_default().insert(slug);
             }
         }
     }
@@ -206,12 +204,12 @@ pub(crate) fn build_who_snapshot(
             // not-found → no `about`; a genuine read error is logged loudly
             // rather than silently swallowed into the same None.
             let about = aggregation
-                .channel(&root)
+                .channel(root)
                 .map(|channel| channel.about.clone())
                 .filter(|about| !about.is_empty());
             let agents: Vec<String> = agents.into_iter().collect();
             OtherRootSummary {
-                root,
+                root: root.to_string(),
                 agent_count: agents.len(),
                 agents,
                 about,
@@ -223,11 +221,11 @@ pub(crate) fn build_who_snapshot(
     let profile_scope = current_root
         .map(|p| work_root_for(aggregation, p))
         .transpose()?;
-    let mut seen_spawnable = BTreeSet::new();
+    let mut seen_spawnable: BTreeSet<(&str, &str)> = BTreeSet::new();
     let mut spawnable = Vec::new();
     for profile in aggregation.backend_profiles_for_root(profile_scope.as_deref()) {
         for (slug, about) in &profile.agents {
-            if !seen_spawnable.insert((profile.host.clone(), slug.clone())) {
+            if !seen_spawnable.insert((profile.host.as_str(), slug.as_str())) {
                 continue;
             }
             let local = (profile.host == local_host)
@@ -239,18 +237,18 @@ pub(crate) fn build_who_snapshot(
                 command: local
                     .map(|(command, _)| command.clone())
                     .unwrap_or_default(),
-                byline: Some(about.clone())
-                    .filter(|description| !description.trim().is_empty())
+                byline: (!about.trim().is_empty())
+                    .then(|| about.clone())
                     .or_else(|| local.and_then(|(_, byline)| byline.clone())),
             });
         }
     }
     for (slug, (command, byline)) in local_spawnable {
-        if !seen_spawnable.insert((local_host.clone(), slug.clone())) {
+        if !seen_spawnable.insert((local_host, slug.as_str())) {
             continue;
         }
         spawnable.push(SpawnableRow {
-            host: local_host.clone(),
+            host: local_host.to_string(),
             slug: slug.clone(),
             command: command.clone(),
             byline: byline.clone(),
@@ -283,6 +281,6 @@ pub(crate) fn build_who_snapshot(
         spawnable,
         channel_parent,
         root_display,
-        unresolved_channels: unresolved.into_iter().collect(),
+        unresolved_channels: unresolved.into_iter().map(str::to_string).collect(),
     })
 }

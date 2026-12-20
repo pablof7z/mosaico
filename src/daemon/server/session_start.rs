@@ -19,7 +19,7 @@ pub(in crate::daemon::server) async fn rpc_session_start(
 ) -> Result<serde_json::Value> {
     progress_emit(&progress, "session_start", "parsing hook payload");
     let mut p: SessionStartParams =
-        serde_json::from_value(params.clone()).context("parsing session_start params")?;
+        serde::Deserialize::deserialize(params).context("parsing session_start params")?;
     if p.agent.trim().is_empty() {
         anyhow::bail!("session_start requires an agent slug");
     }
@@ -179,38 +179,23 @@ pub(in crate::daemon::server) async fn rpc_session_start(
     let joined = joined_channels::record(state, &pubkey, channel.clone(), p.channels, now)?;
 
     if p.pty_session.is_some() {
-        crate::session_host::ring_doorbells(state.clone());
+        crate::daemon::server::session_ops::ring_doorbells(state.clone());
     }
     if already_running {
-        if let Some(guard) = reservation.as_mut() {
-            guard.disarm();
-        }
         let lifecycle_epoch = state
             .with_store(|store| store.get_session(&pubkey))?
             .map(|session| session.lifecycle_epoch)
             .unwrap_or(0);
-        if !channel.is_empty() {
-            effects::schedule_channel_ready(
-                state.clone(),
-                pubkey.clone(),
-                runtime_generation,
-                lifecycle_epoch,
-                ChannelReadyIntent {
-                    channel_h: channel.clone(),
-                    room_parent,
-                    readiness_parent: (!readiness_parent.is_empty()).then_some(readiness_parent),
-                    name: channel_provision_name,
-                    pubkey: pubkey.clone(),
-                },
-            );
-        }
-        joined_channels::schedule_admission(
-            state.clone(),
-            pubkey.clone(),
+        schedule_session_readiness(
+            state,
+            &pubkey,
             runtime_generation,
             lifecycle_epoch,
-            &joined,
             &channel,
+            room_parent,
+            readiness_parent,
+            channel_provision_name,
+            &joined,
         );
         return Ok(serde_json::json!({ "pubkey": pubkey }));
     }
@@ -235,28 +220,16 @@ pub(in crate::daemon::server) async fn rpc_session_start(
     if let Some(guard) = reservation.as_mut() {
         guard.disarm();
     }
-    if !channel.is_empty() {
-        effects::schedule_channel_ready(
-            state.clone(),
-            pubkey.clone(),
-            runtime_generation,
-            lifecycle_epoch,
-            ChannelReadyIntent {
-                channel_h: channel.clone(),
-                room_parent,
-                readiness_parent: (!readiness_parent.is_empty()).then_some(readiness_parent),
-                name: channel_provision_name,
-                pubkey: pubkey.clone(),
-            },
-        );
-    }
-    joined_channels::schedule_admission(
-        state.clone(),
-        pubkey.clone(),
+    schedule_session_readiness(
+        state,
+        &pubkey,
         runtime_generation,
         lifecycle_epoch,
-        &joined,
         &channel,
+        room_parent,
+        readiness_parent,
+        channel_provision_name,
+        &joined,
     );
     state.emit_tail(TailEvent::Sess {
         ts: now_secs(),
@@ -267,6 +240,43 @@ pub(in crate::daemon::server) async fn rpc_session_start(
         rel_cwd,
     });
     Ok(serde_json::json!({ "pubkey": pubkey }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn schedule_session_readiness(
+    state: &Arc<DaemonState>,
+    pubkey: &str,
+    runtime_generation: u64,
+    lifecycle_epoch: u64,
+    channel: &str,
+    room_parent: Option<String>,
+    readiness_parent: String,
+    channel_provision_name: Option<String>,
+    joined: &[String],
+) {
+    if !channel.is_empty() {
+        effects::schedule_channel_ready(
+            state.clone(),
+            pubkey.to_string(),
+            runtime_generation,
+            lifecycle_epoch,
+            ChannelReadyIntent {
+                channel_h: channel.to_string(),
+                room_parent,
+                readiness_parent: (!readiness_parent.is_empty()).then_some(readiness_parent),
+                name: channel_provision_name,
+                pubkey: pubkey.to_string(),
+            },
+        );
+    }
+    joined_channels::schedule_admission(
+        state.clone(),
+        pubkey.to_string(),
+        runtime_generation,
+        lifecycle_epoch,
+        joined,
+        channel,
+    );
 }
 fn resolve_start_channel(
     _state: &Arc<DaemonState>,

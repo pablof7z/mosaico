@@ -1,7 +1,57 @@
 use super::*;
-use crate::state::{
-    Profile, RegisterSession, Status, TestGroup, TestGroupDelivery, TestRelayDelivery,
-};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RegisterSession, Status};
+use std::ops::Deref;
+
+struct NoticeFixture {
+    store: Store,
+    view: Nip29ViewStore,
+}
+
+impl Deref for NoticeFixture {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl NoticeFixture {
+    fn new() -> Self {
+        Self {
+            store: Store::open_memory().unwrap(),
+            view: Nip29ViewStore::default(),
+        }
+    }
+
+    fn install_test_group_delivery(&self, delivery: TestGroupDelivery) {
+        self.view.install_test_group_delivery(delivery);
+    }
+
+    fn install_test_relay_delivery(&self, delivery: TestRelayDelivery) {
+        self.view.install_test_relay_delivery(delivery);
+    }
+}
+
+fn untagged_agent_prefix(
+    fixture: &NoticeFixture,
+    message: &str,
+    channel: &str,
+    channel_ref: String,
+    self_pubkey: &str,
+    backend_pubkey: &str,
+    liveness: &crate::session_presence::DeliveryLiveness,
+) -> anyhow::Result<Option<Notice>> {
+    super::untagged_agent_prefix(
+        &fixture.store,
+        &fixture.view.current(),
+        message,
+        channel,
+        channel_ref,
+        self_pubkey,
+        backend_pubkey,
+        liveness,
+    )
+}
 
 fn status(pubkey: &str, slug: &str, state: SessionState) -> Status {
     Status {
@@ -27,15 +77,19 @@ fn profile(pubkey: &str, handle: &str, agent_slug: &str, is_backend: bool) -> Pr
         slug: handle.into(),
         agent_slug: agent_slug.into(),
         host: "remote".into(),
-        is_backend,
+        kind: if is_backend {
+            crate::domain::ProfileKind::Backend
+        } else {
+            crate::domain::ProfileKind::Agent
+        },
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 10,
     }
 }
 
-fn store_with_members() -> Store {
-    let store = Store::open_memory().unwrap();
+fn store_with_members() -> NoticeFixture {
+    let store = NoticeFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("room")
         .metadata("Room", "", "", 1)
         .members(vec![
@@ -85,6 +139,7 @@ fn unique_prefix_matches_an_idle_agent_and_excludes_non_agents() {
         "#room".to_string(),
         "self-pk",
         "backend-pk",
+        &Default::default(),
     )
     .unwrap()
     .unwrap();
@@ -100,7 +155,8 @@ fn unique_prefix_matches_an_idle_agent_and_excludes_non_agents() {
         "room",
         "#room".to_string(),
         "self-pk",
-        "backend-pk"
+        "backend-pk",
+        &Default::default(),
     )
     .unwrap()
     .is_none());
@@ -116,6 +172,7 @@ fn ambiguous_prefix_lists_candidates_without_guessing() {
         "#room".to_string(),
         "self-pk",
         "backend-pk",
+        &Default::default(),
     )
     .unwrap()
     .unwrap();
@@ -163,6 +220,7 @@ fn exact_handle_wins_over_longer_prefix_matches() {
         "#room".to_string(),
         "self-pk",
         "",
+        &Default::default(),
     )
     .unwrap()
     .unwrap();
@@ -181,9 +239,17 @@ fn only_a_single_leading_token_and_colon_is_considered() {
         "@drift: hello",
     ] {
         assert!(
-            untagged_agent_prefix(&store, message, "room", "#room".to_string(), "self-pk", "")
-                .unwrap()
-                .is_none(),
+            untagged_agent_prefix(
+                &store,
+                message,
+                "room",
+                "#room".to_string(),
+                "self-pk",
+                "",
+                &Default::default(),
+            )
+            .unwrap()
+            .is_none(),
             "{message}"
         );
     }
@@ -191,7 +257,7 @@ fn only_a_single_leading_token_and_colon_is_considered() {
 
 #[test]
 fn local_self_is_not_a_candidate() {
-    let store = Store::open_memory().unwrap();
+    let store = NoticeFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new("room")
         .metadata("Room", "", "", 1)
         .members(vec!["self-pk".into()])]));
@@ -213,7 +279,8 @@ fn local_self_is_not_a_candidate() {
         "room",
         "#room".to_string(),
         "self-pk",
-        ""
+        "",
+        &Default::default(),
     )
     .unwrap()
     .is_none());

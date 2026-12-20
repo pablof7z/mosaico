@@ -14,7 +14,7 @@ struct ChannelReplyParams {
 
 fn parse_params(params: &serde_json::Value) -> Result<ChannelReplyParams> {
     super::params::validate_reply(params)?;
-    serde_json::from_value(params.clone()).context("parsing channel_reply params")
+    serde::Deserialize::deserialize(params).context("parsing channel_reply params")
 }
 
 pub(in crate::daemon::server) async fn rpc_channel_reply(
@@ -31,7 +31,8 @@ pub(in crate::daemon::server) async fn rpc_channel_reply(
     let prepared_message = super::prepare_outbound_message(&p.message, &p.attachments)?;
     let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
     let original = state
-        .with_store(|s| s.get_message_by_prefix(p.id.trim()))
+        .view()
+        .get_message_by_prefix(p.id.trim())
         .with_context(|| format!("resolving reply id {:?}", p.id.trim()))?
         .with_context(|| format!("message not found for reply id {:?}", p.id.trim()))?;
     reject_self_target(
@@ -87,9 +88,10 @@ pub(in crate::daemon::server) async fn rpc_channel_reply(
         false,
         now_secs(),
     );
-    notices.extend(
-        state.with_store(|store| super::notice::reply_suspension_notices(store, &original))?,
-    );
+    let view = state.view();
+    notices.extend(state.with_store(|store| {
+        super::notice::reply_suspension_notices(store, &view, &original, state.rpc_registry())
+    })?);
     let mut result = serde_json::json!({"id": crate::util::short_id(&published.event_id)});
     if !notices.is_empty() {
         result["notices"] = serde_json::json!(notices);

@@ -17,79 +17,14 @@
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
-use std::sync::Arc;
 
-pub use crate::domain::read_model::{Message, MessageRecipient, Profile, RelayEvent, Status};
+pub use crate::domain::read_model::{
+    archived_channel_about, is_archived_channel_about, Channel, ChannelMember, Message,
+    MessageRecipient, Profile, ReactionRow, RelayEvent, Status, CHANNEL_ABOUT_MAX_CHARS,
+};
 
 pub struct Store {
     conn: Connection,
-    nip29_view: Option<Arc<crate::fabric::nip29::view::Nip29ViewStore>>,
-    #[cfg(test)]
-    test_snapshots: std::sync::RwLock<test_snapshots::TestSnapshots>,
-}
-
-impl Store {
-    pub(crate) fn bind_nip29_view(
-        &mut self,
-        view: Arc<crate::fabric::nip29::view::Nip29ViewStore>,
-    ) {
-        self.nip29_view = Some(view);
-    }
-}
-
-/// kind:39000 group metadata. A channel is the one abstraction; `parent` is the
-/// only distinction (`""` = a root channel at the top of the tree).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Channel {
-    pub channel_h: String,
-    pub name: String,
-    pub about: String,
-    pub parent: String,
-    pub created_at: u64,
-    pub updated_at: u64,
-}
-
-impl Channel {
-    /// The channel's human display name, if it has one — the single source of
-    /// truth for "is this channel named?".
-    ///
-    /// A ROOT channel (`parent` empty) keeps the workspace slug as its durable
-    /// NIP-29 group id and uses `general` as its human channel name.
-    /// A session/task room (`parent` set) whose `name` merely defaulted to its
-    /// opaque id is genuinely unnamed. An empty `name` is always unnamed.
-    pub fn human_name(&self) -> Option<&str> {
-        let name = self.name.trim();
-        if name.is_empty() {
-            return None;
-        }
-        if !self.parent.is_empty() && name == self.channel_h {
-            return None;
-        }
-        Some(name)
-    }
-}
-
-/// kind:39001 (admins) / kind:39002 (members) row. `role` of `"admin"` is the
-/// only management authority over the channel.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChannelMember {
-    pub channel_h: String,
-    pub pubkey: String,
-    pub role: String,
-}
-
-/// One current NIP-25 reaction plus the target body projected from Nostr runtime.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReactionRow {
-    pub reaction_id: String,
-    pub target_message_id: String,
-    pub channel_h: String,
-    pub reactor_pubkey: String,
-    pub emoji: String,
-    pub created_at: u64,
-    /// The reacted-to message body from the same Nostr runtime view. Reactions whose
-    /// target is absent are excluded from `ReactionRow` queries.
-    pub target_body: String,
 }
 
 /// Fields reserved before starting one local runtime. A second active runtime
@@ -165,37 +100,26 @@ pub(crate) use locators::{
 mod channel_readiness_attempts;
 pub use channel_readiness_attempts::{ChannelReadinessAttempt, NewChannelReadinessAttempt};
 mod channels;
-mod schema;
-pub use channels::{archived_channel_about, is_archived_channel_about, CHANNEL_ABOUT_MAX_CHARS};
 mod core;
 mod event_claims;
+mod schema;
 pub(crate) use event_claims::{
     ClaimRetry, ORCHESTRATION_CLAIM_PREFIX, SESSION_DISPATCH_CLAIM_PREFIX,
 };
-mod events;
 mod handle_leases;
 mod inbox;
 mod mcp_actors;
-mod members;
-mod message_search;
-mod nip29_view;
 mod operator_projection;
 pub(crate) use operator_projection::OperatorSessionAux;
-mod session_signers;
-pub(crate) use message_search::{
-    MessageSearchHit, MessageSearchPosition, MessageSearchQuery, MESSAGE_SEARCH_DEFAULT_LIMIT,
-    MESSAGE_SEARCH_MAX_LIMIT,
-};
 mod messages;
 mod native_turn_attempts;
+mod session_signers;
 pub use native_turn_attempts::{
     FinishNativeTurnAttempt, NativeTurnAttempt, NativeTurnDeliveryKind, NativeTurnOutcome,
     NewNativeTurnAttempt,
 };
-mod profiles;
 mod workspace_roots;
 pub use workspace_roots::WorkspaceBinding;
-mod reactions;
 mod retention;
 pub(crate) mod work_start;
 pub use retention::{RetentionPruneReport, COMPLETED_LEDGER_RETENTION_SECS};
@@ -213,10 +137,5 @@ pub use session_ty::{
     PresentationState, RecoveryState, RuntimeState, Session, StopReason, WorkState,
 };
 mod sessions;
-mod status;
-#[cfg(test)]
-mod test_snapshots;
-#[cfg(test)]
-pub(crate) use test_snapshots::{TestGroup, TestGroupDelivery, TestRelayDelivery};
 #[cfg(test)]
 mod tests;

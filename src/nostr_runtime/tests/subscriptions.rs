@@ -14,11 +14,10 @@ async fn closing_a_subscription_prunes_completion_for_ids_no_longer_open() {
         .wait_for_eose("content", Duration::from_secs(2))
         .await
         .unwrap();
-    let completed = |runtime: &NostrRuntime| runtime.completed.lock().unwrap().clone();
+    let completed = |runtime: &NostrRuntime| runtime.lock_ledger().completed.clone();
     runtime
+        .lock_ledger()
         .completed
-        .lock()
-        .unwrap()
         .insert(nostr::prelude::SubscriptionId::new("content:late"));
 
     runtime.replace_demand("content", filter()).await.unwrap();
@@ -26,7 +25,7 @@ async fn closing_a_subscription_prunes_completion_for_ids_no_longer_open() {
         .wait_for_eose("content", Duration::from_secs(2))
         .await
         .unwrap();
-    let live = runtime.demands.lock().unwrap()["content"].id.clone();
+    let live = runtime.lock_ledger().demands["content"].id.clone();
     assert_eq!(completed(&runtime), BTreeSet::from([live]));
 
     runtime.close_demand("content").await.unwrap();

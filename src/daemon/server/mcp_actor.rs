@@ -13,7 +13,7 @@ pub(super) async fn rpc_resolve(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: Params = serde_json::from_value(params.clone()).context("mcp_actor_resolve params")?;
+    let p: Params = serde::Deserialize::deserialize(params).context("mcp_actor_resolve params")?;
     anyhow::ensure!(
         matches!(p.actor_kind.as_str(), "openai" | "grok"),
         "unsupported MCP actor kind"
@@ -104,12 +104,12 @@ mod tests {
         let prepared = prepare_session_identity(&state, &agent, None, None).unwrap();
         let pubkey = prepared.identity.pubkey.clone();
         let actor_key = "mcp1_redacted_actor_key_1234567890";
+        state.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("mosaico")
+                .metadata("mosaico", "", "", 1)
+                .members(vec![pubkey.clone()]),
+        ]));
         state.with_store(|store| {
-            store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-                crate::state::TestGroup::new("mosaico")
-                    .metadata("mosaico", "", "", 1)
-                    .members(vec![pubkey.clone()]),
-            ]));
             store
                 .reserve_mcp_actor_session(&pubkey, "mcp-openai", "mosaico", 1)
                 .unwrap();

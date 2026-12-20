@@ -214,20 +214,9 @@ fn parse_state(value: &str) -> Result<SessionState> {
 }
 
 fn parse_since(value: &str) -> Result<u64> {
-    let value = value.trim();
-    if value.parse::<u64>().is_ok() {
-        return Ok(super::admin::parse_since(value));
-    }
-    if let Some(unit) = value.chars().next_back() {
-        let number = value.strip_suffix(unit).unwrap_or("");
-        if !number.is_empty()
-            && number.parse::<u64>().is_ok()
-            && matches!(unit, 's' | 'S' | 'm' | 'M' | 'h' | 'H' | 'd' | 'D')
-        {
-            return Ok(super::admin::parse_since(value));
-        }
-    }
-    bail!("invalid --since {value:?}; expected unix seconds or a duration such as 2h or 5d")
+    crate::util::parse_time(value).with_context(|| {
+        format!("invalid --since {value:?}; expected unix seconds or a duration such as 2h or 5d")
+    })
 }
 
 struct Page {

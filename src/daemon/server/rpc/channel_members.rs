@@ -8,13 +8,12 @@ const CHANNEL_MEMBER_READY_TIMEOUT: Duration = Duration::from_secs(90);
 /// observation. Asking the relay again on every call would create a second
 /// acquisition path for state Nostr runtime already owns.
 pub fn rpc_root_channels(state: &Arc<DaemonState>) -> Result<serde_json::Value> {
-    let channels: Vec<serde_json::Value> = state
-        .with_store(|s| s.list_root_channels())
-        .unwrap_or_default()
+    let view = state.view();
+    let channels: Vec<serde_json::Value> = view
+        .list_root_channels()
         .into_iter()
         .filter_map(|c| {
-            let channel =
-                state.with_store(|s| crate::channel_ref::full_channel_ref(s, &c.channel_h));
+            let channel = crate::channel_ref::full_channel_ref(&view, &c.channel_h);
             (!channel.is_empty())
                 .then(|| serde_json::json!({ "channel": channel, "about": c.about }))
         })
@@ -34,35 +33,32 @@ pub async fn rpc_channel_members(
     struct P {
         channel: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_members params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_members params")?;
     absolute::require_full_path("channel", &p.channel)?;
-    let channel_h =
-        match state.with_store(|s| absolute::resolve_absolute_channel_ref(s, &p.channel)) {
-            ChannelResolution::Unique(channel_h) => channel_h,
-            ChannelResolution::NotFound => {
-                anyhow::bail!(
-                    "{}",
-                    state.with_store(|s| absolute::describe_missing_channel(s, &p.channel))
-                )
-            }
-        };
-    let member_pubkeys = state
-        .with_store(|s| s.list_channel_members(&channel_h))
-        .unwrap_or_default()
+    let view = state.view();
+    let channel_h = match absolute::resolve_absolute_channel_ref(&view, &p.channel) {
+        ChannelResolution::Unique(channel_h) => channel_h,
+        ChannelResolution::NotFound => {
+            anyhow::bail!("{}", absolute::describe_missing_channel(&view, &p.channel))
+        }
+    };
+    let member_pubkeys = view
+        .list_channel_members(&channel_h)
         .into_iter()
         .map(|m| m.pubkey)
         .collect::<Vec<_>>();
     let provider = state.fabric_provider();
+    let view_store = state.nip29_view();
     let resolved_names =
-        crate::profile::resolve_names(&state.store, &provider, &member_pubkeys).await;
+        crate::profile::resolve_names(&view_store, &provider, &member_pubkeys).await;
 
-    let members = state
-        .with_store(|s| s.list_channel_members(&channel_h))
-        .unwrap_or_default()
+    let view = state.view();
+    let members = view
+        .list_channel_members(&channel_h)
         .into_iter()
         .map(|m| {
-            let slug = state
-                .with_store(|s| s.resolve_slug_for_pubkey(&m.pubkey).ok().flatten())
+            let slug = view
+                .resolve_slug_for_pubkey(&m.pubkey)
                 .or_else(|| resolved_names.get(&m.pubkey).cloned())
                 .unwrap_or_default();
             serde_json::json!({ "pubkey": m.pubkey, "slug": slug, "role": m.role })
@@ -91,18 +87,16 @@ pub async fn rpc_channel_add_member(
         #[serde(default)]
         admin: bool,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_add_member params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_add_member params")?;
 
+    let view = state.view();
     let channel_h = match resolve_add_channel(state, params, &p.channel)? {
         ChannelResolution::Unique(h) => h,
         ChannelResolution::NotFound => {
-            anyhow::bail!(
-                "{}",
-                state.with_store(|s| absolute::describe_missing_channel(s, &p.channel))
-            )
+            anyhow::bail!("{}", absolute::describe_missing_channel(&view, &p.channel))
         }
     };
-    let channel = state.with_store(|s| crate::channel_ref::full_channel_ref(s, &channel_h));
+    let channel = crate::channel_ref::full_channel_ref(&view, &channel_h);
 
     let pubkey_hex = resolve_channel_member_pubkey_hex(&p.pubkey).await?;
     let role = if p.admin { "admin" } else { "member" };
@@ -113,9 +107,7 @@ pub async fn rpc_channel_add_member(
         "rpc_channel_add_member manual add via published provider mutation",
     );
 
-    let parent_hint = state
-        .with_store(|s| s.channel_parent(&channel_h).unwrap_or(None))
-        .filter(|parent| !parent.is_empty());
+    let parent_hint = view.channel_parent(&channel_h).into_child();
     let provider = state.provider();
     let management = state.backend_keys();
     let ready = provider.ensure_channel_ready(
@@ -123,7 +115,7 @@ pub async fn rpc_channel_add_member(
             channel: &channel_h,
             // This readiness pass establishes only group manageability. The one
             // explicit role mutation below owns the requested user addition.
-            expect_member: "",
+            expect_member: None,
             parent_hint: parent_hint.as_deref(),
             name: None,
         },
@@ -193,7 +185,10 @@ fn resolve_add_channel(
             .context("channel add must run inside an agent session or workspace directory")?;
     }
     absolute::require_full_path("channel", reference)?;
-    Ok(state.with_store(|s| absolute::resolve_absolute_channel_ref(s, reference)))
+    Ok(absolute::resolve_absolute_channel_ref(
+        &state.view(),
+        reference,
+    ))
 }
 
 // ── channel_remove_member ─────────────────────────────────────────────────────
@@ -209,20 +204,17 @@ pub async fn rpc_channel_remove_member(
         channel: String,
         pubkey: String,
     }
-    let p: P = serde_json::from_value(params.clone()).context("channel_remove_member params")?;
+    let p: P = serde::Deserialize::deserialize(params).context("channel_remove_member params")?;
 
     let pubkey_hex = resolve_pubkey_hex(&p.pubkey).await?;
     absolute::require_full_path("channel", &p.channel)?;
-    let channel_h =
-        match state.with_store(|s| absolute::resolve_absolute_channel_ref(s, &p.channel)) {
-            ChannelResolution::Unique(channel_h) => channel_h,
-            ChannelResolution::NotFound => {
-                anyhow::bail!(
-                    "{}",
-                    state.with_store(|s| absolute::describe_missing_channel(s, &p.channel))
-                )
-            }
-        };
+    let view = state.view();
+    let channel_h = match absolute::resolve_absolute_channel_ref(&view, &p.channel) {
+        ChannelResolution::Unique(channel_h) => channel_h,
+        ChannelResolution::NotFound => {
+            anyhow::bail!("{}", absolute::describe_missing_channel(&view, &p.channel))
+        }
+    };
 
     let outcome = state
         .provider()

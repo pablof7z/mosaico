@@ -126,15 +126,15 @@ async fn a_group_change_requeues_a_parked_status() {
     use crate::fabric_provider::Nip29Provider;
     use nostr::prelude::{EventBuilder, FinalizeEvent, Kind, Tag};
 
+    let view = Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default());
     let provider = Arc::new(Nip29Provider::new(
         Arc::new(crate::nostr_runtime::NostrRuntime::new("wss://relay.invalid").unwrap()),
-        Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default()),
+        view.clone(),
         Arc::new(Mutex::new(Store::open_memory().unwrap())),
         Keys::generate().public_key(),
         None,
         Vec::new(),
     ));
-    let view = provider.view.clone();
     view.replace_group_scope(
         std::collections::BTreeSet::from(["room".to_string()]),
         std::collections::BTreeSet::new(),

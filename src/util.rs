@@ -10,6 +10,35 @@ pub fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// Parse a unix timestamp or a duration string (`s`/`m`/`h`/`d`) into a unix
+/// timestamp. Durations are subtracted from the current time.
+pub fn parse_time(raw: &str) -> anyhow::Result<u64> {
+    use anyhow::Context as _;
+    let value = raw.trim();
+    if let Ok(timestamp) = value.parse::<u64>() {
+        return Ok(timestamp);
+    }
+    let Some(unit) = value.chars().next_back() else {
+        anyhow::bail!("invalid time {raw:?}; use a timestamp or duration like 2h");
+    };
+    let number = value.strip_suffix(unit).unwrap_or("");
+    let amount = number
+        .parse::<u64>()
+        .with_context(|| format!("invalid time {raw:?}; use a timestamp or duration like 2h"))?;
+    let factor = match unit {
+        's' | 'S' => 1,
+        'm' | 'M' => 60,
+        'h' | 'H' => 60 * 60,
+        'd' | 'D' => 24 * 60 * 60,
+        _ => anyhow::bail!("invalid time {raw:?}; duration units are s, m, h, or d"),
+    };
+    Ok(now_secs().saturating_sub(
+        amount
+            .checked_mul(factor)
+            .with_context(|| format!("duration {raw:?} is too large"))?,
+    ))
+}
+
 /// Current unix time in milliseconds.
 pub fn now_millis() -> u64 {
     SystemTime::now()

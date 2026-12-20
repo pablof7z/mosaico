@@ -9,7 +9,7 @@
 
 use super::protocol::{
     client_hello, daemon_too_new_message, handshake_decision, please_exit, HandshakeDecision,
-    DAEMON_HANDSHAKE_IO_TIMEOUT, DAEMON_RESPAWN_GRACE,
+    Request, Response, ResponsePayload, Welcome, DAEMON_HANDSHAKE_IO_TIMEOUT, DAEMON_RESPAWN_GRACE,
 };
 use super::socket_path;
 use anyhow::{anyhow, bail, Context, Result};
@@ -28,7 +28,7 @@ pub fn call(method: &str, params: serde_json::Value) -> Result<serde_json::Value
     call_with_attempt(
         method,
         &params,
-        try_call,
+        |m, p| try_call(m, p, true),
         super::startup::ensure_daemon_running,
     )
 }
@@ -47,14 +47,12 @@ where
         match attempt(method, params) {
             Ok(Outcome::Ok(v)) => return Ok(v),
             Ok(Outcome::Err(_code, msg)) => bail!("{msg}"),
+            Ok(Outcome::DaemonTooNew(msg)) => bail!("{msg}"),
             Ok(Outcome::SkewExit) => {
                 std::thread::sleep(DAEMON_RESPAWN_GRACE);
                 spawn()?;
             }
             Err(e) => {
-                if e.to_string().contains("is newer than this binary") {
-                    return Err(e.into_error());
-                }
                 if e.phase == FailurePhase::RequestMayHaveBeenDelivered
                     && !method_policy(method).retry_after_delivery
                 {
@@ -75,7 +73,18 @@ where
 /// surfaces that must render nothing when no daemon is running rather than
 /// booting one just to draw a line.
 pub fn call_no_spawn(method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
-    call_no_spawn_with_attempt(method, &params, try_call)
+    call_no_spawn_with_attempt(method, &params, |m, p| try_call(m, p, false))
+}
+
+/// Ask a running daemon to exit without spawning one. Unlike [`call_no_spawn`],
+/// this also sends `please_exit` to an older-protocol daemon so `daemon stop`,
+/// `restart`, and `reset-state` can cleanly stop an older running binary.
+pub fn request_shutdown_if_running() -> Result<bool> {
+    match try_call("shutdown", &serde_json::json!({}), true) {
+        Ok(Outcome::Ok(_) | Outcome::SkewExit) => Ok(true),
+        Ok(Outcome::Err(_, msg) | Outcome::DaemonTooNew(msg)) => bail!("{msg}"),
+        Err(_) => Ok(false),
+    }
 }
 
 fn call_no_spawn_with_attempt<F>(
@@ -89,6 +98,7 @@ where
     match attempt(method, params).map_err(TryCallFailure::into_error)? {
         Outcome::Ok(v) => Ok(v),
         Outcome::Err(_code, msg) => bail!("{msg}"),
+        Outcome::DaemonTooNew(msg) => bail!("{msg}"),
         Outcome::SkewExit => bail!("daemon protocol skew; awaiting respawn"),
     }
 }
@@ -97,6 +107,7 @@ enum Outcome {
     Ok(serde_json::Value),
     Err(String, String),
     SkewExit,
+    DaemonTooNew(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +153,7 @@ impl std::error::Error for TryCallFailure {}
 fn try_call(
     method: &str,
     params: &serde_json::Value,
+    request_skew_exit: bool,
 ) -> std::result::Result<Outcome, TryCallFailure> {
     let stream = UnixStream::connect(socket_path())
         .context("connecting to daemon socket")
@@ -170,12 +182,14 @@ fn try_call(
             "daemon closed before welcome"
         )));
     }
-    let welcome: serde_json::Value =
+    let welcome: Welcome =
         serde_json::from_str(welcome_line.trim()).map_err(|e| TryCallFailure::before(e.into()))?;
-    let dproto = welcome["protocol"].as_u64().unwrap_or(0) as u32;
-    match handshake_decision(dproto) {
+    match handshake_decision(welcome.protocol) {
         HandshakeDecision::Ready => {}
         HandshakeDecision::AskOlderDaemonToExit => {
+            if !request_skew_exit {
+                return Ok(Outcome::SkewExit);
+            }
             // Older daemon under a newer binary: ask it to exit, then respawn.
             let exit_frame = serde_json::to_string(&please_exit())
                 .map_err(|e| TryCallFailure::before(e.into()))?;
@@ -187,38 +201,54 @@ fn try_call(
             daemon_protocol,
             client_protocol,
         } => {
-            return Err(TryCallFailure::before(anyhow!(daemon_too_new_message(
+            return Ok(Outcome::DaemonTooNew(daemon_too_new_message(
                 daemon_protocol,
-                client_protocol
-            ))));
+                client_protocol,
+            )));
         }
     }
 
-    // request → response.
-    let request = serde_json::json!({"id": 1, "method": method, "params": params}).to_string();
+    // request → response (skipping any streaming `item` progress frames).
+    let req = Request {
+        id: 1,
+        method: method.to_string(),
+        params: params.clone(),
+    };
+    let request = serde_json::to_string(&req).map_err(|e| TryCallFailure::before(e.into()))?;
     writeln!(w, "{request}").map_err(|e| TryCallFailure::after_request(e.into()))?;
     r.get_ref()
         .set_read_timeout(Some(method_policy(method).response_timeout))
         .map_err(|e| TryCallFailure::after_request(e.into()))?;
-    let mut resp_line = String::new();
-    if r.read_line(&mut resp_line)
-        .map_err(|e| TryCallFailure::after_request(e.into()))?
-        == 0
-    {
-        return Err(TryCallFailure::after_request(anyhow!(
-            "daemon closed the connection"
-        )));
+    loop {
+        let mut resp_line = String::new();
+        if r.read_line(&mut resp_line)
+            .map_err(|e| TryCallFailure::after_request(e.into()))?
+            == 0
+        {
+            return Err(TryCallFailure::after_request(anyhow!(
+                "daemon closed the connection"
+            )));
+        }
+        let resp: Response = serde_json::from_str(resp_line.trim())
+            .map_err(|e| TryCallFailure::after_request(e.into()))?;
+        if resp.id != req.id {
+            return Err(TryCallFailure::after_request(anyhow!(
+                "response id mismatch: got {}, want {}",
+                resp.id,
+                req.id
+            )));
+        }
+        match resp.payload {
+            ResponsePayload::Item(_) => continue,
+            ResponsePayload::Error(err) => return Ok(Outcome::Err(err.code, err.message)),
+            ResponsePayload::Ok(val) => return Ok(Outcome::Ok(val)),
+            ResponsePayload::End(_) => {
+                return Err(TryCallFailure::after_request(anyhow!(
+                    "daemon ended stream instead of returning ok"
+                )));
+            }
+        }
     }
-    let resp: serde_json::Value = serde_json::from_str(resp_line.trim())
-        .map_err(|e| TryCallFailure::after_request(e.into()))?;
-    if let Some(err) = resp.get("error") {
-        let code = err["code"].as_str().unwrap_or("error").to_string();
-        let msg = err["message"].as_str().unwrap_or("").to_string();
-        return Ok(Outcome::Err(code, msg));
-    }
-    Ok(Outcome::Ok(
-        resp.get("ok").cloned().unwrap_or(serde_json::Value::Null),
-    ))
 }
 
 #[derive(Clone, Copy)]

@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::{TestGroup, TestGroupDelivery};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery};
 use crate::test_env::EnvGuard;
 
 fn write(path: &std::path::Path, body: &str) {
@@ -61,18 +61,18 @@ async fn snapshot_owns_agents_and_workspaces_independently() {
     );
     let state = DaemonState::new_for_test().await;
     let management = state.backend_pubkey();
+    // Observed but not administered: cached because the relay describes it,
+    // never this backend's to advertise.
+    state.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("root-a")
+            .metadata("root-a", "", "", 1)
+            .admins(vec![management.clone()]),
+        TestGroup::new("root-b")
+            .metadata("root-b", "", "", 1)
+            .admins(vec![management.clone()]),
+        TestGroup::new("someone-elses").metadata("someone-elses", "", "", 1),
+    ]));
     state.with_store(|store| {
-        // Observed but not administered: cached because the relay describes it,
-        // never this backend's to advertise.
-        store.install_test_group_delivery(TestGroupDelivery::new([
-            TestGroup::new("root-a")
-                .metadata("root-a", "", "", 1)
-                .admins(vec![management.clone()]),
-            TestGroup::new("root-b")
-                .metadata("root-b", "", "", 1)
-                .admins(vec![management.clone()]),
-            TestGroup::new("someone-elses").metadata("someone-elses", "", "", 1),
-        ]));
         store
             .upsert_workspace("root-a", &work_a.to_string_lossy(), 1)
             .unwrap();
@@ -81,7 +81,9 @@ async fn snapshot_owns_agents_and_workspaces_independently() {
             .unwrap();
     });
     state.refresh_agent_catalog().unwrap();
-    *state.catalog.harnesses.lock().unwrap() = vec![crate::session::Harness::Codex];
+    state
+        .catalog
+        .set_harnesses_for_test(vec![crate::session::Harness::Codex]);
 
     let snapshot = backend_profile_snapshot(&state).unwrap();
 

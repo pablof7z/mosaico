@@ -69,3 +69,23 @@ A daemon restart (or binary swap) must **not** kill live agent/PTY sessions. The
 - **Never kill the daemon by bare binary name.** A restart kills only the daemon process (`pkill -f 'mosaico daemon'`), never `pkill -x mosaico` / a process group / a cgroup. The daemon re-adopts the still-running supervisors on boot via `reconcile_sessions`.
 - **systemd units must set `KillMode=process`** so stopping the unit signals only the main daemon PID, leaving the detached supervisors alive across the restart.
 - `scripts/reset.sh` is a full **wipe** (deletes `state.db` and the sessions dir), so it deliberately reaps supervisors too — do not model a restart on it.
+
+## Rule Enforcement Table
+
+Inline exceptions for script-enforced checks go on the offending line as:
+`correct-allow: <reason> (expires YYYY-MM-DD, approved @<human>)`.
+
+| Rule | Enforced by |
+|---|---|
+| Acyclic module layering (`domain`, `fabric`, `state`, `session_host`, `daemon`, `cli`, etc.) | `src/architecture_tests.rs::production_module_layers_preserve_acyclic_boundaries` (`just test-unit`, CI) |
+| Pi extension protocol constant matches Rust `PROTOCOL_VERSION_BASE` (single source of truth in `integrations/pi/daemon.ts`) | `integrations/pi/test/daemon-fixture.mjs` imports `PROTOCOL` from `daemon.ts`; `src/architecture_tests.rs::pi_extension_protocol_constant_matches_daemon_protocol_version` (`just test-unit`, CI) |
+| Local SQLite state never overrides relay-reported group truth or blocks publish hot path | `src/architecture_tests.rs::state_authority_guards_prevent_local_db_from_overriding_relay_truth` (`just test-unit`, CI) |
+| `docs/state-schema.md` matches `SCHEMA_VERSION` | `src/architecture_tests.rs::state_schema_doc_matches_code_schema_version` (`just test-unit`, CI) |
+| Integration-test helpers live under subdirectories loaded via `#[path]` | `scripts/check_integration_helpers.sh` (`just structure-check`, CI) |
+| Single hosted-open seam in `src/daemon/server/session_ops/launch/hosted.rs` | `scripts/check_hosted_open_seam.sh` (`just structure-check`, CI) |
+| No temporal planning files (`PLAN*.md`, `TODO*.md`, `ROADMAP*.md`, `M[0-9]*.md`, `Plans/*`), committed reviews, or inline `// TODO:` in `src/` | `scripts/check_planning_hygiene.sh` (`just structure-check`, CI) |
+| No Cargo build/test/lint/fmt/install commands in `justfile`, `scripts/`, `.github/workflows/`, or `skills/mosaico-dev/` | `scripts/check_no_cargo_commands.sh` (`just structure-check`, CI) |
+| No bare-name daemon kills (`pkill -x mosaico`, `killall mosaico`); systemd units set `KillMode=process` | `scripts/check_daemon_restart_safety.sh` (`just structure-check`, CI) |
+| No obsolete Nostr architecture vocabulary | `scripts/check_obsolete_nostr_architecture.sh` (`just vocabulary-check`, CI) |
+| Rust formatting and Clippy lints | `just fmt-check` and `just lint` (CI + pre-commit hook) |
+| Load `mosaico-dev`, no backwards compatibility, narrow visibility, domain-boundary module splits, keep Spec Kit drafts local | Judgment / code review |

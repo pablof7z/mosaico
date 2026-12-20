@@ -41,11 +41,10 @@ async fn run_with_lock(
     tracing::info!(socket = %socket_path().display(), "daemon listening");
     let (cfg, backend_keys) = backend_identity::load_backend()?;
     let db_path = store_path();
-    let mut store = Store::open(&db_path)?;
+    let store = Store::open(&db_path)?;
     reconcile::leftover_startup_state(&store)?;
     let nostr = Arc::new(nostr_open::open(&cfg)?);
     let view = Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default());
-    store.bind_nip29_view(view.clone());
     let store = Arc::new(Mutex::new(store));
     let provider = Arc::new(Nip29Provider::new(
         nostr.clone(),
@@ -106,6 +105,10 @@ async fn run_with_lock(
                         }
                     });
                 }
+                Err(e) if is_transient_accept_error(&e) => {
+                    tracing::error!(error = %e, "transient accept loop error; backing off");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
                 Err(e) => {
                     tracing::error!(error = %e, "accept loop error");
                     break;
@@ -136,7 +139,7 @@ async fn run_with_lock(
         // restart. Session start rings these rows, but reconciliation does not;
         // ring once here so a restart cannot leave messages pending until an
         // unrelated later relay event arrives.
-        crate::session_host::ring_doorbells(relay_state.clone());
+        crate::daemon::server::session_ops::ring_doorbells(relay_state.clone());
     });
 
     shutdown::wait_for_termination(&state).await;
@@ -210,10 +213,24 @@ pub(in crate::daemon::server) async fn serve_connection(
         return Ok(());
     }
 
-    {
-        *state.connections.open_clients.lock().unwrap() += 1;
+    if hello.protocol < protocol_version() {
+        tracing::debug!(
+            client_protocol = hello.protocol,
+            daemon_protocol = protocol_version(),
+            client_version = %hello.client_version,
+            "rejecting older client with protocol skew"
+        );
+        let _ = write_json(
+            &mut writer,
+            &Response::err(
+                0,
+                ERR_PROTOCOL_SKEW,
+                crate::daemon::protocol::daemon_too_new_message(protocol_version(), hello.protocol),
+            ),
+        )
+        .await;
+        return Ok(());
     }
-    let _guard = ClientGuard(state.clone());
 
     loop {
         let mut line = String::new();
@@ -233,7 +250,13 @@ pub(in crate::daemon::server) async fn serve_connection(
         };
         match req.method.as_str() {
             "tail" => {
-                handle_tail(&state, req.id, &req.params, &mut writer).await?;
+                if let Err(e) = handle_tail(&state, req.id, &req.params, &mut writer).await {
+                    let _ = write_json(
+                        &mut writer,
+                        &Response::err(req.id, "tail_failed", format!("{e:#}")),
+                    )
+                    .await;
+                }
                 break; // tail owns the connection until the client disconnects
             }
             "channel_read" => {
@@ -257,14 +280,6 @@ pub(in crate::daemon::server) async fn serve_connection(
         }
     }
     Ok(())
-}
-
-pub(in crate::daemon::server) struct ClientGuard(pub(in crate::daemon::server) Arc<DaemonState>);
-impl Drop for ClientGuard {
-    fn drop(&mut self) {
-        let mut n = self.0.connections.open_clients.lock().unwrap();
-        *n = n.saturating_sub(1);
-    }
 }
 
 pub(in crate::daemon::server) async fn write_json<T: serde::Serialize, W: AsyncWriteExt + Unpin>(
@@ -331,4 +346,96 @@ pub(in crate::daemon::server) async fn handle_session_start<W: AsyncWriteExt + U
         Err(e) => Response::err(id, "rpc_error", format!("{e:#}")),
     };
     write_json(writer, &resp).await
+}
+
+fn is_transient_accept_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::WouldBlock
+    ) || matches!(
+        err.raw_os_error(),
+        Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    #[test]
+    fn transient_accept_errors_include_fd_exhaustion_and_exclude_fatal_errors() {
+        assert!(is_transient_accept_error(
+            &std::io::Error::from_raw_os_error(libc::EMFILE)
+        ));
+        assert!(is_transient_accept_error(
+            &std::io::Error::from_raw_os_error(libc::ENFILE)
+        ));
+        assert!(is_transient_accept_error(&std::io::Error::new(
+            std::io::ErrorKind::ConnectionAborted,
+            "aborted"
+        )));
+        assert!(!is_transient_accept_error(
+            &std::io::Error::from_raw_os_error(libc::EBADF)
+        ));
+        assert!(!is_transient_accept_error(
+            &std::io::Error::from_raw_os_error(libc::EINVAL)
+        ));
+    }
+
+    #[tokio::test]
+    async fn older_client_protocol_skew_closes_server_connection_immediately() {
+        let state = DaemonState::new_for_test().await;
+        let (server_stream, client_stream) = UnixStream::pair().expect("unix stream pair");
+        let server_task = tokio::spawn(serve_connection(state, server_stream));
+
+        let (client_read, mut client_write) = client_stream.into_split();
+        let older_protocol = protocol_version().saturating_sub(1);
+        let hello = serde_json::json!({
+            "protocol": older_protocol,
+            "client_version": "stale-pi",
+        });
+        client_write
+            .write_all(format!("{hello}\n").as_bytes())
+            .await
+            .expect("write hello");
+        client_write.flush().await.expect("flush hello");
+
+        // Deliberately keep `client_write` open to prove the server closes its
+        // end without waiting for the stale client to disconnect.
+        let mut reader = BufReader::new(client_read);
+        let mut welcome_line = String::new();
+        reader
+            .read_line(&mut welcome_line)
+            .await
+            .expect("read welcome");
+        let welcome: Welcome =
+            serde_json::from_str(welcome_line.trim_end()).expect("parse welcome");
+        assert_eq!(welcome.protocol, protocol_version());
+
+        let mut err_line = String::new();
+        reader
+            .read_line(&mut err_line)
+            .await
+            .expect("read skew error");
+        let err_frame: serde_json::Value =
+            serde_json::from_str(err_line.trim_end()).expect("parse skew error");
+        assert_eq!(err_frame["error"]["code"], ERR_PROTOCOL_SKEW);
+
+        let mut eof_line = String::new();
+        let eof = tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut eof_line))
+            .await
+            .expect("server must close skewed connection promptly")
+            .expect("read eof");
+        assert_eq!(eof, 0, "expected EOF after protocol skew rejection");
+
+        server_task
+            .await
+            .expect("server task join")
+            .expect("serve_connection ok");
+        drop(client_write);
+    }
 }

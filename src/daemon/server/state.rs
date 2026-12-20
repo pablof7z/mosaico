@@ -25,18 +25,58 @@ impl AgentConfigState {
     }
 }
 
+/// Atomic snapshot of discovered native agents and installed harnesses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CatalogSnapshot {
+    pub(crate) agents: crate::agent_catalog::AgentCatalog,
+    pub(crate) harnesses: Vec<Harness>,
+}
+
 /// Native-agent and harness discovery owned by the catalog monitor.
 pub(super) struct CatalogState {
-    pub(super) agents: Mutex<crate::agent_catalog::AgentCatalog>,
-    pub(super) harnesses: Mutex<Vec<Harness>>,
+    snapshot: std::sync::RwLock<Arc<CatalogSnapshot>>,
 }
 
 impl CatalogState {
     pub(super) fn new() -> Self {
         Self {
-            agents: Mutex::new(crate::agent_catalog::AgentCatalog::default()),
-            harnesses: Mutex::new(Vec::new()),
+            snapshot: std::sync::RwLock::new(Arc::new(CatalogSnapshot::default())),
         }
+    }
+
+    pub(super) fn snapshot(&self) -> Arc<CatalogSnapshot> {
+        Arc::clone(
+            &self
+                .snapshot
+                .read()
+                .unwrap_or_else(|poison| poison.into_inner()),
+        )
+    }
+
+    pub(super) fn update_if_changed(
+        &self,
+        agents: crate::agent_catalog::AgentCatalog,
+        harnesses: Vec<Harness>,
+    ) -> bool {
+        let mut guard = self
+            .snapshot
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if guard.agents == agents && guard.harnesses == harnesses {
+            return false;
+        }
+        *guard = Arc::new(CatalogSnapshot { agents, harnesses });
+        true
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_harnesses_for_test(&self, harnesses: Vec<Harness>) {
+        let mut guard = self
+            .snapshot
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let agents = guard.agents.clone();
+        *guard = Arc::new(CatalogSnapshot { agents, harnesses });
     }
 }
 
@@ -91,6 +131,8 @@ pub(super) struct SessionRuntimeState {
     pub(super) extension_delivery:
         Arc<Mutex<super::session_delivery::ActiveExtensionDeliveryRegistry>>,
     pub(super) pty_probe_failures: Mutex<HashMap<(String, u64), u8>>,
+    pub(super) rpc_registry: crate::session_host::transport::AcpRegistry,
+    delivery_debounce: Mutex<HashMap<String, u64>>,
     /// Per-pubkey lock serializing `session_start` reservation and engine spawn.
     start_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -109,8 +151,41 @@ impl SessionRuntimeState {
                 super::session_delivery::ActiveExtensionDeliveryRegistry::default(),
             )),
             pty_probe_failures: Mutex::new(HashMap::new()),
+            rpc_registry: crate::session_host::transport::AcpRegistry::new(),
+            delivery_debounce: Mutex::new(HashMap::new()),
             start_locks: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn last_message_injection(&self, pubkey: &str) -> Option<u64> {
+        self.delivery_debounce
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(pubkey)
+            .copied()
+    }
+
+    pub(crate) fn record_message_injection(&self, pubkey: &str, at: u64) {
+        self.delivery_debounce
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(pubkey.to_string(), at);
+    }
+
+    pub(crate) fn prune_message_injection_debounce(
+        &self,
+        active_pubkeys: &std::collections::HashSet<String>,
+        now: u64,
+        scan_started_at: u64,
+        window_secs: u64,
+    ) {
+        self.delivery_debounce
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .retain(|pubkey, last| {
+                now.saturating_sub(*last) < window_secs
+                    && (active_pubkeys.contains(pubkey) || *last >= scan_started_at)
+            });
     }
 
     pub(super) fn start_lock_for(&self, pubkey: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -211,10 +286,9 @@ impl ReconcilerState {
     }
 }
 
-/// RPC connection lifetime, tail fanout, and daemon shutdown signaling.
+/// RPC connection tail fanout and daemon shutdown signaling.
 pub(super) struct ConnectionState {
     pub(super) tail_tx: tokio::sync::broadcast::Sender<TailEvent>,
-    pub(super) open_clients: Mutex<u64>,
     pub(super) shutdown: Notify,
 }
 
@@ -222,7 +296,6 @@ impl ConnectionState {
     pub(super) fn new() -> Self {
         Self {
             tail_tx: tokio::sync::broadcast::channel(512).0,
-            open_clients: Mutex::new(0),
             shutdown: Notify::new(),
         }
     }

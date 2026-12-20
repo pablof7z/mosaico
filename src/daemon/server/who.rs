@@ -32,11 +32,12 @@ pub(in crate::daemon::server) fn rpc_who(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: WhoParams = serde_json::from_value(params.clone()).unwrap_or_default();
+    let p: WhoParams = serde::Deserialize::deserialize(params).context("parsing who params")?;
     if p.expired {
         let host = state.host().clone();
+        let view = state.view();
         let rows = state.with_store(|s| {
-            crate::expired_sessions::load_expired_sessions(s, &host, EXPIRED_SESSION_LIMIT)
+            crate::expired_sessions::load_expired_sessions(s, &view, &host, EXPIRED_SESSION_LIMIT)
         });
         return Ok(serde_json::json!({ "expired": rows }));
     }
@@ -66,13 +67,21 @@ pub(in crate::daemon::server) fn rpc_who(
     // the backend key never appears as a channel member (its kind:0 may be absent,
     // so identity — not profile-row availability — is the reliable signal).
     let backend_pk = state.backend_pubkey();
+    let view = state.view();
     let (snapshot, human) = state.with_store(|s| -> Result<_> {
-        let mut snapshot =
-            crate::who_snapshot::load_who_snapshot(s, current_root.as_deref(), now, &host)?;
-        publicize_snapshot(s, &mut snapshot);
+        let mut snapshot = crate::who_snapshot::load_who_snapshot(
+            s,
+            &view,
+            state.rpc_registry(),
+            current_root.as_deref(),
+            now,
+            &host,
+        )?;
+        publicize_snapshot(&view, &mut snapshot);
         let human = if let Some(scope) = current_root.as_deref() {
             crate::fabric_context::render_fabric_context_human_scoped(
                 s,
+                &view,
                 crate::fabric_context::FabricContextInput {
                     session: None,
                     scope,
@@ -86,22 +95,30 @@ pub(in crate::daemon::server) fn rpc_who(
                     warnings: &[],
                     headless: false,
                     extension_delivery_live: false,
+                    liveness: state.rpc_registry().clone(),
                     force: true,
                 },
                 p.human_color,
             )?
             .map(|mut human| {
-                human_view::append_other_roots(s, &mut human, &snapshot.other_roots, p.human_color);
+                human_view::append_other_roots(
+                    &view,
+                    &mut human,
+                    &snapshot.other_roots,
+                    p.human_color,
+                );
                 human
             })
         } else if p.all_workspaces {
-            let roots = all_known_roots(s)?;
+            let roots = all_known_roots(s, &view)?;
             Some(crate::fabric_context::render_fabric_all_workspaces_human(
                 s,
+                &view,
                 &roots,
                 now,
                 &host,
                 &backend_pk,
+                state.rpc_registry(),
                 p.human_color,
             )?)
         } else {
@@ -117,14 +134,14 @@ pub(in crate::daemon::server) fn rpc_who(
 }
 
 fn publicize_snapshot(
-    store: &crate::state::Store,
+    view: &crate::fabric::nip29::view::Nip29View,
     snapshot: &mut crate::who_snapshot::WhoSnapshot,
 ) {
     let public = |channel: &str| {
         if channel == "*" {
             "*".to_string()
         } else {
-            crate::channel_ref::full_channel_ref(store, channel)
+            crate::channel_ref::full_channel_ref(view, channel)
         }
     };
     snapshot.rows.retain_mut(|row| {
@@ -154,15 +171,18 @@ fn publicize_snapshot(
 /// operator asked to see. It is NOT the set this backend manages, and must not
 /// be reused as one: that question is answered by the relay-signed admin lists
 /// (`backend_profile::managed_roots`), not by current projection availability.
-fn all_known_roots(store: &crate::state::Store) -> Result<Vec<String>> {
-    let mut roots = store
-        .list_channels()?
+fn all_known_roots(
+    store: &crate::state::Store,
+    view: &crate::fabric::nip29::view::Nip29View,
+) -> Result<Vec<String>> {
+    let mut roots = view
+        .list_channels()
         .into_iter()
         .filter(|c| c.parent.is_empty() && !c.is_archived())
         .map(|c| c.channel_h)
         .collect::<BTreeSet<_>>();
     roots.extend(
-        crate::workspace::WorkspacePathResolver::new(store)
+        crate::workspace::WorkspacePathResolver::new(store, view)
             .bindings()?
             .into_iter()
             .map(|binding| binding.channel_h),

@@ -87,13 +87,14 @@ pub(super) fn current_evidence(
         .cloned()
         .collect::<HashSet<_>>();
     let host = state.host().clone();
+    let view = state.view();
     let (is_root, participants, messages, reactions) = state.with_store(|store| -> Result<_> {
-        let is_root = super::root_channel(store, parent)? == parent;
+        let is_root = super::root_channel(store, &view, parent)? == parent;
         if !is_root {
             return Ok((false, Vec::new(), Vec::new(), Vec::new()));
         }
-        let admins = store
-            .list_channel_members(parent)?
+        let admins = view
+            .list_channel_members(parent)
             .into_iter()
             .filter(|member| member.role == "admin")
             .map(|member| member.pubkey)
@@ -108,8 +109,11 @@ pub(super) fn current_evidence(
             {
                 continue;
             }
-            let profile = store.get_profile(&session.pubkey)?;
-            if profile.as_ref().is_some_and(|profile| profile.is_backend) {
+            let profile = view.get_profile(&session.pubkey);
+            if profile
+                .as_ref()
+                .is_some_and(|profile| profile.kind.is_backend())
+            {
                 continue;
             }
             let label = profile
@@ -131,17 +135,17 @@ pub(super) fn current_evidence(
             );
         }
 
-        for status in store.statuses_in_channel(parent)? {
+        for status in view.statuses_in_channel(parent) {
             if participants.contains_key(&status.pubkey)
                 || admins.contains(&status.pubkey)
                 || whitelisted.contains(&status.pubkey)
             {
                 continue;
             }
-            let Some(profile) = store.get_profile(&status.pubkey)? else {
+            let Some(profile) = view.get_profile(&status.pubkey) else {
                 continue;
             };
-            if profile.is_backend || profile.agent_slug.trim().is_empty() {
+            if profile.kind.is_backend() || profile.agent_slug.trim().is_empty() {
                 continue;
             }
             let observed = crate::session_presence::remote(&status).state;
@@ -166,12 +170,12 @@ pub(super) fn current_evidence(
             );
         }
 
-        let messages = store
+        let messages = view
             .recent_chat_messages_for_channel(
                 parent,
                 now.saturating_sub(CONVERSATION_WINDOW_SECS),
                 MESSAGE_SCAN_LIMIT,
-            )?
+            )
             .into_iter()
             .map(|message| ConversationMessage {
                 message_id: message.message_id,
@@ -180,12 +184,12 @@ pub(super) fn current_evidence(
                 substantive: is_substantive_message(&message.body),
             })
             .collect();
-        let reactions = store
+        let reactions = view
             .recent_reactions_for_channel(
                 parent,
                 now.saturating_sub(CONVERSATION_WINDOW_SECS),
                 MESSAGE_SCAN_LIMIT,
-            )?
+            )
             .into_iter()
             .map(|reaction| ConversationReaction {
                 reactor_pubkey: reaction.reactor_pubkey,

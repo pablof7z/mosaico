@@ -19,8 +19,8 @@ struct SearchCursor {
 }
 
 pub(super) fn encode_cursor(
-    query: &crate::state::MessageSearchQuery,
-    position: &crate::state::MessageSearchPosition,
+    query: &crate::message_search::MessageSearchQuery,
+    position: &crate::message_search::MessageSearchPosition,
 ) -> Result<String> {
     let cursor = SearchCursor {
         version: 1,
@@ -38,7 +38,7 @@ pub(super) fn encode_cursor(
     Ok(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cursor)?))
 }
 
-pub(super) fn decode_cursor(encoded: &str) -> Result<crate::state::MessageSearchQuery> {
+pub(super) fn decode_cursor(encoded: &str) -> Result<crate::message_search::MessageSearchQuery> {
     let bytes = URL_SAFE_NO_PAD
         .decode(encoded)
         .context("invalid search cursor encoding")?;
@@ -50,10 +50,10 @@ pub(super) fn decode_cursor(encoded: &str) -> Result<crate::state::MessageSearch
         "search cursor has an empty message id"
     );
     anyhow::ensure!(
-        (1..=crate::state::MESSAGE_SEARCH_MAX_LIMIT).contains(&cursor.limit),
+        (1..=crate::message_search::MESSAGE_SEARCH_MAX_LIMIT).contains(&cursor.limit),
         "search cursor has an invalid limit"
     );
-    Ok(crate::state::MessageSearchQuery {
+    Ok(crate::message_search::MessageSearchQuery {
         channels: cursor.channels,
         from_pubkeys: cursor.from_pubkeys,
         to_pubkeys: cursor.to_pubkeys,
@@ -61,7 +61,7 @@ pub(super) fn decode_cursor(encoded: &str) -> Result<crate::state::MessageSearch
         since: cursor.since,
         until: cursor.until,
         limit: cursor.limit,
-        before: Some(crate::state::MessageSearchPosition {
+        before: Some(crate::message_search::MessageSearchPosition {
             created_at: cursor.created_at,
             message_id: cursor.message_id,
         }),

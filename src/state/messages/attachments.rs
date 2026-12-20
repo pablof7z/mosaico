@@ -17,7 +17,7 @@ impl Store {
         Ok(changed > 0)
     }
 
-    pub(super) fn message_attachment_dir(&self, event_id: &str) -> Result<String> {
+    pub(crate) fn message_attachment_dir(&self, event_id: &str) -> Result<String> {
         Ok(self
             .conn
             .prepare_cached("SELECT directory FROM message_attachments WHERE event_id=?1")?

@@ -159,9 +159,10 @@ async fn publishing_a_chat_seeds_no_local_row() {
         .await
         .expect_err("offline relay cannot confirm acceptance");
 
-    provider.with_store(|store| {
-        assert!(store.recent_chat_messages(0, 10).unwrap().is_empty());
-    });
+    assert!(provider
+        .current_view()
+        .recent_chat_messages(0, 10)
+        .is_empty());
     assert!(error.to_string().contains("configured relay is absent"));
 }
 

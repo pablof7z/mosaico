@@ -59,8 +59,12 @@ impl<'a> CallerAnchor<'a> {
 
 /// The root channel a routing scope belongs under: a top-level channel is its
 /// own work root; sub-channels walk to the top-level channel root.
-pub(in crate::daemon::server) fn work_root_for(s: &Store, scope: &str) -> Result<String> {
-    crate::workspace::WorkspacePathResolver::new(s).root_for_channel(scope)
+pub(in crate::daemon::server) fn work_root_for(
+    s: &Store,
+    view: &crate::fabric::nip29::view::Nip29View,
+    scope: &str,
+) -> Result<String> {
+    crate::workspace::WorkspacePathResolver::new(s, view).root_for_channel(scope)
 }
 
 /// Resolve the caller's session through the single priority order:
@@ -135,15 +139,17 @@ mod tests {
     #[test]
     fn work_root_for_walks_to_top_level_root() {
         let store = Store::open_memory().unwrap();
-        store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-            crate::state::TestGroup::new("root").metadata("root", "", "", 1),
-            crate::state::TestGroup::new("task").metadata("Task", "", "root", 1),
-            crate::state::TestGroup::new("deep").metadata("Deep", "", "task", 1),
+        let view = crate::fabric::nip29::view::Nip29ViewStore::default();
+        view.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+            crate::fabric::nip29::view::TestGroup::new("root").metadata("root", "", "", 1),
+            crate::fabric::nip29::view::TestGroup::new("task").metadata("Task", "", "root", 1),
+            crate::fabric::nip29::view::TestGroup::new("deep").metadata("Deep", "", "task", 1),
         ]));
+        let snap = view.current();
 
-        assert_eq!(work_root_for(&store, "deep").unwrap(), "root");
-        assert_eq!(work_root_for(&store, "root").unwrap(), "root");
-        assert!(work_root_for(&store, "unknown").is_err());
+        assert_eq!(work_root_for(&store, &snap, "deep").unwrap(), "root");
+        assert_eq!(work_root_for(&store, &snap, "root").unwrap(), "root");
+        assert!(work_root_for(&store, &snap, "unknown").is_err());
     }
 
     #[tokio::test]

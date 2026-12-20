@@ -1,6 +1,5 @@
-use crate::state::{
-    Profile, RegisterSession, RelayEvent, Store, TestGroup, TestGroupDelivery, TestRelayDelivery,
-};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RegisterSession, RelayEvent, Store};
 use std::sync::Mutex;
 
 mod advisory;
@@ -13,9 +12,16 @@ mod unscoped;
 const SELF_PK: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_PK: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-fn register(store: &Store, pk: &str, channel: &str, now: u64) -> String {
-    if store.get_channel(channel).unwrap().is_none() {
-        store.install_test_group_delivery(TestGroupDelivery::new([
+fn install_relay(store: &Store, view: &Nip29ViewStore, delivery: TestRelayDelivery) {
+    for event_id in delivery.event_ids() {
+        store.record_event_arrival(event_id).unwrap();
+    }
+    view.install_test_relay_delivery(delivery);
+}
+
+fn register(store: &Store, view: &Nip29ViewStore, pk: &str, channel: &str, now: u64) -> String {
+    if view.current().get_channel(channel).is_none() {
+        view.install_test_group_delivery(TestGroupDelivery::new([
             TestGroup::new(channel).metadata(channel, "", "", now)
         ]));
     }
@@ -33,21 +39,25 @@ fn register(store: &Store, pk: &str, channel: &str, now: u64) -> String {
     pk.to_string()
 }
 
-fn materialize_channel(store: &Store, channel: &str) {
-    store.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new(channel)
+fn materialize_channel(store: &Store, view: &Nip29ViewStore, channel: &str) {
+    view.install_test_group_delivery(TestGroupDelivery::new([TestGroup::new(channel)
         .metadata(channel, "", "", 1)
         .members([SELF_PK.to_string()])]));
-    store.install_test_relay_delivery(TestRelayDelivery::new().profiles([Profile {
-        pubkey: SELF_PK.into(),
-        name: "test-agent".into(),
-        slug: "test-agent".into(),
-        agent_slug: String::new(),
-        host: String::new(),
-        is_backend: false,
-        agents: Vec::new(),
-        workspaces: Vec::new(),
-        updated_at: 1,
-    }]));
+    install_relay(
+        store,
+        view,
+        TestRelayDelivery::new().profiles([Profile {
+            pubkey: SELF_PK.into(),
+            name: "test-agent".into(),
+            slug: "test-agent".into(),
+            agent_slug: String::new(),
+            host: String::new(),
+            kind: crate::domain::ProfileKind::Agent,
+            agents: Vec::new(),
+            workspaces: Vec::new(),
+            updated_at: 1,
+        }]),
+    );
 }
 
 fn chat_event(channel: &str, pubkey: &str, created_at: u64, body: &str) -> RelayEvent {
@@ -90,21 +100,27 @@ fn mention_event(
 #[test]
 fn first_turn_pre_join_history_compact_notice() {
     let m = Mutex::new(Store::open_memory().unwrap());
+    let view = Nip29ViewStore::default();
     let ch = "ch-notice";
     {
         let s = m.lock().unwrap();
-        s.install_test_relay_delivery(TestRelayDelivery::new().events([
-            chat_event(ch, OTHER_PK, 10, "ancient msg 1"),
-            chat_event(ch, OTHER_PK, 20, "ancient msg 2"),
-            chat_event(ch, OTHER_PK, 30, "ancient msg 3"),
-        ]));
+        install_relay(
+            &s,
+            &view,
+            TestRelayDelivery::new().events([
+                chat_event(ch, OTHER_PK, 10, "ancient msg 1"),
+                chat_event(ch, OTHER_PK, 20, "ancient msg 2"),
+                chat_event(ch, OTHER_PK, 30, "ancient msg 3"),
+            ]),
+        );
     }
     let rec = {
         let s = m.lock().unwrap();
-        let id = register(&s, SELF_PK, ch, 100); // session starts at t=100
+        let id = register(&s, &view, SELF_PK, ch, 100); // session starts at t=100
         s.get_session(&id).unwrap().unwrap()
     };
-    let ctx = super::render_turn_start_text_for_test(&m, &rec, "", "", 0).unwrap_or_default();
+    let ctx = super::render_turn_start_text_for_test(&m, &view.current(), &rec, "", "", 0)
+        .unwrap_or_default();
     assert!(
         ctx.contains("3 messages in a prior 1 min activity cluster")
             && ctx.contains("explicit channel read"),
@@ -121,24 +137,30 @@ fn first_turn_pre_join_history_compact_notice() {
 #[test]
 fn first_turn_post_join_chat_shown_as_ambient() {
     let m = Mutex::new(Store::open_memory().unwrap());
+    let view = Nip29ViewStore::default();
     let ch = "ch-postjoin";
     let now = crate::util::now_secs().saturating_sub(100);
     let rec = {
         let s = m.lock().unwrap();
-        materialize_channel(&s, ch);
-        let id = register(&s, SELF_PK, ch, now); // session starts inside the recent window
+        materialize_channel(&s, &view, ch);
+        let id = register(&s, &view, SELF_PK, ch, now); // session starts inside the recent window
         s.get_session(&id).unwrap().unwrap()
     };
     {
         let s = m.lock().unwrap();
-        s.install_test_relay_delivery(TestRelayDelivery::new().events([chat_event(
-            ch,
-            OTHER_PK,
-            now + 10,
-            "post-join-message",
-        )]));
+        install_relay(
+            &s,
+            &view,
+            TestRelayDelivery::new().events([chat_event(
+                ch,
+                OTHER_PK,
+                now + 10,
+                "post-join-message",
+            )]),
+        );
     }
-    let ctx = super::render_turn_start_text_for_test(&m, &rec, "", "", 0).unwrap_or_default();
+    let ctx = super::render_turn_start_text_for_test(&m, &view.current(), &rec, "", "", 0)
+        .unwrap_or_default();
     assert!(
         ctx.contains("post-join-message"),
         "post-join chat should appear in ambient; got:\n{ctx}"
@@ -153,13 +175,14 @@ fn first_turn_post_join_chat_shown_as_ambient() {
 #[test]
 fn first_turn_empty_channel_still_loads_mosaico_skill() {
     let m = Mutex::new(Store::open_memory().unwrap());
+    let view = Nip29ViewStore::default();
     let ch = "ch-empty";
     let rec = {
         let s = m.lock().unwrap();
-        let id = register(&s, SELF_PK, ch, 100);
+        let id = register(&s, &view, SELF_PK, ch, 100);
         s.get_session(&id).unwrap().unwrap()
     };
-    let ctx = super::render_turn_start_text_for_test(&m, &rec, "", "", 0)
+    let ctx = super::render_turn_start_text_for_test(&m, &view.current(), &rec, "", "", 0)
         .expect("first hook must inject the skill reminder");
     assert!(
         ctx.contains("You must load the `mosaico` skill right away, before continuing."),
@@ -176,22 +199,23 @@ fn first_turn_empty_channel_still_loads_mosaico_skill() {
 #[test]
 fn first_turn_self_authored_pre_join_events_count_for_notice() {
     let m = Mutex::new(Store::open_memory().unwrap());
+    let view = Nip29ViewStore::default();
     let ch = "ch-self-pre";
     {
         let s = m.lock().unwrap();
-        s.install_test_relay_delivery(TestRelayDelivery::new().events([chat_event(
-            ch,
-            SELF_PK,
-            5,
-            "self-earlier-message",
-        )]));
+        install_relay(
+            &s,
+            &view,
+            TestRelayDelivery::new().events([chat_event(ch, SELF_PK, 5, "self-earlier-message")]),
+        );
     }
     let rec = {
         let s = m.lock().unwrap();
-        let id = register(&s, SELF_PK, ch, 100);
+        let id = register(&s, &view, SELF_PK, ch, 100);
         s.get_session(&id).unwrap().unwrap()
     };
-    let ctx = super::render_turn_start_text_for_test(&m, &rec, "", "", 0).unwrap_or_default();
+    let ctx = super::render_turn_start_text_for_test(&m, &view.current(), &rec, "", "", 0)
+        .unwrap_or_default();
     assert!(
         ctx.contains("1 message in a prior 1 min activity cluster")
             && ctx.contains("explicit channel read"),
@@ -204,26 +228,26 @@ fn first_turn_self_authored_pre_join_events_count_for_notice() {
 #[test]
 fn second_turn_ambient_gates_on_seen_cursor() {
     let m = Mutex::new(Store::open_memory().unwrap());
+    let view = Nip29ViewStore::default();
     let ch = "ch-cursor";
     let sid = {
         let s = m.lock().unwrap();
-        materialize_channel(&s, ch);
-        register(&s, SELF_PK, ch, 100)
+        materialize_channel(&s, &view, ch);
+        register(&s, &view, SELF_PK, ch, 100)
     };
     // Event before session start — surfaces as pre-join notice on first turn.
     {
         let s = m.lock().unwrap();
-        s.install_test_relay_delivery(TestRelayDelivery::new().events([chat_event(
-            ch,
-            OTHER_PK,
-            50,
-            "pre-join-event",
-        )]));
+        install_relay(
+            &s,
+            &view,
+            TestRelayDelivery::new().events([chat_event(ch, OTHER_PK, 50, "pre-join-event")]),
+        );
     }
     // First turn: consumes pre-join notice.
     {
         let rec = m.lock().unwrap().get_session(&sid).unwrap().unwrap();
-        let _ = super::render_turn_start_text_for_test(&m, &rec, "", "", 0);
+        let _ = super::render_turn_start_text_for_test(&m, &view.current(), &rec, "", "", 0);
     }
     // Manually peg the cursor at t=150 so the second turn only sees t>150.
     let store = m.lock().unwrap();
@@ -235,14 +259,19 @@ fn second_turn_ambient_gates_on_seen_cursor() {
     // Event after the cursor — should appear in the second turn.
     {
         let s = m.lock().unwrap();
-        s.install_test_relay_delivery(TestRelayDelivery::new().events([
-            chat_event(ch, OTHER_PK, 50, "pre-join-event"),
-            chat_event(ch, OTHER_PK, 160, "second-turn-event"),
-        ]));
+        install_relay(
+            &s,
+            &view,
+            TestRelayDelivery::new().events([
+                chat_event(ch, OTHER_PK, 50, "pre-join-event"),
+                chat_event(ch, OTHER_PK, 160, "second-turn-event"),
+            ]),
+        );
     }
     let rec2 = m.lock().unwrap().get_session(&sid).unwrap().unwrap();
     assert_eq!(rec2.seen_cursor, 150, "cursor must be 150 for this test");
-    let ctx2 = super::render_turn_start_text_for_test(&m, &rec2, "", "", 0).unwrap_or_default();
+    let ctx2 = super::render_turn_start_text_for_test(&m, &view.current(), &rec2, "", "", 0)
+        .unwrap_or_default();
     assert!(
         ctx2.contains("second-turn-event"),
         "second turn must show messages since cursor; got:\n{ctx2}"

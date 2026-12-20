@@ -25,7 +25,7 @@ fn pi_launches_publish_transport_and_endpoint_correlation() {
             scratch.path(),
         )
         .unwrap();
-        let prepared = transport_for_kind(kind)
+        let prepared = transport_for_kind(kind, &AcpRegistry::new())
             .prepare_launch(&mut resolved, endpoint.clone())
             .unwrap();
         let env = prepared

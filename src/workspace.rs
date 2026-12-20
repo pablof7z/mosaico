@@ -27,12 +27,13 @@ pub(crate) use path::{
 };
 
 /// Workspace name for a root slug or its public channel reference.
-pub(crate) fn name_for_root(store: &crate::state::Store, root: &str) -> String {
+pub(crate) fn name_for_root(
+    groups: &crate::group_projection::GroupProjection,
+    root: &str,
+) -> String {
     let slug = root.trim_start_matches(crate::channel_ref::CHANNEL_PATH_PREFIX);
-    store
+    groups
         .get_channel(slug)
-        .ok()
-        .flatten()
         .and_then(|channel| channel.human_name().map(str::to_string))
         .unwrap_or_else(|| slug.to_string())
 }

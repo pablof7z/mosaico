@@ -99,6 +99,50 @@ pub(crate) fn merge_rpc_params(mut base: Value, extra: Value) -> Value {
     base
 }
 
+/// Out-of-process UDS daemon transport shared by CLI commands and MCP tools.
+pub(crate) struct CliRpcTransport {
+    identity: Value,
+}
+
+impl CliRpcTransport {
+    pub(crate) fn current_process() -> Self {
+        Self {
+            identity: super::caller_identity(),
+        }
+    }
+
+    pub(crate) fn with_identity(identity: Value) -> Self {
+        Self { identity }
+    }
+}
+
+impl crate::client_ops::RpcTransport for CliRpcTransport {
+    async fn call(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+        let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
+        client
+            .call(method, merge_rpc_params(self.identity.clone(), params))
+            .await
+    }
+
+    async fn call_query(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+        let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
+        client.call(method, params).await
+    }
+
+    async fn read_snapshot(&self, params: Value) -> anyhow::Result<Vec<Value>> {
+        let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
+        let mut rows = Vec::new();
+        client
+            .stream(
+                "channel_read",
+                merge_rpc_params(self.identity.clone(), params),
+                |item| rows.push(item),
+            )
+            .await?;
+        Ok(rows)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

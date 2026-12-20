@@ -183,21 +183,22 @@ async fn resume_target(
         );
         return false;
     };
-    let work_root = match state.with_store(|store| work_root_for(store, &op.child_h)) {
+    let view = state.view();
+    let work_root = match state.with_store(|store| work_root_for(store, &view, &op.child_h)) {
         Ok(root) => root,
         Err(error) => {
             tracing::error!(child = %op.child_h, %error, "orchestration resume workspace lookup failed");
             return false;
         }
     };
-    match crate::session_host::resume_agent_in_channel(
+    match crate::daemon::server::session_ops::resume_agent_in_channel(
         state,
         &rec,
         &work_root,
         &op.child_h,
         &resume_id,
-        crate::session_host::ResumeRequest::without_args(
-            crate::session_host::LaunchIntent::Managed,
+        crate::daemon::server::session_ops::ResumeRequest::without_args(
+            crate::daemon::server::session_ops::LaunchIntent::Managed,
         ),
     )
     .await
@@ -231,14 +232,15 @@ async fn spawn_target(
     target: &crate::fabric::nip29::orchestration::AddTarget,
 ) -> ClaimOutcome {
     let slug = &target.slug;
-    let work_root = match state.with_store(|s| work_root_for(s, &op.child_h)) {
+    let view = state.view();
+    let work_root = match state.with_store(|s| work_root_for(s, &view, &op.child_h)) {
         Ok(root) => root,
         Err(error) => {
             tracing::error!(child = %op.child_h, %error, "orchestration spawn workspace lookup failed");
             return ClaimOutcome::Retry("orchestration workspace lookup failed");
         }
     };
-    match crate::session_host::spawn_ephemeral_agent(
+    match crate::daemon::server::session_ops::spawn_ephemeral_agent(
         state,
         slug,
         &work_root,
@@ -253,7 +255,7 @@ async fn spawn_target(
         }
         Err(e) => {
             tracing::error!(slug = %slug, child = %op.child_h, error = %e, "orchestration: agent spawn failed");
-            if crate::session_host::UnknownAgent::is_cause_of(&e) {
+            if crate::daemon::server::session_ops::UnknownAgent::is_cause_of(&e) {
                 ClaimOutcome::Failed("unknown agent slug")
             } else {
                 ClaimOutcome::Retry("agent spawn failed")

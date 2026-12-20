@@ -12,7 +12,7 @@ pub(in crate::daemon::server) async fn rpc_pty_launch_existing(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: ExistingLaunchParams =
-        serde_json::from_value(params.clone()).context("parsing pty_launch_existing params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_launch_existing params")?;
     let Some(rec) = state
         .with_store(|store| super::super::resolution::resolve_public_session(store, &p.session))?
     else {
@@ -44,12 +44,12 @@ pub(in crate::daemon::server) async fn rpc_pty_launch_existing(
             "handle": handle,
         }));
     };
-    let pty_id = crate::session_host::resume_agent(
+    let pty_id = crate::daemon::server::session_ops::resume_agent(
         state,
         &rec,
         &resume_id,
-        crate::session_host::ResumeRequest::with_args(
-            crate::session_host::LaunchIntent::Interactive,
+        crate::daemon::server::session_ops::ResumeRequest::with_args(
+            crate::daemon::server::session_ops::LaunchIntent::Interactive,
             &p.extra_args,
         ),
     )

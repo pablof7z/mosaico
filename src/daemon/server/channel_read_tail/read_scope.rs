@@ -1,4 +1,5 @@
-use crate::state::{Message, Store};
+use crate::fabric::nip29::view::Nip29View;
+use crate::state::Message;
 
 #[derive(Clone, Debug)]
 pub(in crate::daemon::server) struct ChatCursor {
@@ -24,15 +25,15 @@ impl ChatCursor {
     }
 }
 
-pub(in crate::daemon::server) fn channel_read_scopes_for_store(
-    store: &Store,
+pub(in crate::daemon::server) fn channel_read_scopes_for_view(
+    view: &Nip29View,
     scope: &str,
 ) -> Vec<String> {
     let mut scopes = vec![scope.to_string()];
-    if store.is_root_channel(scope).unwrap_or(false) {
+    if view.groups().is_root_channel(scope).unwrap_or(false) {
         use std::collections::BTreeMap;
         let mut by_parent: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for channel in store.list_channels().unwrap_or_default() {
+        for channel in view.list_channels() {
             by_parent
                 .entry(channel.parent)
                 .or_default()

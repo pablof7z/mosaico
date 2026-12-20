@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::fabric::nip29::view::Nip29View;
 use crate::state::{ChannelMember, Store};
 
 /// Count-relevant identity facts after all store-specific evidence has been
@@ -42,8 +43,8 @@ pub(crate) struct MemberFactIndex {
 }
 
 impl MemberFactIndex {
-    pub(crate) fn capture(store: &Store, local_backend: &str) -> Result<Self> {
-        let statuses = store.list_status_sessions(None, None)?;
+    pub(crate) fn capture(store: &Store, view: &Nip29View, local_backend: &str) -> Result<Self> {
+        let statuses = view.list_status_sessions(None, None);
         let mut named = store
             .list_named_session_pubkeys()?
             .into_iter()
@@ -61,8 +62,8 @@ impl MemberFactIndex {
                 .or_default()
                 .insert(status.pubkey.clone());
         }
-        let mut backend = store
-            .list_backend_profiles()?
+        let mut backend = view
+            .list_backend_profiles()
             .into_iter()
             .map(|profile| profile.pubkey)
             .collect::<BTreeSet<_>>();
@@ -76,12 +77,14 @@ impl MemberFactIndex {
         })
     }
 
-    pub(crate) fn normalize(&self, store: &Store, member: &ChannelMember) -> Result<MemberFacts> {
-        let profile = store.get_profile(&member.pubkey)?;
-        Ok(MemberFacts {
+    pub(crate) fn normalize(&self, view: &Nip29View, member: &ChannelMember) -> MemberFacts {
+        let profile = view.get_profile(&member.pubkey);
+        MemberFacts {
             is_admin: member.role == "admin",
             is_backend: self.backend.contains(&member.pubkey)
-                || profile.as_ref().is_some_and(|profile| profile.is_backend),
+                || profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.kind.is_backend()),
             has_profile: profile.is_some(),
             is_named_agent: self.named.contains(&member.pubkey)
                 || profile
@@ -91,7 +94,7 @@ impl MemberFactIndex {
                 .heartbeats
                 .get(&member.channel_h)
                 .is_some_and(|pubkeys| pubkeys.contains(&member.pubkey)),
-        })
+        }
     }
 }
 

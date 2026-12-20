@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use crate::fabric::nip29::view::Nip29View;
+
 pub(super) fn canonical_segments(root: &str, reference: &str) -> Option<Vec<String>> {
     let reference = reference.trim();
     if reference.is_empty()
@@ -57,9 +59,10 @@ pub(super) fn absolute_path_segments(reference: &str) -> Option<Vec<String>> {
 /// A copy-pasteable canonical channel path for diagnostics and ambiguity reruns.
 pub(in crate::daemon::server) fn channel_reference_for(
     store: &crate::state::Store,
+    view: &Nip29View,
     channel_h: &str,
 ) -> anyhow::Result<String> {
-    let root = super::root_channel(store, channel_h).map_err(|error| {
+    let root = super::root_channel(store, view, channel_h).map_err(|error| {
         tracing::debug!(
             channel = %channel_h,
             error = %format!("{error:#}"),
@@ -68,13 +71,13 @@ pub(in crate::daemon::server) fn channel_reference_for(
         anyhow::anyhow!("channel has no complete agent-facing path")
     })?;
     if root == channel_h {
-        let reference = crate::channel_ref::full_channel_ref(store, channel_h);
+        let reference = crate::channel_ref::full_channel_ref(view, channel_h);
         if reference.is_empty() {
             anyhow::bail!("channel has no complete agent-facing path");
         }
         return Ok(reference);
     }
-    let paths = subtree_paths(store, &root);
+    let paths = subtree_paths(view, &root);
     let Some((_, segments)) = paths.iter().find(|(id, _)| id == channel_h) else {
         anyhow::bail!("channel has no complete agent-facing path");
     };
@@ -90,8 +93,8 @@ pub(super) fn canonical_channel_reference(root: &str, segs: &[String]) -> String
 /// the channel. Unnamed nodes (per [`Channel::human_name`] — e.g. session rooms
 /// whose name defaulted to their opaque id) are not path-referenceable, so they
 /// and their subtrees are skipped.
-pub(super) fn subtree_paths(store: &crate::state::Store, root: &str) -> Vec<(String, Vec<String>)> {
-    let channels = store.list_channels().unwrap_or_default();
+pub(super) fn subtree_paths(view: &Nip29View, root: &str) -> Vec<(String, Vec<String>)> {
+    let channels = view.list_channels();
     let mut by_parent: BTreeMap<String, Vec<crate::state::Channel>> = BTreeMap::new();
     for c in channels {
         by_parent.entry(c.parent.clone()).or_default().push(c);

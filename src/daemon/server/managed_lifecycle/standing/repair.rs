@@ -204,7 +204,7 @@ async fn repair_one(state: &Arc<DaemonState>, session: &Session, channel: &str) 
         );
         return true;
     }
-    let relay_parent = state.with_store(|store| store.channel_parent(channel).ok().flatten());
+    let relay_parent = state.view().channel_parent(channel);
     let parent = crate::fabric::nip29::readiness::effective_parent_hint(
         relay_parent,
         (!session.readiness_parent.is_empty()).then_some(session.readiness_parent.as_str()),
@@ -216,7 +216,7 @@ async fn repair_one(state: &Arc<DaemonState>, session: &Session, channel: &str) 
             state.provider().ensure_channel_ready(
                 crate::fabric::nip29::readiness::ChannelCtx {
                     channel,
-                    expect_member: &session.pubkey,
+                    expect_member: Some(&session.pubkey),
                     parent_hint: parent.as_deref(),
                     name: None,
                 },

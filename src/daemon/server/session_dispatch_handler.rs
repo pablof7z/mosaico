@@ -87,25 +87,18 @@ fn admission(
     op: &SessionDispatchOp,
 ) -> Option<ClaimOutcome> {
     let signer = event.pubkey.to_hex();
-    match state.with_store(|s| s.is_channel_member(&op.route_channel, &signer)) {
-        Ok(true) => None,
-        Ok(false) => {
-            tracing::debug!(
-                event_id = %&event.id.to_hex()[..8],
-                signer = %crate::util::pubkey_short(&signer),
-                channel = %op.route_channel,
-                "session dispatch signer is not (yet) a route-channel member"
-            );
-            Some(ClaimOutcome::Retry(
-                "signer is not (yet) a route-channel member",
-            ))
-        }
-        Err(error) => {
-            tracing::debug!(event_id = %&event.id.to_hex()[..8], error = %format!("{error:#}"), "route-channel membership lookup failed");
-            Some(ClaimOutcome::Retry(
-                "route-channel membership could not be verified",
-            ))
-        }
+    if state.view().is_channel_member(&op.route_channel, &signer) {
+        None
+    } else {
+        tracing::debug!(
+            event_id = %&event.id.to_hex()[..8],
+            signer = %crate::util::pubkey_short(&signer),
+            channel = %op.route_channel,
+            "session dispatch signer is not (yet) a route-channel member"
+        );
+        Some(ClaimOutcome::Retry(
+            "signer is not (yet) a route-channel member",
+        ))
     }
 }
 
@@ -115,7 +108,7 @@ async fn spawn_dispatched(
     op: &SessionDispatchOp,
 ) -> ClaimOutcome {
     let slug = &op.target.slug;
-    match crate::session_host::spawn_dispatched_ephemeral_agent(
+    match crate::daemon::server::session_ops::spawn_dispatched_ephemeral_agent(
         state,
         slug,
         &op.target.workspace,
@@ -136,7 +129,7 @@ async fn spawn_dispatched(
         }
         Err(e) => {
             tracing::error!(slug = %slug, workspace = %op.target.workspace, error = %e, "session dispatch: spawn failed");
-            if crate::session_host::UnknownAgent::is_cause_of(&e) {
+            if crate::daemon::server::session_ops::UnknownAgent::is_cause_of(&e) {
                 ClaimOutcome::Failed("unknown agent slug")
             } else {
                 ClaimOutcome::Retry("agent spawn failed")

@@ -152,6 +152,7 @@ fn build_coverage_snapshot(state: &Arc<DaemonState>) -> Result<CoverageSnapshot>
     let mut group_state_channels = BTreeSet::new();
     let backend_pubkey = state.backend_pubkey();
 
+    let view = state.view();
     let archived = state.with_store(|s| -> Result<BTreeSet<String>> {
         let local_pubkeys = s
             .list_local_session_pubkeys()
@@ -163,23 +164,14 @@ fn build_coverage_snapshot(state: &Arc<DaemonState>) -> Result<CoverageSnapshot>
         // plus channels this backend manages as admin; admins are members.
         let mut owners: BTreeSet<String> = local_pubkeys.into_iter().collect();
         owners.insert(backend_pubkey.clone());
-        daemon_channels.extend(s.list_channels_involving(&owners));
-        for channel in s
-            .list_channels()
-            .context("listing channels for subscription coverage")?
-        {
+        daemon_channels.extend(view.groups().channels_involving(&owners));
+        for channel in view.list_channels() {
             if channel.is_archived() {
                 continue;
             }
             group_state_channels.insert(channel.channel_h.clone());
             profile_pubkeys.extend(
-                s.list_channel_members(&channel.channel_h)
-                    .with_context(|| {
-                        format!(
-                            "listing channel members of {} for subscription coverage",
-                            channel.channel_h
-                        )
-                    })?
+                view.list_channel_members(&channel.channel_h)
                     .into_iter()
                     .map(|member| member.pubkey),
             );
@@ -209,9 +201,7 @@ fn build_coverage_snapshot(state: &Arc<DaemonState>) -> Result<CoverageSnapshot>
         }
         let mut archived = BTreeSet::new();
         for channel in candidates {
-            if s.is_archived_channel(&channel).with_context(|| {
-                format!("checking archived status of {channel} for subscription coverage")
-            })? {
+            if view.is_archived_channel(&channel) {
                 archived.insert(channel);
             }
         }

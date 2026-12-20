@@ -29,8 +29,9 @@ pub(super) async fn retire_conflicting_pid_runtime(
     if !old.is_running() || old.agent_slug != agent_slug {
         return Ok(());
     }
+    let view = state.view();
     let old_work_root = state.with_store(|store| {
-        crate::workspace::WorkspacePathResolver::new(store).root_for_session(&old)
+        crate::workspace::WorkspacePathResolver::new(store, &view).root_for_session(&old)
     })?;
     if old_work_root != new_work_root {
         return Ok(());

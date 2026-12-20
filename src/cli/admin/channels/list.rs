@@ -16,16 +16,12 @@ pub(super) async fn run(workspace: Option<String>, all: bool, recursive: bool) -
         );
     }
 
-    let projection = daemon_call_async(
-        "channel_list",
-        crate::cli::rpc_params(serde_json::json!({
-            "workspace": workspace,
-            "all": all,
-            "recursive": recursive,
-        })),
-    )
-    .await?;
-    print!("{}", render_projection(&projection));
+    let cmd = crate::client_ops::ChannelListCommand::new(workspace, all, recursive)?;
+    let transport = crate::cli::context::CliRpcTransport::current_process();
+    print!(
+        "{}",
+        crate::client_ops::channel_list_text(&transport, cmd).await?
+    );
     Ok(())
 }
 
@@ -40,6 +36,7 @@ fn stdin_stdout_tty() -> bool {
     std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
+#[cfg(test)]
 fn render_projection(projection: &serde_json::Value) -> String {
     crate::channel_render::format_channel_list(projection)
 }

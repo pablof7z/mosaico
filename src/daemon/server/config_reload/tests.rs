@@ -135,20 +135,20 @@ async fn managed_child_inherits_the_parents_desired_generation_without_roster_po
     let removed = Keys::generate().public_key().to_hex();
     let state = DaemonState::new_for_test_with_whitelisted(vec![configured.clone()]).await;
     let management = state.provider().management_pubkey();
+    state.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("root")
+            .metadata("Root", "", "", 1)
+            .admins(vec![
+                management.clone(),
+                configured.clone(),
+                removed.clone(),
+            ]),
+        crate::fabric::nip29::view::TestGroup::new("child")
+            .metadata("Child", "", "root", 2)
+            .admins(vec![management.clone(), configured.clone(), removed]),
+    ]));
     state
         .with_store(|store| {
-            store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-                crate::state::TestGroup::new("root")
-                    .metadata("Root", "", "", 1)
-                    .admins(vec![
-                        management.clone(),
-                        configured.clone(),
-                        removed.clone(),
-                    ]),
-                crate::state::TestGroup::new("child")
-                    .metadata("Child", "", "root", 2)
-                    .admins(vec![management.clone(), configured.clone(), removed]),
-            ]));
             store.upsert_workspace("root", "/tmp/root", 1)?;
             store.reserve_channel_resolution_intent("root", "child", "child", 2)?;
             Ok::<_, anyhow::Error>(())
@@ -177,14 +177,14 @@ async fn managed_child_inherits_the_parents_desired_generation_without_roster_po
 async fn managed_child_of_an_external_group_inherits_the_observed_parent_admins() {
     let inherited = Keys::generate().public_key().to_hex();
     let state = DaemonState::new_for_test().await;
+    state.install_test_group_delivery(crate::fabric::nip29::view::TestGroupDelivery::new([
+        crate::fabric::nip29::view::TestGroup::new("external")
+            .metadata("External", "", "", 1)
+            .admins(vec![inherited.clone()]),
+        crate::fabric::nip29::view::TestGroup::new("child").metadata("Child", "", "external", 2),
+    ]));
     state
         .with_store(|store| {
-            store.install_test_group_delivery(crate::state::TestGroupDelivery::new([
-                crate::state::TestGroup::new("external")
-                    .metadata("External", "", "", 1)
-                    .admins(vec![inherited.clone()]),
-                crate::state::TestGroup::new("child").metadata("Child", "", "external", 2),
-            ]));
             store.reserve_channel_resolution_intent("external", "child", "child", 2)?;
             Ok::<_, anyhow::Error>(())
         })

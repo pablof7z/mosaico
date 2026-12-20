@@ -18,7 +18,7 @@ pub(in crate::daemon::server) async fn rpc_pty_supervisor_exit(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: PtySupervisorExitParams =
-        serde_json::from_value(params.clone()).context("parsing pty_supervisor_exit params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_supervisor_exit params")?;
     if p.child_success == Some(true) {
         tracing::info!(
             pty_id = %p.pty_id,

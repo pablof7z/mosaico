@@ -129,3 +129,86 @@ fn conditional_kill_is_fenced_by_client_count_and_epoch() {
     assert!(matches!(current, ConditionalKillOutcome::Killed { .. }));
     assert_eq!(kills.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn close_and_drain_flushes_final_output_before_returning() {
+    let clients = clients();
+    let mut peer = attach(&clients);
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+
+    fanout(&clients, b"final failure footer\n");
+    let captured = snapshot(&clients);
+    assert_eq!(captured.attached_clients, 1);
+
+    close_and_drain(&clients, Duration::from_secs(1));
+
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).unwrap();
+    assert_eq!(received, b"final failure footer\n");
+}
+
+#[test]
+fn stalled_client_does_not_block_healthy_client_fanout() {
+    let clients = clients();
+    let _stalled = attach(&clients);
+    let mut healthy = attach(&clients);
+    healthy
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+
+    // Drain the healthy client concurrently and track its progress so we pace
+    // to the healthy reader deterministically without flaky sleeps.
+    let healthy_bytes = Arc::new(AtomicUsize::new(0));
+    let healthy_bytes_reader = healthy_bytes.clone();
+    let healthy_reader = std::thread::spawn(move || {
+        let mut received = Vec::new();
+        let mut buf = [0_u8; 32 * 1024];
+        loop {
+            match healthy.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    received.extend_from_slice(&buf[..n]);
+                    healthy_bytes_reader.fetch_add(n, Ordering::Release);
+                }
+                Err(err) => panic!("healthy reader failed: {err}"),
+            }
+        }
+        received
+    });
+
+    // Push past the stalled peer's kernel buffer + 4 MiB queue limit while
+    // keeping the healthy reader comfortably within its buffer.
+    let chunk = vec![b'x'; 64 * 1024];
+    let mut sent = 0usize;
+    let start = Instant::now();
+    while snapshot(&clients).attached_clients > 1 {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "stalled client was not evicted in time"
+        );
+        fanout(&clients, &chunk);
+        sent += chunk.len();
+        // Wait until healthy has drained within 1 MiB of sent so it is never
+        // evicted regardless of CPU scheduling load.
+        let pace_deadline = Instant::now() + Duration::from_secs(2);
+        while sent.saturating_sub(healthy_bytes.load(Ordering::Acquire)) > 1024 * 1024 {
+            assert!(Instant::now() < pace_deadline, "healthy reader stalled");
+            std::thread::yield_now();
+        }
+    }
+    assert_eq!(snapshot(&clients).attached_clients, 1);
+
+    fanout(&clients, b"SENTINEL");
+    let drain_start = Instant::now();
+    close_and_drain(&clients, Duration::from_secs(2));
+    assert!(
+        drain_start.elapsed() < Duration::from_millis(500),
+        "evicted stalled client's writer thread should unblock promptly on shutdown"
+    );
+
+    let received = healthy_reader.join().unwrap();
+    assert!(
+        received.ends_with(b"SENTINEL"),
+        "healthy client should still receive final sentinel"
+    );
+}

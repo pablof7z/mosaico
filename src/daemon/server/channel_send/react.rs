@@ -18,7 +18,7 @@ pub(in crate::daemon::server) async fn rpc_channel_react(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: ChannelReactParams =
-        serde_json::from_value(params.clone()).context("parsing channel_react params")?;
+        serde::Deserialize::deserialize(params).context("parsing channel_react params")?;
     if p.id.trim().is_empty() {
         bail!("react id must not be empty");
     }
@@ -26,7 +26,8 @@ pub(in crate::daemon::server) async fn rpc_channel_react(
 
     let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
     let original = state
-        .with_store(|s| s.get_message_by_prefix(p.id.trim()))
+        .view()
+        .get_message_by_prefix(p.id.trim())
         .with_context(|| format!("resolving react id {:?}", p.id.trim()))?
         .with_context(|| format!("message not found for react id {:?}", p.id.trim()))?;
     super::super::mcp_actor::ensure_membership_if_actor(state, &rec, &original.channel_h).await?;
@@ -50,8 +51,10 @@ pub(in crate::daemon::server) async fn rpc_channel_react(
         .publish_reaction_checked(&reaction, &keys)
         .await?;
     state.record_coordination_action(&rec);
-    let channel_ref = state
-        .with_store(|store| channel_resolve::channel_reference_for(store, &original.channel_h))?;
+    let view = state.view();
+    let channel_ref = state.with_store(|store| {
+        channel_resolve::channel_reference_for(store, &view, &original.channel_h)
+    })?;
 
     Ok(serde_json::json!({
         "id": crate::util::short_id(&event_id),

@@ -20,7 +20,7 @@ pub fn spawn_pruner(state: Arc<DaemonState>) {
             tick_count = tick_count.wrapping_add(1);
             let now = now_secs();
 
-            state.provider().readiness.prune_expired();
+            state.provider().prune_expired_readiness();
             state.runtime.prune_expired(now);
             state
                 .reconcilers
@@ -58,7 +58,6 @@ pub fn spawn_pruner(state: Arc<DaemonState>) {
                     completed_event_claims = report.completed_event_claims,
                     native_turn_attempts = report.native_turn_attempts,
                     channel_readiness_attempts = report.channel_readiness_attempts,
-                    event_arrivals = report.event_arrivals,
                     "pruned retained state"
                 ),
                 Ok(Ok(_)) => {}

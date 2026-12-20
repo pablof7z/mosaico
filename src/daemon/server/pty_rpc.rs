@@ -44,7 +44,7 @@ pub(super) fn rpc_pty_attach(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: PtyAttachParams =
-        serde_json::from_value(params.clone()).context("parsing pty_attach params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_attach params")?;
     let rec = state
         .with_store(|store| super::resolution::resolve_public_session(store, &p.session))?
         .with_context(|| "PTY attach requires an npub, hex pubkey, or current handle")?;
@@ -85,7 +85,7 @@ pub(super) async fn rpc_pty_resume(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: PtyResumeParams =
-        serde_json::from_value(params.clone()).context("parsing pty_resume params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_resume params")?;
 
     let selector = p.session.trim().trim_start_matches('@');
     let pubkey = crate::idref::normalize_pubkey(selector)
@@ -120,12 +120,12 @@ pub(super) async fn rpc_pty_resume(
         }
     };
 
-    match crate::session_host::resume_agent(
+    match crate::daemon::server::session_ops::resume_agent(
         state,
         &rec,
         &resume_id,
-        crate::session_host::ResumeRequest::without_args(
-            crate::session_host::LaunchIntent::Interactive,
+        crate::daemon::server::session_ops::ResumeRequest::without_args(
+            crate::daemon::server::session_ops::LaunchIntent::Interactive,
         ),
     )
     .await
@@ -159,17 +159,19 @@ pub(super) async fn rpc_pty_resumable(state: &Arc<DaemonState>) -> Result<serde_
         if live_pty {
             continue;
         }
-        let (work_root, channels) = state.with_store(|store| {
-            let work_root = crate::channel_ref::full_channel_ref(store, &rec.work_root);
-            let channels = store
-                .list_session_routes(&rec.pubkey)?
-                .into_iter()
-                .filter_map(|(channel, _)| {
-                    let path = crate::channel_ref::full_channel_ref(store, &channel);
-                    (!path.is_empty()).then_some(path)
-                })
-                .collect::<Vec<_>>();
-            Ok::<_, anyhow::Error>((work_root, channels))
+        let view = state.view();
+        let work_root = crate::channel_ref::full_channel_ref(&view, &rec.work_root);
+        let channels = state.with_store(|store| {
+            Ok::<_, anyhow::Error>(
+                store
+                    .list_session_routes(&rec.pubkey)?
+                    .into_iter()
+                    .filter_map(|(channel, _)| {
+                        let path = crate::channel_ref::full_channel_ref(&view, &channel);
+                        (!path.is_empty()).then_some(path)
+                    })
+                    .collect::<Vec<_>>(),
+            )
         })?;
         let pubkey = rec.pubkey.clone();
         let npub = crate::idref::npub(&pubkey).unwrap_or_default();

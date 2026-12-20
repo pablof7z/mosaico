@@ -44,6 +44,7 @@ mod rpc;
 pub(crate) mod session_delivery;
 mod session_dispatch;
 mod session_dispatch_handler;
+pub(crate) mod session_ops;
 mod session_records;
 mod state;
 use background::spawn_pruner;
@@ -129,18 +130,31 @@ impl DaemonState {
             detail,
         ));
     }
-    pub(crate) fn drive_delivery_scan(
+    pub(crate) fn last_message_injection(&self, pubkey: &str) -> Option<u64> {
+        self.runtime.last_message_injection(pubkey)
+    }
+    pub(crate) fn record_message_injection(&self, pubkey: &str, at: u64) {
+        self.runtime.record_message_injection(pubkey, at);
+    }
+    pub(crate) fn prune_message_injection_debounce(
         &self,
-        _trigger: &str,
-        fact: crate::reconcile::DeliveryScanFact,
-    ) -> Result<Vec<crate::reconcile::DeliveryEffect>> {
-        crate::delivery_seam::drive(fact)
+        active_pubkeys: &std::collections::HashSet<String>,
+        now: u64,
+        scan_started_at: u64,
+        window_secs: u64,
+    ) {
+        self.runtime.prune_message_injection_debounce(
+            active_pubkeys,
+            now,
+            scan_started_at,
+            window_secs,
+        );
     }
     pub(crate) fn fabric_provider(&self) -> Arc<Nip29Provider> {
         self.provider()
     }
-    pub(crate) fn store_arc(&self) -> Arc<Mutex<Store>> {
-        self.store.clone()
+    pub(crate) fn rpc_registry(&self) -> &crate::session_host::transport::AcpRegistry {
+        &self.runtime.rpc_registry
     }
     fn hosted_pubkeys(&self) -> Vec<String> {
         self.runtime
@@ -214,7 +228,7 @@ use channels_rpc::{
 use diagnostics::{log_nip29_role_decision, rpc_local_backend};
 use engine_lifecycle::{cancel_session, engine_params_for, reconcile_sessions, spawn_session};
 pub use lifecycle::run;
-use lifecycle::{write_json, ClientGuard, InitProgress};
+use lifecycle::{write_json, InitProgress};
 use my_session::{rpc_my_session, rpc_my_session_status};
 use profile_retirement::retire_reclaimed_profile;
 use profile_rpc::{resolve_backend_pubkey, resolve_channel_member_pubkey_hex, resolve_pubkey_hex};

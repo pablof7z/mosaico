@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 
+use crate::domain::read_model::{Channel, ChannelMember};
 use crate::group_snapshot::GroupSnapshot;
-use crate::state::{Channel, ChannelMember};
 
 const MAX_CHANNEL_PARENT_DEPTH: usize = 16;
 
 /// Groups keyed by id, so per-channel reads are lookups.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct GroupProjection {
     groups: BTreeMap<String, ProjectedGroup>,
 }
@@ -54,9 +54,13 @@ impl GroupProjection {
             .map(|channel| channel.channel_h.clone())
     }
 
-    pub(crate) fn channel_parent(&self, channel_h: &str) -> Option<String> {
-        self.channel(channel_h)
-            .map(|channel| channel.parent.clone())
+    pub(crate) fn channel_parent(&self, channel_h: &str) -> crate::domain::ObservedParent {
+        match self.channel(channel_h) {
+            None => crate::domain::ObservedParent::Unknown,
+            Some(channel) => {
+                crate::domain::ObservedParent::from_parent_field(channel.parent.clone())
+            }
+        }
     }
 
     pub(crate) fn root_channel_of(&self, channel_h: &str) -> Result<Option<String>> {
@@ -69,13 +73,11 @@ impl GroupProjection {
             if !seen.insert(current.clone()) {
                 anyhow::bail!("channel parent cycle detected at {current}");
             }
-            let Some(parent) = self.channel_parent(&current) else {
-                return Ok(None);
-            };
-            if parent.is_empty() {
-                return Ok(Some(current));
+            match self.channel_parent(&current) {
+                crate::domain::ObservedParent::Unknown => return Ok(None),
+                crate::domain::ObservedParent::Root => return Ok(Some(current)),
+                crate::domain::ObservedParent::Child(parent) => current = parent,
             }
-            current = parent;
         }
         anyhow::bail!(
             "channel parent chain exceeds {MAX_CHANNEL_PARENT_DEPTH} links at {channel_h}"
@@ -86,12 +88,6 @@ impl GroupProjection {
         Ok(self
             .root_channel_of(channel_h)?
             .is_some_and(|root| root == channel_h))
-    }
-
-    pub(crate) fn is_subchannel(&self, channel_h: &str) -> Result<bool> {
-        Ok(self
-            .root_channel_of(channel_h)?
-            .is_some_and(|root| root != channel_h))
     }
 
     pub(crate) fn list_root_channels(&self) -> Vec<Channel> {
@@ -171,10 +167,6 @@ impl GroupProjection {
             })
             .map(|group| group.id.clone())
             .collect()
-    }
-
-    pub(crate) fn count_channel_members(&self, channel_h: &str) -> u64 {
-        self.list_channel_members(channel_h).len() as u64
     }
 
     pub(crate) fn group_state_available(&self, channel_h: &str) -> bool {

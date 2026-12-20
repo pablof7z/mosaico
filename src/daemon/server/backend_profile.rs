@@ -126,31 +126,34 @@ async fn publish_latest_profile(
 /// A locally bound workspace whose group has not been provisioned yet is
 /// absent by the same rule: a product-local reservation is not an admin grant.
 pub(in crate::daemon::server) fn managed_roots(
-    store: &crate::state::Store,
+    view: &crate::fabric::nip29::view::Nip29View,
     management_pubkey: &str,
-) -> Result<Vec<String>> {
+) -> Vec<String> {
     if management_pubkey.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let mut roots = Vec::new();
-    for channel_h in store.list_channels_where_admin(management_pubkey)? {
-        let Some(channel) = store.get_channel(&channel_h)? else {
+    let groups = view.groups();
+    for channel_h in groups.list_channels_where_admin(management_pubkey) {
+        let Some(channel) = groups.get_channel(&channel_h) else {
             continue;
         };
         if channel.parent.is_empty() && !channel.is_archived() {
             roots.push(channel_h);
         }
     }
-    Ok(roots)
+    roots
 }
 
 pub(in crate::daemon::server) fn backend_profile_snapshot(
     state: &Arc<DaemonState>,
 ) -> Result<BackendProfileSnapshot> {
     let management_pubkey = state.backend_pubkey();
-    let workspaces = state.with_store(|store| managed_roots(store, &management_pubkey))?;
-    let bindings =
-        state.with_store(|store| crate::workspace::WorkspacePathResolver::new(store).bindings())?;
+    let view = state.view();
+    let workspaces = managed_roots(&view, &management_pubkey);
+    let bindings = state.with_store(|store| {
+        crate::workspace::WorkspacePathResolver::new(store, &view).bindings()
+    })?;
     let catalog = state.agent_catalog();
     let installed_harnesses = state.installed_harnesses();
     let config = state.config();

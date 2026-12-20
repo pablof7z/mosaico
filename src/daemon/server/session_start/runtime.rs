@@ -89,8 +89,9 @@ pub(super) fn bind_workspace(
     let Some(root_path) = crate::workspace::root_path_for(cwd)? else {
         return Ok(());
     };
+    let view = state.view();
     state.with_store(|store| {
-        crate::workspace::WorkspacePathResolver::new(store).bind_root_path(
+        crate::workspace::WorkspacePathResolver::new(store, &view).bind_root_path(
             work_root,
             &root_path,
             now_secs(),

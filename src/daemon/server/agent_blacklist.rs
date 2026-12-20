@@ -17,7 +17,7 @@ pub(super) async fn rpc_agent_blacklist(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: AgentBlacklistParams =
-        serde_json::from_value(params.clone()).context("agent_blacklist params")?;
+        serde::Deserialize::deserialize(params).context("agent_blacklist params")?;
     let _serial = state.config_reload.lock().await;
     let path = crate::config::config_path();
     let (blacklisted, added) = crate::config::add_blacklisted_agents(&path, &params.slugs)?;

@@ -22,6 +22,7 @@ pub(super) struct TaggedRecipient {
 /// Runtime locators and prefixes are never accepted as chat targets.
 pub(in crate::daemon::server) fn resolve_recipient(
     store: &Store,
+    view: &crate::fabric::nip29::view::Nip29View,
     my_channel: &str,
     local_host: &str,
     target: &str,
@@ -30,7 +31,7 @@ pub(in crate::daemon::server) fn resolve_recipient(
 
     match parse_ref(target) {
         Ref::Agent { slug, host } => {
-            let pk = store.resolve_agent_pubkey(&slug, &host)?.with_context(|| {
+            let pk = view.resolve_agent_pubkey(&slug, &host).with_context(|| {
                 format!(
                     "can't resolve {slug}@{host} (no profile seen yet — try `mosaico my session`)"
                 )
@@ -58,14 +59,14 @@ pub(in crate::daemon::server) fn resolve_recipient(
                     });
                 }
             }
-            if let Some(pubkey) = store.resolve_profile_handle_pubkey(&tok)? {
+            if let Some(pubkey) = view.resolve_profile_handle_pubkey(&tok)? {
                 return Ok(ResolvedRecipient {
                     pubkey,
                     channel: my_channel.to_string(),
                 });
             }
             // Bare local agent label: profile fallback for local peers.
-            if let Some(pk) = store.resolve_agent_pubkey(&tok, local_host.trim())? {
+            if let Some(pk) = view.resolve_agent_pubkey(&tok, local_host.trim()) {
                 return Ok(ResolvedRecipient {
                     pubkey: pk,
                     channel: my_channel.to_string(),

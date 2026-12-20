@@ -37,7 +37,7 @@ async fn publishes_and_decodes_all_event_types() {
             host: "test-host".into(),
             workspace: channel.clone(),
             owners: vec![reader_pk.clone()],
-            is_backend: false,
+            kind: mosaico::domain::ProfileKind::Agent,
             agents: Vec::new(),
             workspaces: Vec::new(),
         }),

@@ -37,6 +37,7 @@ const FORBIDDEN_EDGES: &[(&str, &[&str])] = &[
     (
         "state",
         &[
+            "fabric",
             "fabric_provider",
             "nostr_runtime",
             "daemon",
@@ -46,6 +47,7 @@ const FORBIDDEN_EDGES: &[(&str, &[&str])] = &[
         ],
     ),
     ("pty", &["daemon", "session_host", "cli"]),
+    ("session_host", &["daemon", "cli"]),
     ("profile", &["daemon", "session_host", "cli"]),
     (
         "fabric_context",
@@ -150,6 +152,18 @@ const FORBIDDEN_EDGES: &[(&str, &[&str])] = &[
             "pty",
         ],
     ),
+    (
+        "client_ops",
+        &[
+            "state",
+            "fabric_provider",
+            "nostr_runtime",
+            "daemon",
+            "session_host",
+            "cli",
+            "pty",
+        ],
+    ),
 ];
 
 #[test]
@@ -193,7 +207,7 @@ fn pi_extension_protocol_constant_matches_daemon_protocol_version() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations/pi/daemon.ts");
     let source = std::fs::read_to_string(&path).expect("read integrations/pi/daemon.ts");
     let expected = format!(
-        "const PROTOCOL = {}",
+        "export const PROTOCOL = {}",
         crate::daemon::protocol::PROTOCOL_VERSION_BASE
     );
     assert!(
@@ -226,24 +240,6 @@ fn state_authority_guards_prevent_local_db_from_overriding_relay_truth() {
         !root_names_prod.contains("WorkspacePathResolver")
             && !root_names_prod.contains("workspace_roots"),
         "src/daemon/server/group_records/root_names.rs must authorize 9002 renames solely from relay-reported admins, never local workspace bindings"
-    );
-
-    let publish_gate =
-        std::fs::read_to_string(manifest_dir.join("src/fabric_provider/publish_gate.rs"))
-            .expect("read publish_gate.rs");
-    let publish_gate_prod = production_portion(&publish_gate);
-    assert!(
-        !publish_gate_prod.contains("with_store"),
-        "src/fabric_provider/publish_gate.rs must read Nip29ViewStore directly on the publish hot path instead of locking SQLite Store"
-    );
-
-    let readiness_verify =
-        std::fs::read_to_string(manifest_dir.join("src/fabric_provider/readiness/verify.rs"))
-            .expect("read readiness/verify.rs");
-    let readiness_verify_prod = production_portion(&readiness_verify);
-    assert!(
-        !readiness_verify_prod.contains("with_store"),
-        "src/fabric_provider/readiness/verify.rs must read Nip29ViewStore directly instead of locking SQLite Store"
     );
 
     let readiness_admins =

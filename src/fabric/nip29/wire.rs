@@ -28,7 +28,6 @@
 use crate::domain::{
     AgentRef, ChatAttachment, ChatMessage, ChatPayload, DomainEvent, Reaction, Status,
 };
-use crate::fabric::NostrEventCodec;
 use anyhow::Result;
 use nostr::event::{Event, EventBuilder, Kind, Tag};
 
@@ -316,16 +315,6 @@ impl Nip29WireCodec {
             }
             _ => None,
         }
-    }
-}
-
-impl NostrEventCodec for Nip29WireCodec {
-    fn encode(&self, ev: &DomainEvent) -> Result<EventBuilder> {
-        self.encode_event(ev)
-    }
-
-    fn decode(&self, event: &nostr::event::Event) -> Option<DomainEvent> {
-        self.decode_event(event)
     }
 }
 

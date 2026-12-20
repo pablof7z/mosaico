@@ -1,42 +1,10 @@
-//! NIP-29 group metadata read through the daemon's live Nostr runtime view.
+//! Local SQLite channel resolution intents and cleanup.
 //!
-//! A channel and a channel are one abstraction; `parent` is the only distinction
-//! (`""` = top-level root channel, set = session/task channel).
+//! Relay-owned channel metadata lives in `Nip29View`, never in `Store`.
 
 use super::*;
 
-pub const CHANNEL_ABOUT_MAX_CHARS: usize = 80;
-pub const ARCHIVED_CHANNEL_ABOUT_PREFIX: &str = "[ARCHIVED]";
-
-pub fn is_archived_channel_about(about: &str) -> bool {
-    about.starts_with(ARCHIVED_CHANNEL_ABOUT_PREFIX)
-}
-
-pub fn archived_channel_about(about: &str) -> String {
-    let archived = if is_archived_channel_about(about) {
-        about.to_string()
-    } else if about.trim().is_empty() {
-        ARCHIVED_CHANNEL_ABOUT_PREFIX.to_string()
-    } else {
-        format!("{ARCHIVED_CHANNEL_ABOUT_PREFIX} {about}")
-    };
-    archived.chars().take(CHANNEL_ABOUT_MAX_CHARS).collect()
-}
-
-impl Channel {
-    pub fn is_archived(&self) -> bool {
-        is_archived_channel_about(&self.about)
-    }
-}
-
 impl Store {
-    /// The opaque `channel_h` for a named child within `parent`. Named siblings
-    /// are unique; root and unnamed channels deliberately do not share this
-    /// namespace. `None` when no channel by that name exists under `parent`.
-    pub fn channel_id_for_name(&self, parent: &str, name: &str) -> Result<Option<String>> {
-        Ok(self.view().groups().channel_id_for_name(parent, name))
-    }
-
     /// A local reservation for a channel name whose relay-authored kind:39000 has
     /// not reached the current NIP-29 view yet. This is not channel truth; it prevents two immediate
     /// session-start hooks for the same `(parent, name)` from minting two ids while
@@ -82,63 +50,6 @@ impl Store {
         )?;
         self.channel_resolution_intent(parent, name)?
             .ok_or_else(|| anyhow::anyhow!("failed to reserve channel resolution intent"))
-    }
-
-    /// Fetch one channel's metadata.
-    pub fn get_channel(&self, channel_h: &str) -> Result<Option<Channel>> {
-        Ok(self.view().groups().get_channel(channel_h))
-    }
-
-    /// All known channels, ordered by channel id.
-    pub fn list_channels(&self) -> Result<Vec<Channel>> {
-        Ok(self.view().groups().list_channels())
-    }
-
-    pub fn is_archived_channel(&self, channel_h: &str) -> Result<bool> {
-        Ok(self
-            .get_channel(channel_h)?
-            .map(|channel| channel.is_archived())
-            .unwrap_or(false))
-    }
-
-    /// Root channels as read-model rows, ordered by stable channel id.
-    pub fn list_root_channels(&self) -> Result<Vec<Channel>> {
-        Ok(self.view().groups().list_root_channels())
-    }
-
-    /// Read-model metadata for a workspace/channel.
-    pub fn channel_meta_read_model(&self, channel_h: &str) -> Result<Option<Channel>> {
-        self.get_channel(channel_h)
-    }
-
-    /// The `parent` h-tag of a channel (`""` for a top-level root channel),
-    /// or `None` if the channel is unknown.
-    pub fn channel_parent(&self, channel_h: &str) -> Result<Option<String>> {
-        Ok(self.view().groups().channel_parent(channel_h))
-    }
-
-    /// Walk a known channel's `parent` links to its top-level root channel.
-    /// Returns `None` when the channel or any ancestor is unknown; callers that
-    /// use rootness for routing/admission must not silently treat that as root.
-    pub fn root_channel_of(&self, channel_h: &str) -> Result<Option<String>> {
-        self.view().groups().root_channel_of(channel_h)
-    }
-
-    /// True when the channel is a known top-level root channel (`parent`
-    /// empty). Unknown channels are not root.
-    pub fn is_root_channel(&self, channel_h: &str) -> Result<bool> {
-        self.view().groups().is_root_channel(channel_h)
-    }
-
-    /// True when the channel is known and belongs under a different top-level
-    /// channel root. Unknown ancestry is not treated as a sub-channel.
-    pub fn is_subchannel(&self, channel_h: &str) -> Result<bool> {
-        self.view().groups().is_subchannel(channel_h)
-    }
-
-    /// Direct children of `parent` (one hop), ordered by stable id.
-    pub fn list_child_channels(&self, parent: &str) -> Result<Vec<Channel>> {
-        Ok(self.view().groups().list_child_channels(parent))
     }
 
     /// Drop host-local bindings for a channel after a confirmed kind:9008 delete.

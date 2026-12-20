@@ -94,13 +94,20 @@ fn idle_eviction_and_exact_resume_reopen_presence_under_the_new_generation() {
         transport: "pty".into(),
         endpoint_provenance: "launch".into(),
     };
+    let view = crate::fabric::nip29::view::Nip29View::default();
     let snapshot = |session: &crate::state::Session| PresenceSnapshot {
         host: "test-host".into(),
         workspace: session.work_root.clone(),
         slug: session.agent_slug.clone(),
         rel_cwd: ".".into(),
         dispatch_event: None,
-        projection: crate::session_presence::publication(&store, session),
+        projection: crate::session_presence::publication_with_extension(
+            &store,
+            &view,
+            session,
+            false,
+            &Default::default(),
+        ),
     };
 
     let first = store
@@ -134,11 +141,24 @@ fn idle_eviction_and_exact_resume_reopen_presence_under_the_new_generation() {
             31,
         )
         .unwrap();
-    let expected = crate::session_presence::publication(&store, &resumed).state;
+    let expected = crate::session_presence::publication_with_extension(
+        &store,
+        &view,
+        &resumed,
+        false,
+        &Default::default(),
+    )
+    .state;
     let admitted = presence.reassert(
         "pk-resume",
         second,
-        crate::session_presence::publication(&store, &resumed),
+        crate::session_presence::publication_with_extension(
+            &store,
+            &view,
+            &resumed,
+            false,
+            &Default::default(),
+        ),
         31,
     );
     let published = admitted.effects.iter().find_map(|effect| match effect {

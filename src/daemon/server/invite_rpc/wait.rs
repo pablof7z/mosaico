@@ -19,8 +19,8 @@ pub(super) fn live_session_ids(state: &Arc<DaemonState>) -> HashSet<String> {
 
 pub(super) fn channel_member_pubkeys(state: &Arc<DaemonState>, channel_h: &str) -> HashSet<String> {
     state
-        .with_store(|s| s.list_channel_members(channel_h))
-        .unwrap_or_default()
+        .view()
+        .list_channel_members(channel_h)
         .into_iter()
         .map(|m| m.pubkey)
         .collect()
@@ -33,6 +33,7 @@ pub(super) async fn wait_local_agent_online(
     before: &HashSet<String>,
 ) -> Result<String> {
     let rec = wait_until(None, || {
+        let view = state.view();
         state.with_store(|s| {
             s.list_running_sessions()
                 .unwrap_or_default()
@@ -41,7 +42,7 @@ pub(super) async fn wait_local_agent_online(
                     rec.agent_slug == slug
                         && !before.contains(&rec.pubkey)
                         && s.has_session_route(&rec.pubkey, channel_h).unwrap_or(false)
-                        && s.is_channel_member(channel_h, &rec.pubkey).unwrap_or(false)
+                        && view.is_channel_member(channel_h, &rec.pubkey)
                 })
         })
     })
@@ -55,11 +56,12 @@ pub(super) async fn wait_local_session_online(
     pubkey: &str,
 ) -> Result<String> {
     let rec = wait_until(None, || {
+        let view = state.view();
         state.with_store(|s| {
             let rec = s.get_session(pubkey).ok().flatten()?;
             let online = rec.is_running()
                 && s.has_session_route(&rec.pubkey, channel_h).unwrap_or(false)
-                && s.is_channel_member(channel_h, &rec.pubkey).unwrap_or(false);
+                && view.is_channel_member(channel_h, &rec.pubkey);
             online.then_some(rec)
         })
     })
@@ -75,6 +77,7 @@ pub(super) async fn wait_remote_agent_online(
     before: &HashSet<String>,
 ) -> Result<String> {
     wait_until(Some(backend), || {
+        let view = state.view();
         let members = channel_member_pubkeys(state, channel_h);
         let mut fallback = None;
         for pk in members.difference(before) {
@@ -82,13 +85,10 @@ pub(super) async fn wait_remote_agent_online(
             if fallback.is_none() {
                 fallback = Some(label.clone());
             }
-            let agent_slug = state.with_store(|s| {
-                s.get_profile(pk)
-                    .ok()
-                    .flatten()
-                    .map(|profile| profile.agent_slug)
-                    .unwrap_or_default()
-            });
+            let agent_slug = view
+                .get_profile(pk)
+                .map(|profile| profile.agent_slug)
+                .unwrap_or_default();
             if slug_matches(base_slug, &agent_slug) {
                 return Some(label);
             }
@@ -105,8 +105,8 @@ pub(super) async fn wait_remote_session_online(
 ) -> Result<String> {
     wait_until(Some(&remote.backend), || {
         state
-            .with_store(|s| s.is_channel_member(channel_h, &remote.pubkey))
-            .unwrap_or(false)
+            .view()
+            .is_channel_member(channel_h, &remote.pubkey)
             .then(|| remote.slug.clone())
     })
     .await
@@ -136,21 +136,17 @@ fn label_for_pubkey(
     pubkey: &str,
     backend: &str,
 ) -> String {
-    let (slug, is_session) = state.with_store(|s| {
-        let profile = s.get_profile(pubkey).ok().flatten();
-        let is_session = profile.as_ref().is_some_and(|p| !p.agent_slug.is_empty());
-        let slug = profile
-            .map(|p| p.slug)
-            .filter(|slug| !slug.is_empty())
-            .or_else(|| {
-                s.get_status(pubkey, channel_h)
-                    .ok()
-                    .flatten()
-                    .map(|st| st.slug)
-                    .filter(|slug| !slug.is_empty())
-            });
-        (slug, is_session)
-    });
+    let view = state.view();
+    let profile = view.get_profile(pubkey);
+    let is_session = profile.as_ref().is_some_and(|p| !p.agent_slug.is_empty());
+    let slug = profile
+        .map(|p| p.slug)
+        .filter(|slug| !slug.is_empty())
+        .or_else(|| {
+            view.get_status(pubkey, channel_h)
+                .map(|st| st.slug)
+                .filter(|slug| !slug.is_empty())
+        });
     let slug = slug.unwrap_or_else(|| crate::util::pubkey_short(pubkey));
     if is_session || backend.is_empty() || backend == state.host() {
         slug

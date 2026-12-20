@@ -10,7 +10,7 @@ pub(in crate::daemon::server) async fn rpc_pty_send(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: PtySendParams =
-        serde_json::from_value(params.clone()).context("parsing pty_send params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_send params")?;
 
     let rec = state
         .with_store(|store| super::super::resolution::resolve_public_session(store, &p.session))?
@@ -30,7 +30,9 @@ pub(in crate::daemon::server) async fn rpc_pty_send(
         }));
     }
 
-    let injected = crate::session_host::inject_pending_messages_pty(state, &rec, &pty_id).await?;
+    let injected =
+        crate::daemon::server::session_ops::inject_pending_messages_pty(state, &rec, &pty_id)
+            .await?;
     if injected {
         Ok(serde_json::json!({ "injected": true, "pty_id": pty_id }))
     } else {
@@ -78,12 +80,9 @@ pub(in crate::daemon::server) async fn provision_before_spawn(
     }
 
     let expect_member = state.backend_pubkey();
-    let already_ready = state.with_store(|store| {
-        store.get_channel(scope).ok().flatten().is_some()
-            && store
-                .is_channel_admin(scope, &expect_member)
-                .unwrap_or(false)
-    });
+    let view = state.view();
+    let already_ready =
+        view.get_channel(scope).is_some() && view.is_channel_admin(scope, &expect_member);
     if already_ready {
         tracing::debug!(
             slug,
@@ -98,9 +97,8 @@ pub(in crate::daemon::server) async fn provision_before_spawn(
         .filter(|g| !g.is_empty() && *g != root)
         .map(|_| root);
     let channel_name = state
-        .with_store(|s| s.get_channel(scope))
-        .ok()
-        .flatten()
+        .view()
+        .get_channel(scope)
         .map(|c| c.name)
         .unwrap_or_default();
     tracing::info!(
@@ -111,7 +109,7 @@ pub(in crate::daemon::server) async fn provision_before_spawn(
     );
     let ctx = crate::fabric::nip29::readiness::ChannelCtx {
         channel: scope,
-        expect_member: &expect_member,
+        expect_member: Some(&expect_member),
         parent_hint,
         name: None,
     };

@@ -14,7 +14,7 @@ pub(in crate::daemon::server) async fn rpc_pty_resume_native(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: NativeResumeParams =
-        serde_json::from_value(params.clone()).context("parsing pty_resume_native params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_resume_native params")?;
     let native_id = params.native_id.trim();
     anyhow::ensure!(!native_id.is_empty(), "native session id is empty");
 
@@ -80,14 +80,14 @@ pub(in crate::daemon::server) async fn rpc_pty_resume_native(
     );
     let root = crate::workspace::channel_for_path_or_bail(&cwd)?;
     super::provision_before_spawn(state, discovered.harness.agent_slug(), &root, None).await?;
-    let adopted = crate::session_host::adopt_native_session(
+    let adopted = crate::daemon::server::session_ops::adopt_native_session(
         state,
         discovered.harness,
         &cwd,
         &root,
         native_id,
-        crate::session_host::ResumeRequest::with_args(
-            crate::session_host::LaunchIntent::Interactive,
+        crate::daemon::server::session_ops::ResumeRequest::with_args(
+            crate::daemon::server::session_ops::LaunchIntent::Interactive,
             &params.extra_args,
         ),
     )
@@ -126,12 +126,12 @@ async fn resume_mapped(
         !rec.is_running(),
         "@{handle} is already running without an attachable PTY; open `mosaico` for explicit takeover"
     );
-    let pty_id = crate::session_host::resume_agent(
+    let pty_id = crate::daemon::server::session_ops::resume_agent(
         state,
         rec,
         native_id,
-        crate::session_host::ResumeRequest::with_args(
-            crate::session_host::LaunchIntent::Interactive,
+        crate::daemon::server::session_ops::ResumeRequest::with_args(
+            crate::daemon::server::session_ops::LaunchIntent::Interactive,
             extra_args,
         ),
     )

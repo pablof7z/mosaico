@@ -1,5 +1,6 @@
 use super::*;
-use crate::state::{Profile, TestRelayDelivery};
+use crate::fabric::nip29::view::{Nip29ViewStore, TestRelayDelivery};
+use crate::state::Profile;
 
 fn profile(pubkey: &str, name: &str, slug: &str, agent_slug: &str) -> Profile {
     Profile {
@@ -8,7 +9,7 @@ fn profile(pubkey: &str, name: &str, slug: &str, agent_slug: &str) -> Profile {
         slug: slug.into(),
         agent_slug: agent_slug.into(),
         host: "host".into(),
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: 1,
@@ -118,7 +119,8 @@ fn canonical_member_count_matrix_preserves_unknown_semantics() {
 #[test]
 fn normalized_store_matrix_is_shared_by_both_projection_surfaces() {
     let store = Store::open_memory().unwrap();
-    store.install_test_relay_delivery(
+    let view_store = Nip29ViewStore::default();
+    view_store.install_test_relay_delivery(
         TestRelayDelivery::new()
             .statuses([live_status("agent")])
             .profiles([
@@ -128,7 +130,8 @@ fn normalized_store_matrix_is_shared_by_both_projection_surfaces() {
                 profile("empty-human", "Human", "", ""),
             ]),
     );
-    let index = MemberFactIndex::capture(&store, "backend").unwrap();
+    let view = view_store.current();
+    let index = MemberFactIndex::capture(&store, &view, "backend").unwrap();
     let member = |pubkey: &str, role: &str| ChannelMember {
         channel_h: "room".into(),
         pubkey: pubkey.into(),
@@ -153,7 +156,7 @@ fn normalized_store_matrix_is_shared_by_both_projection_surfaces() {
     ];
 
     for (name, member, expected) in cases {
-        let normalized = index.normalize(&store, &member).unwrap();
+        let normalized = index.normalize(&view, &member);
         assert_eq!(count_agents(true, [normalized]), expected, "{name}");
         assert_eq!(count_agents(false, [normalized]), None, "{name} cold");
     }
@@ -162,6 +165,7 @@ fn normalized_store_matrix_is_shared_by_both_projection_surfaces() {
 #[test]
 fn presence_is_the_heartbeat_for_local_sessions_too() {
     let store = Store::open_memory().unwrap();
+    let view_store = Nip29ViewStore::default();
     let register = |pubkey: &str| crate::state::RegisterSession {
         pubkey: pubkey.into(),
         observed_harness: "codex".into(),
@@ -183,15 +187,17 @@ fn presence_is_the_heartbeat_for_local_sessions_too() {
     // Local lifecycle decides what the daemon publishes, never what it counts:
     // a running session with no heartbeat is absent, and a stopped one is
     // present until its last heartbeat expires.
-    store.install_test_relay_delivery(TestRelayDelivery::new().statuses([live_status("stopped")]));
-    let index = MemberFactIndex::capture(&store, "backend").unwrap();
+    view_store
+        .install_test_relay_delivery(TestRelayDelivery::new().statuses([live_status("stopped")]));
+    let view = view_store.current();
+    let index = MemberFactIndex::capture(&store, &view, "backend").unwrap();
     let count = |pubkey: &str| {
         let member = ChannelMember {
             channel_h: "room".into(),
             pubkey: pubkey.into(),
             role: "member".into(),
         };
-        count_agents(true, [index.normalize(&store, &member).unwrap()])
+        count_agents(true, [index.normalize(&view, &member)])
     };
 
     assert_eq!(count("running"), Some(0));
@@ -201,15 +207,18 @@ fn presence_is_the_heartbeat_for_local_sessions_too() {
 #[test]
 fn a_heartbeat_places_an_agent_only_in_its_own_channel() {
     let store = Store::open_memory().unwrap();
-    store.install_test_relay_delivery(TestRelayDelivery::new().statuses([live_status("peer")]));
-    let index = MemberFactIndex::capture(&store, "backend").unwrap();
+    let view_store = Nip29ViewStore::default();
+    view_store
+        .install_test_relay_delivery(TestRelayDelivery::new().statuses([live_status("peer")]));
+    let view = view_store.current();
+    let index = MemberFactIndex::capture(&store, &view, "backend").unwrap();
     let count = |channel: &str| {
         let member = ChannelMember {
             channel_h: channel.into(),
             pubkey: "peer".into(),
             role: "member".into(),
         };
-        count_agents(true, [index.normalize(&store, &member).unwrap()])
+        count_agents(true, [index.normalize(&view, &member)])
     };
 
     assert_eq!(count("room"), Some(1));
@@ -219,18 +228,22 @@ fn a_heartbeat_places_an_agent_only_in_its_own_channel() {
 #[test]
 fn a_status_without_an_expiration_is_not_a_heartbeat() {
     let store = Store::open_memory().unwrap();
-    store.install_test_relay_delivery(TestRelayDelivery::new().statuses([crate::state::Status {
-        expiration: 0,
-        ..live_status("peer")
-    }]));
-    let index = MemberFactIndex::capture(&store, "backend").unwrap();
+    let view_store = Nip29ViewStore::default();
+    view_store.install_test_relay_delivery(TestRelayDelivery::new().statuses([
+        crate::state::Status {
+            expiration: 0,
+            ..live_status("peer")
+        },
+    ]));
+    let view = view_store.current();
+    let index = MemberFactIndex::capture(&store, &view, "backend").unwrap();
     let member = ChannelMember {
         channel_h: "room".into(),
         pubkey: "peer".into(),
         role: "member".into(),
     };
     assert_eq!(
-        count_agents(true, [index.normalize(&store, &member).unwrap()]),
+        count_agents(true, [index.normalize(&view, &member)]),
         Some(0)
     );
 }

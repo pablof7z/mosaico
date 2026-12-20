@@ -32,32 +32,32 @@ pub(in crate::daemon::server) async fn rpc_pty_spawn(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let p: PtySpawnParams =
-        serde_json::from_value(params.clone()).context("parsing pty_spawn params")?;
+        serde::Deserialize::deserialize(params).context("parsing pty_spawn params")?;
     let client_cwd = p.cwd.as_deref().map(std::path::Path::new);
     let group = p.channel.as_deref();
     if let Some(name) = p.session_name.as_deref().filter(|name| !name.is_empty()) {
         state.with_store(|s| s.ensure_custom_handle_available(&p.agent, name))?;
     }
     super::provision_before_spawn(state, &p.agent, &p.root, group).await?;
-    let spawn = crate::session_host::spawn_agent(
+    let spawn = crate::daemon::server::session_ops::spawn_agent(
         state,
         &p.agent,
         &p.root,
-        crate::session_host::SpawnRequest {
+        crate::daemon::server::session_ops::SpawnRequest {
             group,
             client_cwd,
             session_name: p.session_name.as_deref(),
             extra_args: &p.extra_args,
             intent: if p.managed {
-                crate::session_host::LaunchIntent::Managed
+                crate::daemon::server::session_ops::LaunchIntent::Managed
             } else {
-                crate::session_host::LaunchIntent::Interactive
+                crate::daemon::server::session_ops::LaunchIntent::Interactive
             },
         },
     )
     .await?;
     if let Some(prompt) = p.prompt.as_deref().filter(|prompt| !prompt.is_empty()) {
-        crate::session_host::deliver_spawn_prompt(
+        crate::daemon::server::session_ops::deliver_spawn_prompt(
             state,
             &spawn.pubkey,
             &spawn.endpoint.endpoint_ref(),

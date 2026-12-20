@@ -56,14 +56,16 @@ pub(in crate::daemon::server) fn rpc_channel_search(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let params: SearchParams =
-        serde_json::from_value(params.clone()).context("invalid channel_search parameters")?;
+        serde::Deserialize::deserialize(params).context("invalid channel_search parameters")?;
     validate_params(&params)?;
     let query = if let Some(cursor) = params.cursor.as_deref() {
         decode_cursor(cursor)?
     } else {
         query_from_params(state, &params)?
     };
-    let page = state.with_store(|store| store.search_messages(&query))?;
+    let view = state.view();
+    let page =
+        state.with_store(|store| crate::message_search::search_messages(&view, store, &query))?;
     let next_cursor = page
         .next
         .as_ref()
@@ -78,21 +80,22 @@ pub(in crate::daemon::server) fn rpc_channel_search(
 fn query_from_params(
     state: &Arc<DaemonState>,
     params: &SearchParams,
-) -> Result<crate::state::MessageSearchQuery> {
+) -> Result<crate::message_search::MessageSearchQuery> {
     let limit = params
         .limit
-        .unwrap_or(crate::state::MESSAGE_SEARCH_DEFAULT_LIMIT);
+        .unwrap_or(crate::message_search::MESSAGE_SEARCH_DEFAULT_LIMIT);
     anyhow::ensure!(
-        (1..=crate::state::MESSAGE_SEARCH_MAX_LIMIT).contains(&limit),
+        (1..=crate::message_search::MESSAGE_SEARCH_MAX_LIMIT).contains(&limit),
         "limit must be between 1 and {}",
-        crate::state::MESSAGE_SEARCH_MAX_LIMIT
+        crate::message_search::MESSAGE_SEARCH_MAX_LIMIT
     );
 
+    let view = state.view();
     let (from_pubkeys, to_pubkeys, channels) = state.with_store(|store| {
         Ok::<_, anyhow::Error>((
-            resolve_identities(store, &params.from)?,
-            resolve_identities(store, &params.to)?,
-            resolve_channel_scopes(store, &params.channels)?,
+            resolve_identities(&view, store, &params.from)?,
+            resolve_identities(&view, store, &params.to)?,
+            resolve_channel_scopes(&view, &params.channels)?,
         ))
     })?;
     let mut contains = params
@@ -102,7 +105,7 @@ fn query_from_params(
         .collect::<Vec<_>>();
     contains.sort();
     contains.dedup();
-    Ok(crate::state::MessageSearchQuery {
+    Ok(crate::message_search::MessageSearchQuery {
         channels,
         from_pubkeys,
         to_pubkeys,
@@ -150,22 +153,31 @@ fn validate_params(params: &SearchParams) -> Result<()> {
     Ok(())
 }
 
-fn resolve_identities(store: &Store, selectors: &[String]) -> Result<Vec<String>> {
+fn resolve_identities(
+    view: &crate::fabric::nip29::view::Nip29View,
+    store: &Store,
+    selectors: &[String],
+) -> Result<Vec<String>> {
     let mut pubkeys = selectors
         .iter()
-        .map(|selector| store.resolve_message_search_identity(selector))
+        .map(|selector| {
+            crate::message_search::resolve_message_search_identity(view, store, selector)
+        })
         .collect::<Result<Vec<_>>>()?;
     pubkeys.sort();
     pubkeys.dedup();
     Ok(pubkeys)
 }
 
-fn resolve_channel_scopes(store: &Store, selectors: &[String]) -> Result<Vec<String>> {
+fn resolve_channel_scopes(
+    view: &crate::fabric::nip29::view::Nip29View,
+    selectors: &[String],
+) -> Result<Vec<String>> {
     // Bare `#` means every channel in the current current NIP-29 view.
     if selectors.is_empty() || selectors.iter().any(|selector| selector.trim() == "#") {
         return Ok(Vec::new());
     }
-    let channels = store.list_channels()?;
+    let channels = view.list_channels();
     let mut by_parent: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for channel in &channels {
         by_parent
@@ -176,10 +188,10 @@ fn resolve_channel_scopes(store: &Store, selectors: &[String]) -> Result<Vec<Str
     let mut selected = BTreeSet::new();
     for selector in selectors {
         absolute::require_full_path("--channel", selector)?;
-        let root = match absolute::resolve_absolute_channel_ref(store, selector) {
+        let root = match absolute::resolve_absolute_channel_ref(view, selector) {
             ChannelResolution::Unique(channel) => channel,
             ChannelResolution::NotFound => {
-                anyhow::bail!("{}", absolute::describe_missing_channel(store, selector))
+                anyhow::bail!("{}", absolute::describe_missing_channel(view, selector))
             }
         };
         let mut stack = vec![root];
@@ -203,8 +215,9 @@ fn resolve_channel_scopes(store: &Store, selectors: &[String]) -> Result<Vec<Str
 
 fn render_groups(
     state: &Arc<DaemonState>,
-    hits: Vec<crate::state::MessageSearchHit>,
+    hits: Vec<crate::message_search::MessageSearchHit>,
 ) -> Result<Vec<SearchChannel>> {
+    let view = state.view();
     state.with_store(|store| {
         let mut groups = Vec::<SearchChannel>::new();
         let mut indices = HashMap::<String, usize>::new();
@@ -213,7 +226,7 @@ fn render_groups(
             let index = match indices.get(&channel_h) {
                 Some(index) => *index,
                 None => {
-                    let reference = crate::channel_ref::full_channel_ref(store, &channel_h);
+                    let reference = crate::channel_ref::full_channel_ref(&view, &channel_h);
                     anyhow::ensure!(
                         !reference.is_empty(),
                         "cached message {} has no complete public channel path",
@@ -230,6 +243,7 @@ fn render_groups(
             };
             let from = crate::fabric_context::refs::pubkey_ref(
                 store,
+                &view,
                 &hit.message.author_pubkey,
                 &state.host(),
             );
@@ -239,6 +253,7 @@ fn render_groups(
                 .map(|edge| {
                     crate::fabric_context::refs::pubkey_ref(
                         store,
+                        &view,
                         &edge.recipient_pubkey,
                         &state.host(),
                     )
@@ -248,7 +263,7 @@ fn render_groups(
                 id: crate::util::short_id(&hit.message.message_id),
                 from,
                 recipients,
-                body: crate::profile::rewrite_body_mentions(store, &hit.message.body),
+                body: crate::profile::rewrite_body_mentions(&view, &hit.message.body),
                 created_at: hit.message.created_at,
                 attachment_dir: hit.message.attachment_dir,
                 questions: hit.message.questions,

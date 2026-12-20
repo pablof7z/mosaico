@@ -63,7 +63,6 @@ fn session_context_persists_host_workspace_without_fabricating_channel_metadata(
             .as_deref(),
         Some("immediate-parent")
     );
-    assert!(store.get_channel("pending-room").unwrap().is_none());
 }
 
 #[test]

@@ -37,6 +37,10 @@ impl DaemonState {
             .clone()
     }
 
+    pub(crate) fn view(&self) -> Arc<crate::fabric::nip29::view::Nip29View> {
+        self.nip29_view().current()
+    }
+
     /// The operator's whitelisted human pubkeys (config `whitelistedPubkeys`);
     /// classify a mention's sender as human vs agent for envelope presentation.
     pub(crate) fn whitelisted_pubkeys(&self) -> Vec<String> {

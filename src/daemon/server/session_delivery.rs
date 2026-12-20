@@ -43,7 +43,7 @@ pub(super) async fn rpc_wait(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: WaitParams = serde_json::from_value(params.clone())?;
+    let p: WaitParams = serde::Deserialize::deserialize(params)?;
     if p.timeout_secs == 0 || p.timeout_secs > 60 {
         anyhow::bail!("session delivery timeout must be between 1 and 60 seconds");
     }
@@ -106,7 +106,7 @@ pub(super) async fn rpc_ack(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let p: AckParams = serde_json::from_value(params.clone())?;
+    let p: AckParams = serde::Deserialize::deserialize(params)?;
     if p.lease_id.trim().is_empty() {
         anyhow::bail!("session delivery acknowledgement requires lease_id");
     }
@@ -152,7 +152,9 @@ async fn lease_delivery(
         .iter()
         .map(|row| row.event_id.clone())
         .collect::<Vec<_>>();
-    let Some(prompt) = crate::session_host::render_inbox_rows(state, rec, rows).await? else {
+    let Some(prompt) =
+        crate::daemon::server::session_ops::render_inbox_rows(state, rec, rows).await?
+    else {
         state.with_store(|store| store.reenqueue_extension_lease_ids(&event_ids, &rec.pubkey))?;
         anyhow::bail!("could not render pending inbox delivery");
     };
@@ -191,7 +193,7 @@ fn schedule_expiry(state: Arc<DaemonState>, rec: crate::state::Session, lease_id
         match state
             .with_store(|store| store.reenqueue_extension_lease_ids(&lease.event_ids, &rec.pubkey))
         {
-            Ok(ids) if !ids.is_empty() => crate::session_host::ring_doorbells(state),
+            Ok(ids) if !ids.is_empty() => crate::daemon::server::session_ops::ring_doorbells(state),
             Ok(_) => {}
             Err(error) => tracing::error!(%error, "failed to requeue expired extension delivery"),
         }

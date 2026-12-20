@@ -1,7 +1,6 @@
 use super::*;
-use crate::state::{
-    Profile, RegisterSession, RelayEvent, TestGroup, TestGroupDelivery, TestRelayDelivery,
-};
+use crate::fabric::nip29::view::{TestGroup, TestGroupDelivery, TestRelayDelivery};
+use crate::state::{Profile, RegisterSession, RelayEvent};
 
 const A1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const A2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
@@ -53,7 +52,7 @@ fn profile(pubkey: &str, slug: &str, at: u64) -> Profile {
         slug: slug.into(),
         agent_slug: String::new(),
         host: "test-host".into(),
-        is_backend: false,
+        kind: crate::domain::ProfileKind::Agent,
         agents: Vec::new(),
         workspaces: Vec::new(),
         updated_at: at,
@@ -138,49 +137,49 @@ async fn accepting_validates_the_about_before_offer_lookup() {
 async fn accepting_reuses_child_focuses_caller_and_passively_adds_idle_peer() {
     let state = DaemonState::new_for_test().await;
     let now = now_secs();
+    state.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("root").metadata("root", "", "", now),
+        TestGroup::new("child")
+            .metadata("focused", "", "root", now)
+            .members(vec![A1.into(), A2.into()]),
+    ]));
+    let mut events = Vec::new();
+    for (id, author, ago) in [
+        (1, A1, 30),
+        (2, A2, 25),
+        (3, A1, 20),
+        (4, A2, 15),
+        (5, A1, 10),
+        (6, A2, 5),
+    ] {
+        events.push(record(
+            id,
+            author,
+            format!("substantive coordination message {id}"),
+            now.saturating_sub(ago),
+        ));
+    }
+    events.push(record(
+        7,
+        A1,
+        "Continue this conversation in #root/focused; existing channel memberships are unchanged"
+            .into(),
+        now,
+    ));
+    state.install_test_relay_delivery(
+        TestRelayDelivery::new()
+            .profiles([
+                profile(A1, "a1", now.saturating_sub(60)),
+                profile(A2, "a2", now.saturating_sub(60)),
+            ])
+            .events(events),
+    );
     state.with_store(|store| {
-        store.install_test_group_delivery(TestGroupDelivery::new([
-            TestGroup::new("root").metadata("root", "", "", now),
-            TestGroup::new("child")
-                .metadata("focused", "", "root", now)
-                .members(vec![A1.into(), A2.into()]),
-        ]));
         let a1_generation = seed_session(store, A1, "a1", now.saturating_sub(60));
         seed_session(store, A2, "a2", now.saturating_sub(60));
         store
             .apply_session_turn_started(A1, a1_generation, now)
             .unwrap();
-        let mut events = Vec::new();
-        for (id, author, ago) in [
-            (1, A1, 30),
-            (2, A2, 25),
-            (3, A1, 20),
-            (4, A2, 15),
-            (5, A1, 10),
-            (6, A2, 5),
-        ] {
-            events.push(record(
-                id,
-                author,
-                format!("substantive coordination message {id}"),
-                now.saturating_sub(ago),
-            ));
-        }
-        events.push(record(
-            7,
-            A1,
-            "Continue this conversation in #root/focused; existing channel memberships are unchanged"
-                .into(),
-            now,
-        ));
-        store.install_test_relay_delivery(
-            TestRelayDelivery::new()
-                .profiles([
-                    profile(A1, "a1", now.saturating_sub(60)),
-                    profile(A2, "a2", now.saturating_sub(60)),
-                ])
-                .events(events),
-        );
     });
 
     let captured = current_evidence(&state, "root", now)

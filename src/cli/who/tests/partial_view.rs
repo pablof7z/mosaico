@@ -6,7 +6,7 @@ use super::*;
 
 #[test]
 fn a_channel_with_incomplete_ancestry_is_skipped_not_fatal() {
-    let store = Store::open_memory().unwrap();
+    let store = WhoFixture::new();
     store.install_test_group_delivery(TestGroupDelivery::new([
         TestGroup::new("proj").metadata("proj", "", "", 1),
         TestGroup::new("child").metadata("child", "", "missing-mid", 1),
@@ -26,8 +26,9 @@ fn a_channel_with_incomplete_ancestry_is_skipped_not_fatal() {
         )],
     );
 
-    load_who_snapshot(&store, None, 100, "laptop").expect("a partial view must not fail who");
-    let snapshot = load_who_snapshot(&store, Some("proj"), 100, "laptop")
+    load_who_snapshot(&store, &Default::default(), None, 100, "laptop")
+        .expect("a partial view must not fail who");
+    let snapshot = load_who_snapshot(&store, &Default::default(), Some("proj"), 100, "laptop")
         .expect("a partial view must not fail who");
     let channels = snapshot
         .rows

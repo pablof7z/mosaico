@@ -12,7 +12,7 @@ struct ChannelAnswerParams {
 
 fn parse_params(params: &serde_json::Value) -> Result<ChannelAnswerParams> {
     super::params::validate_answer(params)?;
-    serde_json::from_value(params.clone()).context("parsing channel_answer params")
+    serde::Deserialize::deserialize(params).context("parsing channel_answer params")
 }
 
 pub(in crate::daemon::server) async fn rpc_channel_answer(
@@ -26,7 +26,8 @@ pub(in crate::daemon::server) async fn rpc_channel_answer(
     }
     let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
     let original = state
-        .with_store(|s| s.get_message_by_prefix(id))
+        .view()
+        .get_message_by_prefix(id)
         .with_context(|| format!("resolving question id {id:?}"))?
         .with_context(|| format!("message not found for question id {id:?}"))?;
     if original.questions.is_empty() {
@@ -68,8 +69,9 @@ pub(in crate::daemon::server) async fn rpc_channel_answer(
     };
     let published = state.provider().publish_chat_checked(&chat, &keys).await?;
     state.record_coordination_action(&rec);
+    let view = state.view();
     let channel_ref = state.with_store(|store| {
-        super::super::channel_resolve::channel_reference_for(store, &original.channel_h)
+        super::super::channel_resolve::channel_reference_for(store, &view, &original.channel_h)
     })?;
     Ok(serde_json::json!({
         "id": crate::util::short_id(&published.event_id),

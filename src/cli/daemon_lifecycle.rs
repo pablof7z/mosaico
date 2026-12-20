@@ -51,11 +51,15 @@ pub(super) fn reset_state(args: super::args::ResetStateArgs) -> Result<()> {
 /// Ask a running daemon to exit without spawning one. Returns whether it is
 /// safe for a caller to start a replacement daemon.
 fn request_shutdown() -> bool {
-    match crate::daemon::blocking::call_no_spawn("shutdown", serde_json::json!({})) {
-        Ok(_) => wait_for_exit(),
-        Err(_) => {
+    match crate::daemon::blocking::request_shutdown_if_running() {
+        Ok(true) => wait_for_exit(),
+        Ok(false) => {
             eprintln!("[mosaico] daemon was not running");
             true
+        }
+        Err(err) => {
+            eprintln!("[mosaico] could not stop daemon: {err:#}");
+            false
         }
     }
 }

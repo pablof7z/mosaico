@@ -126,7 +126,7 @@ pub trait SessionTransport: Send + Sync {
     async fn kill(&self, ep: &EndpointRef) -> Result<()>;
 }
 
-pub use acp::RpcTransport;
+pub use acp::{AcpRegistry, RpcTransport};
 pub use pty::PtyTransport;
 
 /// Type-erased transport selected from launch intent and harness capability.
@@ -175,10 +175,6 @@ impl TransportImpl {
         self.0.is_live(ep)
     }
 
-    pub fn output_is_visible(&self, ep: &EndpointRef) -> bool {
-        self.0.output_is_visible(ep)
-    }
-
     pub fn describe(&self, ep: &EndpointRef) -> EndpointDescriptor {
         self.0.describe(ep)
     }
@@ -192,23 +188,28 @@ impl TransportImpl {
     }
 }
 
-pub fn transport_for_kind(kind: TransportKind) -> TransportImpl {
+pub fn transport_for_kind(kind: TransportKind, rpc_registry: &AcpRegistry) -> TransportImpl {
     match kind {
         TransportKind::Pty => TransportImpl::new(PtyTransport),
         TransportKind::Acp | TransportKind::AppServer | TransportKind::PiRpc => {
-            TransportImpl::new(RpcTransport::new(kind))
+            TransportImpl::new(RpcTransport::new(kind, rpc_registry.clone()))
         }
     }
+}
+
+pub fn pty_transport() -> TransportImpl {
+    TransportImpl::new(PtyTransport)
 }
 
 /// Resolve a persisted hosted-session locator through the sole transport table.
 #[cfg(test)]
 pub fn transport_for_locator(
     locator: &crate::state::SessionLocator,
+    rpc_registry: &AcpRegistry,
 ) -> Option<(TransportImpl, EndpointRef)> {
     let kind = TransportKind::from_locator_kind(&locator.locator_kind)?;
     Some((
-        transport_for_kind(kind),
+        transport_for_kind(kind, rpc_registry),
         EndpointRef {
             kind,
             endpoint_id: locator.locator_value.clone(),
@@ -220,6 +221,7 @@ pub fn transport_for_locator(
 pub fn hosted_endpoint_for(
     store: &crate::state::Store,
     session: &crate::state::Session,
+    rpc_registry: &AcpRegistry,
 ) -> Result<HostedEndpoint> {
     let Some(kind) = TransportKind::parse(&session.admitted_transport) else {
         return Ok(HostedEndpoint::Unhosted);
@@ -233,7 +235,7 @@ pub fn hosted_endpoint_for(
         return Ok(HostedEndpoint::Unavailable { kind });
     };
     Ok(HostedEndpoint::Resolved {
-        transport: transport_for_kind(kind),
+        transport: transport_for_kind(kind, rpc_registry),
         endpoint: EndpointRef {
             kind,
             endpoint_id: locator.locator_value,
@@ -242,11 +244,19 @@ pub fn hosted_endpoint_for(
 }
 
 /// Map a fully-resolved raw [`Transport`] to its hosting implementation.
-pub fn select_transport(transport: Transport) -> TransportImpl {
+pub fn select_transport(transport: Transport, rpc_registry: &AcpRegistry) -> TransportImpl {
     match transport {
-        Transport::Acp => TransportImpl::new(RpcTransport::new(TransportKind::Acp)),
-        Transport::AppServer => TransportImpl::new(RpcTransport::new(TransportKind::AppServer)),
-        Transport::PiRpc => TransportImpl::new(RpcTransport::new(TransportKind::PiRpc)),
+        Transport::Acp => {
+            TransportImpl::new(RpcTransport::new(TransportKind::Acp, rpc_registry.clone()))
+        }
+        Transport::AppServer => TransportImpl::new(RpcTransport::new(
+            TransportKind::AppServer,
+            rpc_registry.clone(),
+        )),
+        Transport::PiRpc => TransportImpl::new(RpcTransport::new(
+            TransportKind::PiRpc,
+            rpc_registry.clone(),
+        )),
         Transport::Pty => TransportImpl::new(PtyTransport),
     }
 }

@@ -31,11 +31,9 @@ impl AuthorFilter {
         if self.pubkeys.contains(&message.author_pubkey) {
             return true;
         }
-        let (profile, session) = state.with_store(|store| {
-            let profile = store.get_profile(&message.author_pubkey).ok().flatten();
-            let session = store.get_session(&message.author_pubkey).ok().flatten();
-            (profile, session)
-        });
+        let profile = state.view().get_profile(&message.author_pubkey);
+        let session =
+            state.with_store(|store| store.get_session(&message.author_pubkey).ok().flatten());
         self.labels.iter().any(|label| {
             identity_matches(
                 label,

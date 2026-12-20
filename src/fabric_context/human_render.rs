@@ -1,11 +1,11 @@
 use crate::console_style::NameColors;
+use crate::fabric::nip29::view::Nip29View;
 use crate::fabric_context::model::*;
-use crate::state::Store;
 use crate::util::{truncate_words, CHAT_RENDER_WORD_LIMIT};
 use owo_colors::OwoColorize as _;
 use std::fmt::Write as _;
 pub(in crate::fabric_context) fn render_human_view(
-    store: &Store,
+    nip29: &Nip29View,
     view: &FabricView,
     colors: NameColors,
 ) -> String {
@@ -21,7 +21,7 @@ pub(in crate::fabric_context) fn render_human_view(
     render_agents(&mut out, &agents, "Available agents", color);
     if let Some(workspaces) = &view.workspaces {
         for workspace in workspaces {
-            render_human_workspace(store, &mut out, workspace, colors);
+            render_human_workspace(nip29, &mut out, workspace, colors);
         }
     }
     for notice in &view.notices {
@@ -45,7 +45,7 @@ pub(in crate::fabric_context) fn render_human_view(
 }
 
 fn render_human_workspace(
-    store: &Store,
+    nip29: &Nip29View,
     out: &mut String,
     view: &WorkspaceView,
     colors: NameColors,
@@ -55,7 +55,7 @@ fn render_human_workspace(
     let root = if color {
         colors.paint(
             &root,
-            &crate::workspace::name_for_root(store, &view.name),
+            &crate::workspace::name_for_root(nip29.groups(), &view.name),
             false,
         )
     } else {
