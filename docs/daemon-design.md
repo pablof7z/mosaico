@@ -102,15 +102,20 @@ subscription id.
 
 Observed events flow through one demux:
 
-1. read the complete content level;
-2. record the event-id arrival fence before product dispatch;
-3. decode product messages, reactions, statuses, and orchestration commands;
-4. create local inbox or claim rows only for daemon-owned execution work;
-5. wake the exact local session or schedule recovery.
+1. read the complete content level and derive current status departures;
+2. on demux start, replay every current content event once for crash recovery;
+3. on later view wakes, skip event ids already observed by this demux and use
+   the durable arrival ledger to reject cache misses that are old events;
+4. record a genuinely new event-id arrival fence before product dispatch;
+5. decode product messages, reactions, statuses, and orchestration commands;
+6. create local inbox or claim rows only for daemon-owned execution work;
+7. wake the exact local session or schedule recovery.
 
-The arrival ledger stores ids and sequence only. Public reads continue to come
-from the current NIP-29 view, so a relay removal retracts a message even when a
-local idempotency or inbox record remains.
+The arrival ledger stores ids and sequence only. Its rows are permanent because
+an old event can remain in or return to the complete relay view; forgetting its
+id would repeat local effects. Public reads continue to come from the current
+NIP-29 view, so a relay removal retracts a message even when a local idempotency
+or inbox record remains.
 
 ### Claim retries
 
