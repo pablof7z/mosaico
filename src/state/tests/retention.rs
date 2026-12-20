@@ -35,6 +35,31 @@ fn retention_prune_preserves_pending_inbox() {
 }
 
 #[test]
+fn retention_preserves_arrival_tombstones_for_events_still_projected_by_the_relay() {
+    let s = Store::open_memory().unwrap();
+    s.record_event_arrival("old-event").unwrap();
+    s.record_event_arrival("new-event").unwrap();
+
+    let report = s.prune_retained_state_before(1_000_000).unwrap();
+
+    assert_eq!(report.total(), 0);
+    assert_eq!(count_rows(&s, "event_arrivals"), 2);
+    assert_eq!(s.claim_event_arrival("old-event").unwrap(), (1, false));
+}
+
+#[test]
+fn replayed_arrivals_do_not_consume_new_sequence_numbers() {
+    let s = Store::open_memory().unwrap();
+    assert_eq!(s.claim_event_arrival("first").unwrap(), (1, true));
+    for _ in 0..1_000 {
+        assert_eq!(s.claim_event_arrival("first").unwrap(), (1, false));
+    }
+
+    assert_eq!(s.claim_event_arrival("second").unwrap(), (2, true));
+    assert_eq!(s.latest_event_arrival_sequence().unwrap(), 2);
+}
+
+#[test]
 fn retention_prunes_finished_native_outcomes_but_keeps_open_attempts() {
     let s = Store::open_memory().unwrap();
     let finished = s
