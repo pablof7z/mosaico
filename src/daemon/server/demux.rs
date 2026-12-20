@@ -5,7 +5,7 @@
 //! arrival, inbox, and event-claim rows make local effects replay-safe.
 
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 mod arrival;
 mod attachments;
@@ -39,7 +39,8 @@ pub(super) fn spawn_demux(state: Arc<DaemonState>) {
     let task = tokio::spawn(async move {
         let state = task_state;
         let mut retries = claim_retries::Driver::new();
-        apply_current(&state).await;
+        let mut observed = HashSet::new();
+        apply_current_since(&state, &mut observed, true).await;
         loop {
             let due = retries.wait(&state);
             tokio::select! {
@@ -47,7 +48,7 @@ pub(super) fn spawn_demux(state: Arc<DaemonState>) {
                     if changed.is_err() {
                         return;
                     }
-                    apply_current(&state).await;
+                    apply_current_since(&state, &mut observed, false).await;
                     retries.view_changed();
                 }
                 () = state.dedup.claim_retry_scheduled.notified() => {}
@@ -66,18 +67,48 @@ pub(super) fn spawn_demux(state: Arc<DaemonState>) {
     }
 }
 
+#[cfg(test)]
 async fn apply_current(state: &Arc<DaemonState>) {
+    apply_current_since(state, &mut HashSet::new(), true).await;
+}
+
+/// Replay the complete current level once when this demux starts, then dispatch
+/// only events newly added to the level. The in-memory set tracks exactly the
+/// previous level, so its size is bounded by the relay projection. If an event
+/// leaves and later returns, its durable arrival row prevents repeated product
+/// effects. A daemon or demux restart replays the complete level once,
+/// preserving recovery after a crash between recording and dispatch.
+async fn apply_current_since(
+    state: &Arc<DaemonState>,
+    observed: &mut HashSet<String>,
+    replay_current: bool,
+) {
+    let previous = std::mem::take(observed);
     let view = state.nip29_view().current();
     let hosted = locally_hosted_pubkeys(state);
     let mut current_statuses = BTreeSet::new();
 
     for event in view.content() {
         apply_current_status(state, event, &hosted, &mut current_statuses);
-        let first_arrival = arrival::record_before_dispatch(state, &event.id.to_hex()).await;
-        dispatch_inbound(state, event, first_arrival);
+        let event_id = event.id.to_hex();
+        if !is_new_to_level(&previous, observed, &event_id) {
+            continue;
+        }
+        let first_arrival = arrival::record_before_dispatch(state, &event_id).await;
+        if replay_current || first_arrival {
+            dispatch_inbound(state, event, first_arrival);
+        }
     }
 
     apply_status_departures(state, &current_statuses);
+}
+
+fn is_new_to_level(
+    previous: &HashSet<String>,
+    current: &mut HashSet<String>,
+    event_id: &str,
+) -> bool {
+    current.insert(event_id.to_owned()) && !previous.contains(event_id)
 }
 
 fn apply_current_status(
@@ -212,4 +243,33 @@ fn finish_incoming(
         }
     }
     chat_ops::dispatch(state, event);
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_views_skip_arrival_claims_and_reintroduced_events_use_tombstones() {
+        let store = Store::open_memory().unwrap();
+        let mut previous = HashSet::new();
+        previous.insert("event".to_string());
+
+        let mut current = HashSet::new();
+        assert!(
+            !is_new_to_level(&previous, &mut current, "event"),
+            "an unchanged view skips SQLite"
+        );
+
+        let (_, first_arrival) = store.claim_event_arrival("event").unwrap();
+        assert!(first_arrival);
+        previous.clear();
+        current.clear();
+        assert!(
+            is_new_to_level(&previous, &mut current, "event"),
+            "the event returned to the view"
+        );
+        let (_, first_arrival) = store.claim_event_arrival("event").unwrap();
+        assert!(!first_arrival, "the durable tombstone prevents redispatch");
+    }
 }
