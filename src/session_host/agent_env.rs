@@ -1,5 +1,6 @@
 pub(crate) const PUBKEY: &str = "MOSAICO_PUBKEY";
 pub(crate) const NSEC: &str = "AGENT_NSEC";
+const AGENT: &str = "MOSAICO_AGENT";
 
 pub(crate) fn assign(
     env: &mut Vec<(String, String)>,
@@ -22,6 +23,13 @@ pub(crate) fn assign_launch(
     spec: &super::transport::LaunchSpec,
 ) {
     assign(env, env_remove, &spec.pubkey, &spec.agent_nsec);
+    assign_agent(env, env_remove, &spec.slug);
+}
+
+fn assign_agent(env: &mut Vec<(String, String)>, env_remove: &mut Vec<String>, slug: &str) {
+    env.retain(|(key, _)| key != AGENT);
+    env.push((AGENT.to_string(), slug.to_string()));
+    env_remove.retain(|key| key != AGENT);
 }
 
 fn is_identity_key(key: &str) -> bool {
@@ -66,6 +74,17 @@ mod tests {
             ]
         );
         assert_eq!(env_remove, vec!["DROP".to_string()]);
+    }
+
+    #[test]
+    fn assigned_agent_replaces_host_value_and_cannot_be_removed() {
+        let mut env = vec![(AGENT.into(), "host-agent".into())];
+        let mut env_remove = vec![AGENT.into()];
+
+        assign_agent(&mut env, &mut env_remove, "launch-agent");
+
+        assert_eq!(env, vec![(AGENT.into(), "launch-agent".into())]);
+        assert!(env_remove.is_empty());
     }
 
     #[test]

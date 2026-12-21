@@ -2,6 +2,41 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+pub(crate) const HOST_SESSION_ENV: &[&str] = &[
+    "AGENT_NSEC",
+    "AGENT_SESSION_NAME",
+    "CODEX_THREAD_ID",
+    "MOSAICO_AGENT",
+    "MOSAICO_ENDPOINT_ID",
+    "MOSAICO_OBSERVED_HARNESS",
+    "MOSAICO_PTY_SESSION",
+    "MOSAICO_PTY_SOCKET",
+    "MOSAICO_PUBKEY",
+    "MOSAICO_SPAWNED",
+    "MOSAICO_TRANSPORT",
+    "PI_CODING_AGENT",
+    "PI_CODING_AGENT_DIR",
+    "PI_MODEL",
+    "PI_PROVIDER",
+    "PI_REASONING_LEVEL",
+    "PI_SESSION_FILE",
+    "PI_SESSION_ID",
+];
+
+pub(crate) fn remove_host_session_env(command: &mut std::process::Command) {
+    for key in HOST_SESSION_ENV {
+        command.env_remove(key);
+    }
+}
+
+pub(crate) fn remove_inherited_host_session_env(env_remove: &mut Vec<String>) {
+    for key in HOST_SESSION_ENV {
+        if !env_remove.iter().any(|candidate| candidate == key) {
+            env_remove.push((*key).to_string());
+        }
+    }
+}
+
 /// Build a deterministic executable path for long-lived host processes.
 ///
 /// The daemon can be auto-started by hooks, GUI apps, SSH, or an interactive
@@ -108,6 +143,25 @@ fn executable_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_children_remove_every_inherited_session_binding_once() {
+        let mut env_remove = vec!["KEEP_REMOVED".to_string(), "CODEX_THREAD_ID".to_string()];
+
+        remove_inherited_host_session_env(&mut env_remove);
+
+        assert_eq!(
+            env_remove
+                .iter()
+                .filter(|key| key.as_str() == "CODEX_THREAD_ID")
+                .count(),
+            1
+        );
+        for key in HOST_SESSION_ENV {
+            assert!(env_remove.iter().any(|candidate| candidate == key));
+        }
+        assert!(env_remove.iter().any(|key| key == "KEEP_REMOVED"));
+    }
 
     #[test]
     fn restores_user_and_nvm_bins_to_restricted_service_path() {

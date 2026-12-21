@@ -65,12 +65,8 @@ impl SessionTransport for PtyTransport {
     async fn launch(&self, spec: &LaunchSpec) -> Result<SessionEndpoint> {
         let mut env = spec.prepared.pty.env.clone();
         let mut env_remove = spec.prepared.pty.env_remove.clone();
-        crate::session_host::agent_env::assign(
-            &mut env,
-            &mut env_remove,
-            &spec.pubkey,
-            &spec.agent_nsec,
-        );
+        crate::host_env::remove_inherited_host_session_env(&mut env_remove);
+        crate::session_host::agent_env::assign_launch(&mut env, &mut env_remove, spec);
         let meta = crate::pty::spawn_session(
             crate::pty::SpawnSessionArgs {
                 id: spec.prepared.pty.id.clone(),

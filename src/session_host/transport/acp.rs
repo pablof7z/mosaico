@@ -80,6 +80,7 @@ impl RpcTransport {
             std::path::PathBuf::from(&spec.abs_path),
             callbacks,
         )?;
+        crate::host_env::remove_inherited_host_session_env(&mut cfg.env_remove);
         crate::session_host::agent_env::assign_launch(&mut cfg.env, &mut cfg.env_remove, spec);
         Ok(cfg)
     }

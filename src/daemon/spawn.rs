@@ -2,26 +2,6 @@ use super::log_path;
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
 
-const HOST_SESSION_ENV: &[&str] = &[
-    "AGENT_NSEC",
-    "AGENT_SESSION_NAME",
-    "MOSAICO_AGENT",
-    "MOSAICO_ENDPOINT_ID",
-    "MOSAICO_OBSERVED_HARNESS",
-    "MOSAICO_PTY_SESSION",
-    "MOSAICO_PTY_SOCKET",
-    "MOSAICO_PUBKEY",
-    "MOSAICO_SPAWNED",
-    "MOSAICO_TRANSPORT",
-    "PI_CODING_AGENT",
-    "PI_CODING_AGENT_DIR",
-    "PI_MODEL",
-    "PI_PROVIDER",
-    "PI_REASONING_LEVEL",
-    "PI_SESSION_FILE",
-    "PI_SESSION_ID",
-];
-
 /// Fork a detached `mosaico daemon`: own session (`setsid` via
 /// `process_group(0)`), stdio → daemon.log, survives the parent exiting.
 ///
@@ -54,7 +34,7 @@ pub(super) fn spawn_detached_daemon() -> Result<std::process::Child> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(log))
         .stderr(std::process::Stdio::from(log_err));
-    remove_host_session_env(&mut command);
+    crate::host_env::remove_host_session_env(&mut command);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -63,12 +43,6 @@ pub(super) fn spawn_detached_daemon() -> Result<std::process::Child> {
     command
         .spawn()
         .with_context(|| format!("spawning detached daemon from {}", exe.display()))
-}
-
-fn remove_host_session_env(command: &mut std::process::Command) {
-    for key in HOST_SESSION_ENV {
-        command.env_remove(key);
-    }
 }
 
 fn daemon_executable(override_exe: Option<PathBuf>, current_exe: PathBuf) -> Result<PathBuf> {
@@ -130,11 +104,11 @@ mod tests {
     fn detached_daemon_does_not_inherit_host_session_identity() {
         let mut command = std::process::Command::new("mosaico");
         command.env("MOSAICO_HOME", "/tmp/selected-instance");
-        for key in HOST_SESSION_ENV {
+        for key in crate::host_env::HOST_SESSION_ENV {
             command.env(key, "leaked-host-session-value");
         }
 
-        remove_host_session_env(&mut command);
+        crate::host_env::remove_host_session_env(&mut command);
 
         let env = command
             .get_envs()
@@ -144,7 +118,7 @@ mod tests {
             env.get(std::ffi::OsStr::new("MOSAICO_HOME")),
             Some(&Some(std::ffi::OsString::from("/tmp/selected-instance")))
         );
-        for key in HOST_SESSION_ENV {
+        for key in crate::host_env::HOST_SESSION_ENV {
             assert_eq!(env.get(std::ffi::OsStr::new(key)), Some(&None));
         }
     }
