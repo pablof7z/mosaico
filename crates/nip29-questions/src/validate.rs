@@ -150,14 +150,14 @@ pub fn valid_question_answers(questions: &[Question], answers: &[QuestionAnswer]
             return false;
         }
         match question.kind {
-            QuestionKind::Freeform => {
+            QuestionKind::Freeform | QuestionKind::SingleChoice => {
                 value.values.len() == 1
                     && canonical_text(&value.values[0], MAX_CONTENT_CHARS).is_some()
             }
-            QuestionKind::SingleChoice => {
-                value.values.len() == 1 && option_ids(question).is_superset(&selected)
-            }
-            QuestionKind::MultipleChoice => option_ids(question).is_superset(&selected),
+            QuestionKind::MultipleChoice => value
+                .values
+                .iter()
+                .all(|entry| canonical_text(entry, MAX_CONTENT_CHARS).is_some()),
         }
     })
 }
@@ -216,10 +216,6 @@ fn normalize_optional_description(
         }
         _ => Ok(None),
     }
-}
-
-fn option_ids(question: &Question) -> BTreeSet<&String> {
-    question.options.iter().map(|option| &option.id).collect()
 }
 
 fn canonical_answers(

@@ -130,7 +130,7 @@ mod tests {
             created_at: 30,
             answers: vec![QuestionAnswer {
                 question_id: "rollout".into(),
-                values: vec!["bogus".into()],
+                values: vec!["progressive".into(), "all_at_once".into()],
             }],
         };
         let older = AnswerBundle {
@@ -153,6 +153,36 @@ mod tests {
         };
         let selected = select_answer(&questions, [invalid, older, winner.clone()]).unwrap();
         assert_eq!(selected, winner);
+    }
+
+    #[test]
+    fn choice_questions_accept_custom_and_edited_text_answers() {
+        let single = sample_question();
+        let custom_single = AnswerBundle {
+            event_id: "c".repeat(64),
+            author: "1".repeat(64),
+            created_at: 40,
+            answers: vec![QuestionAnswer {
+                question_id: "rollout".into(),
+                values: vec!["Progressive, but start with internal team first".into()],
+            }],
+        };
+        assert!(valid_answer(&[single], &custom_single));
+
+        let multi = Question {
+            kind: QuestionKind::MultipleChoice,
+            ..sample_question()
+        };
+        let mixed_multi = AnswerBundle {
+            event_id: "d".repeat(64),
+            author: "1".repeat(64),
+            created_at: 41,
+            answers: vec![QuestionAnswer {
+                question_id: "rollout".into(),
+                values: vec!["progressive".into(), "Also notify ops".into()],
+            }],
+        };
+        assert!(valid_answer(&[multi], &mixed_multi));
     }
 
     #[test]

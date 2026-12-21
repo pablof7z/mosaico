@@ -303,14 +303,14 @@ async fn question_wait_skips_invalid_structured_answer_and_matches_valid_answer(
     let own = own_pubkeys(&rec);
     let backend = state.backend_pubkey();
 
-    // Malformed structured answer (unknown option id) must be skipped.
+    // Malformed structured answer (unknown question id) must be skipped.
     deliver_chat_with_tags(
         &state,
         &"b".repeat(64),
         X_CHANNEL,
         &peer,
-        "Rollout: bogus",
-        serde_json::json!([["e", &q_id, "", "root"], ["answer", "rollout", "bogus"],]),
+        "Unknown: bogus",
+        serde_json::json!([["e", &q_id, "", "root"], ["answer", "unknown_q", "bogus"],]),
     );
     assert!(
         drain_matching(
