@@ -2,6 +2,28 @@ use super::*;
 use std::process::Command;
 
 #[test]
+fn launch_owned_environment_wins_over_inherited_removals() {
+    let mut command = Command::new("/usr/bin/true");
+    let env = vec![("MOSAICO_ENDPOINT_ID".into(), "launch-endpoint".into())];
+    let env_remove = vec!["MOSAICO_ENDPOINT_ID".into(), "CODEX_THREAD_ID".into()];
+
+    apply_child_env(&mut command, &env, &env_remove);
+
+    let effective = command
+        .get_envs()
+        .map(|(key, value)| (key.to_owned(), value.map(ToOwned::to_owned)))
+        .collect::<std::collections::HashMap<_, _>>();
+    assert_eq!(
+        effective.get(std::ffi::OsStr::new("MOSAICO_ENDPOINT_ID")),
+        Some(&Some(std::ffi::OsString::from("launch-endpoint")))
+    );
+    assert_eq!(
+        effective.get(std::ffi::OsStr::new("CODEX_THREAD_ID")),
+        Some(&None)
+    );
+}
+
+#[test]
 fn endpoint_ids_are_unique_within_the_same_process_and_second() {
     let first = new_endpoint_id("grok");
     let second = new_endpoint_id("grok");

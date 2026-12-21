@@ -87,12 +87,7 @@ fn spawn_session_with_executable(
     if args.ephemeral {
         child.arg("--ephemeral");
     }
-    for (key, value) in &args.env {
-        child.env(key, value);
-    }
-    for key in &args.env_remove {
-        child.env_remove(key);
-    }
+    apply_child_env(&mut child, &args.env, &args.env_remove);
     child.arg("--").args(&args.command);
     child
         .stdin(Stdio::null())
@@ -201,6 +196,19 @@ pub(crate) fn new_endpoint_id(agent: &str) -> String {
         std::process::id(),
         process_nonce()
     )
+}
+
+fn apply_child_env(
+    command: &mut std::process::Command,
+    env: &[(String, String)],
+    env_remove: &[String],
+) {
+    for key in env_remove {
+        command.env_remove(key);
+    }
+    for (key, value) in env {
+        command.env(key, value);
+    }
 }
 
 fn process_nonce() -> &'static str {
