@@ -121,7 +121,7 @@ async fn apply_delivery_effects(
                 let result =
                     inject_planned_messages(state, rec, transport, &endpoint_id, &event_ids).await;
                 match result {
-                    Ok(true) => {
+                    Ok(prompt::InjectPlanOutcome::Injected) => {
                         record_message_injection(state, &pubkey);
                         if std::env::var("MOSAICO_DEBUG").is_ok() {
                             eprintln!(
@@ -130,7 +130,14 @@ async fn apply_delivery_effects(
                             );
                         }
                     }
-                    Ok(false) => {}
+                    Ok(prompt::InjectPlanOutcome::NoPending) => {}
+                    Ok(prompt::InjectPlanOutcome::Deferred(retry_after)) => {
+                        schedule_delivery_retry(
+                            state.clone(),
+                            pubkey,
+                            retry_after.as_secs().max(1),
+                        );
+                    }
                     Err(e) => {
                         let channels = state
                             .with_store(|store| store.peek_pending_for_pubkey(&pubkey))

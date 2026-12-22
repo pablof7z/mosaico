@@ -7,9 +7,12 @@ mod launch;
 mod meta;
 mod presentation;
 mod reap;
+mod rpc;
 mod supervisor;
 
-pub use client::{attach, attach_stream, inject, is_live, kill, list, resize, AttachStream};
+pub use client::{
+    attach, attach_stream, inject, is_live, kill, list, resize, AttachStream, InjectOutcome,
+};
 pub(crate) use exit_record::{
     persist as persist_exit_report, read_all as read_exit_reports, remove as remove_exit_report,
     SupervisorExitReport,

@@ -92,12 +92,7 @@ pub trait SessionTransport: Send + Sync {
     async fn resume(&self, spec: &LaunchSpec, resume: &ResumeSpec) -> Result<SessionEndpoint>;
 
     /// Deliver text; `submit` completes the turn.
-    async fn deliver(
-        &self,
-        ep: &EndpointRef,
-        text: &str,
-        submit: bool,
-    ) -> Result<DeliveryCompletion>;
+    async fn deliver(&self, ep: &EndpointRef, text: &str, submit: bool) -> Result<DeliveryOutcome>;
 
     fn is_live(&self, ep: &EndpointRef) -> bool;
 
@@ -167,7 +162,7 @@ impl TransportImpl {
         ep: &EndpointRef,
         text: &str,
         submit: bool,
-    ) -> Result<DeliveryCompletion> {
+    ) -> Result<DeliveryOutcome> {
         self.0.deliver(ep, text, submit).await
     }
 

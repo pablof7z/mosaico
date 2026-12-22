@@ -1,3 +1,4 @@
+use super::input_floor::PtyInput;
 use super::{trace, trace_bytes};
 use crate::pty::{ConditionalKillOutcome, PresentationSnapshot};
 use anyhow::Result;
@@ -129,7 +130,7 @@ pub(super) fn kill_if_headless(
 
 pub(super) fn attach_client(
     mut reader: BufReader<UnixStream>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    pty_input: Arc<PtyInput>,
     clients: &Clients,
     backlog: &Arc<Mutex<VecDeque<u8>>>,
 ) -> Result<()> {
@@ -178,9 +179,10 @@ pub(super) fn attach_client(
                 }
                 Ok(n) => {
                     trace_bytes("supervisor attach", &buf[..n]);
-                    let mut writer = writer.lock().unwrap_or_else(|poison| poison.into_inner());
-                    let result = writer.write_all(&buf[..n]).and_then(|_| writer.flush());
-                    if result.is_err() {
+                    if pty_input
+                        .write_client_bytes(&buf[..n], Instant::now())
+                        .is_err()
+                    {
                         trace("supervisor attach write error");
                         break;
                     }

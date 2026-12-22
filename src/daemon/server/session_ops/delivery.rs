@@ -38,6 +38,10 @@ fn prune_debounce(state: &DaemonState, active_pubkeys: &HashSet<String>, scan_st
     );
 }
 
+/// Maximum time `deliver_spawn_prompt` waits for a human-held PTY floor to
+/// clear before giving up so the `spawn` RPC cannot hang indefinitely.
+const SPAWN_PROMPT_DEFER_DEADLINE: Duration = Duration::from_secs(10);
+
 /// Deliver a fresh session's opening prompt over whichever transport hosts it:
 /// ACP via a JSON-RPC `deliver` (submit=true → a fresh turn), PTY via the
 /// bracketed-paste spawn inject. The ACP child lives in the daemon registry, so
@@ -53,16 +57,33 @@ pub(crate) async fn deliver_spawn_prompt(
 ) {
     let transport = transport_for_kind(endpoint.kind, state.rpc_registry());
     tokio::time::sleep(transport.opening_delivery_delay()).await;
-    let completion = match transport.deliver(endpoint, text, true).await {
-        Ok(completion) => completion,
-        Err(error) => {
-            tracing::warn!(
-                endpoint = %endpoint.endpoint_id,
-                transport = endpoint.kind.as_str(),
-                error = %format!("{error:#}"),
-                "failed to deliver spawn prompt"
-            );
-            return;
+    let deadline = tokio::time::Instant::now() + SPAWN_PROMPT_DEFER_DEADLINE;
+    let completion = loop {
+        match transport.deliver(endpoint, text, true).await {
+            Ok(crate::session_host::transport::DeliveryOutcome::Delivered(completion)) => {
+                break completion;
+            }
+            Ok(crate::session_host::transport::DeliveryOutcome::Deferred { retry_after }) => {
+                let now = tokio::time::Instant::now();
+                if !transport.is_live(endpoint) || now >= deadline {
+                    tracing::warn!(
+                        endpoint = %endpoint.endpoint_id,
+                        transport = endpoint.kind.as_str(),
+                        "spawn prompt remained deferred past deadline; leaving session open"
+                    );
+                    return;
+                }
+                tokio::time::sleep(retry_after.min(deadline - now)).await;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    endpoint = %endpoint.endpoint_id,
+                    transport = endpoint.kind.as_str(),
+                    error = %format!("{error:#}"),
+                    "failed to deliver spawn prompt"
+                );
+                return;
+            }
         }
     };
     let rec = match state.with_store(|store| store.get_session(pubkey)) {

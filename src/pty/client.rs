@@ -1,4 +1,6 @@
 use super::meta;
+use super::rpc;
+use super::supervisor::input_floor::InjectWireResponse;
 use anyhow::{bail, Context, Result};
 use crossterm::terminal;
 use std::io::{ErrorKind, Read, Write};
@@ -115,7 +117,20 @@ pub(super) fn startup_ready(id_or_path: &str) -> bool {
     stream.read_exact(&mut response).is_ok() && &response == b"READY\n"
 }
 
-pub fn inject(id_or_path: &str, text: &str, bracketed: bool, submit: bool) -> Result<()> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InjectOutcome {
+    Injected,
+    Deferred { retry_after: Duration },
+}
+
+const INJECT_RPC_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub fn inject(
+    id_or_path: &str,
+    text: &str,
+    bracketed: bool,
+    submit: bool,
+) -> Result<InjectOutcome> {
     let mut payload = Vec::new();
     if bracketed {
         payload.extend_from_slice(b"\x1b[200~");
@@ -124,20 +139,16 @@ pub fn inject(id_or_path: &str, text: &str, bracketed: bool, submit: bool) -> Re
     if bracketed {
         payload.extend_from_slice(b"\x1b[201~");
     }
-    send_inject(id_or_path, &payload)?;
-    if submit {
-        std::thread::sleep(Duration::from_millis(30));
-        send_inject(id_or_path, b"\r")?;
+    let header = format!("INJECT {} {}\n", u8::from(submit), payload.len());
+    let response: InjectWireResponse =
+        rpc::request_with_payload(id_or_path, &header, &payload, INJECT_RPC_TIMEOUT)?;
+    match response {
+        InjectWireResponse::Injected => Ok(InjectOutcome::Injected),
+        InjectWireResponse::Deferred { retry_after_ms, .. } => Ok(InjectOutcome::Deferred {
+            retry_after: Duration::from_millis(retry_after_ms),
+        }),
+        InjectWireResponse::Error { detail } => bail!("PTY inject failed: {detail}"),
     }
-    Ok(())
-}
-
-fn send_inject(id_or_path: &str, payload: &[u8]) -> Result<()> {
-    let mut stream = connect(id_or_path)?;
-    writeln!(stream, "INJECT {}", payload.len())?;
-    stream.write_all(payload)?;
-    stream.flush()?;
-    Ok(())
 }
 
 pub fn kill(id_or_path: &str) -> Result<()> {

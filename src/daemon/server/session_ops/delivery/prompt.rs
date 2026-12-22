@@ -1,14 +1,21 @@
 use crate::daemon::server::DaemonState;
-use crate::session_host::transport::{EndpointRef, TransportImpl, TransportKind};
+use crate::session_host::transport::{DeliveryOutcome, EndpointRef, TransportImpl, TransportKind};
 use crate::util::now_secs;
 use anyhow::Result;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[path = "prompt/managed_turn.rs"]
 mod managed_turn;
 #[cfg(test)]
 #[path = "prompt/tests.rs"]
 mod tests;
+
+pub(super) enum InjectPlanOutcome {
+    Injected,
+    NoPending,
+    Deferred(Duration),
+}
 
 pub(crate) struct RenderedInboxPrompt {
     pub(crate) text: String,
@@ -104,7 +111,7 @@ pub(super) async fn inject_planned_messages(
     transport: &TransportImpl,
     endpoint_id: &str,
     event_ids: &[String],
-) -> Result<bool> {
+) -> Result<InjectPlanOutcome> {
     let endpoint = EndpointRef {
         kind: transport.kind(),
         endpoint_id: endpoint_id.to_string(),
@@ -116,7 +123,7 @@ pub(super) async fn inject_planned_messages(
         );
     }
     let Some(prompt) = collect_pending_prompt(state, rec, event_ids).await? else {
-        return Ok(false);
+        return Ok(InjectPlanOutcome::NoPending);
     };
 
     // The session may have started a turn while we were rendering the prompt.
@@ -132,11 +139,24 @@ pub(super) async fn inject_planned_messages(
                 &prompt.channels,
                 "PTY wake readiness check",
             );
-            return current.map(|_| false);
+            return current.map(|_| InjectPlanOutcome::NoPending);
         }
     }
 
-    let delivered = transport.deliver(&endpoint, &prompt.text, true).await;
+    let delivered = match transport.deliver(&endpoint, &prompt.text, true).await {
+        Ok(DeliveryOutcome::Delivered(completion)) => Ok(completion),
+        Ok(DeliveryOutcome::Deferred { retry_after }) => {
+            reenqueue_after_failure(
+                state,
+                rec,
+                &prompt.chat_ids,
+                &prompt.channels,
+                "deferred transport delivery",
+            );
+            return Ok(InjectPlanOutcome::Deferred(retry_after));
+        }
+        Err(error) => Err(error),
+    };
     let completion = match finish_delivery(
         state,
         &rec.pubkey,
@@ -174,7 +194,7 @@ pub(super) async fn inject_planned_messages(
         completion,
     )
     .await?;
-    Ok(true)
+    Ok(InjectPlanOutcome::Injected)
 }
 
 /// If the harness never fires user-prompt-submit for a PTY paste, roll the

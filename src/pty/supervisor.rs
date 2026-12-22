@@ -6,16 +6,19 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[path = "supervisor/clients.rs"]
 mod clients;
+#[path = "supervisor/input_floor.rs"]
+pub(super) mod input_floor;
 #[path = "supervisor/session_exit.rs"]
 mod session_exit;
 #[path = "supervisor/termination.rs"]
 mod termination;
 
 use clients::{attach_client, fanout, kill_if_headless, snapshot, Clients};
+use input_floor::PtyInput;
 
 const BACKLOG_LIMIT: usize = 256 * 1024;
 
@@ -87,7 +90,7 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
     {
         eprintln!("[mosaico pty supervisor] could not persist child identity: {error:#}");
     }
-    let writer = Arc::new(Mutex::new(pair.master.take_writer()?));
+    let pty_input = PtyInput::new(pair.master.take_writer()?);
     let mut output_pump = Some(spawn_output_pump(
         pair.master.try_clone_reader()?,
         clients.clone(),
@@ -102,7 +105,7 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
         &args.agent,
         &listener,
         pair.master.as_ref(),
-        &writer,
+        &pty_input,
         child.as_mut(),
         &clients,
         &backlog,
@@ -203,7 +206,7 @@ fn run_accept_loop(
     agent: &str,
     listener: &UnixListener,
     master: &(dyn portable_pty::MasterPty + Send),
-    writer: &Arc<Mutex<Box<dyn Write + Send>>>,
+    pty_input: &Arc<PtyInput>,
     child: &mut (dyn portable_pty::Child + Send + Sync),
     clients: &Clients,
     backlog: &Arc<Mutex<VecDeque<u8>>>,
@@ -220,7 +223,7 @@ fn run_accept_loop(
                 stream
                     .set_nonblocking(false)
                     .context("setting accepted pty client socket blocking")?;
-                match handle_client(stream, master, writer, child, clients, backlog) {
+                match handle_client(stream, master, pty_input, child, clients, backlog) {
                     Ok(Some((status, _presentation))) => {
                         session_exit_guard.record_child_exit(agent, &status, output_pump);
                         return Ok(());
@@ -257,7 +260,7 @@ const CLIENT_COMMAND_READ_TIMEOUT: Duration = Duration::from_secs(5);
 fn handle_client(
     stream: UnixStream,
     master: &(dyn portable_pty::MasterPty + Send),
-    writer: &Arc<Mutex<Box<dyn Write + Send>>>,
+    pty_input: &Arc<PtyInput>,
     child: &mut (dyn portable_pty::Child + Send + Sync),
     clients: &Clients,
     backlog: &Arc<Mutex<VecDeque<u8>>>,
@@ -278,10 +281,15 @@ fn handle_client(
                     pixel_height: 0,
                 });
             }
-            attach_client(reader, writer.clone(), clients, backlog)?;
+            attach_client(reader, pty_input.clone(), clients, backlog)?;
             Ok(None)
         }
-        ["INJECT", len] => {
+        ["INJECT", submit_flag, len] => {
+            let submit = match *submit_flag {
+                "0" => false,
+                "1" => true,
+                other => anyhow::bail!("invalid INJECT submit flag: {other}"),
+            };
             let len = len.parse::<usize>().context("invalid INJECT length")?;
             if len > MAX_INJECT_BYTES {
                 anyhow::bail!("INJECT payload {len} bytes exceeds {MAX_INJECT_BYTES}-byte limit");
@@ -289,9 +297,14 @@ fn handle_client(
             let mut payload = vec![0_u8; len];
             reader.read_exact(&mut payload)?;
             trace_bytes("supervisor inject", &payload);
-            let mut writer = writer.lock().unwrap();
-            writer.write_all(&payload)?;
-            writer.flush()?;
+            let mut stream = reader.into_inner();
+            let pty_input = pty_input.clone();
+            std::thread::spawn(move || {
+                let response = pty_input.try_inject(&payload, submit, Instant::now());
+                let _ = serde_json::to_writer(&mut stream, &response)
+                    .and_then(|_| stream.write_all(b"\n").map_err(serde_json::Error::io))
+                    .and_then(|_| stream.flush().map_err(serde_json::Error::io));
+            });
             Ok(None)
         }
         ["RESIZE", rows, cols] => {

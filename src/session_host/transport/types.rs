@@ -1,4 +1,11 @@
 use super::{TransportImpl, TransportKind};
+use std::time::Duration;
+
+/// Result of attempting to deliver text to a hosted session endpoint.
+pub enum DeliveryOutcome {
+    Delivered(DeliveryCompletion),
+    Deferred { retry_after: Duration },
+}
 
 /// How the owner can observe the completion of a submitted turn.
 ///

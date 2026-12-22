@@ -1,6 +1,6 @@
 use super::*;
 use crate::session_host::transport::{
-    DeliveryCompletion, EndpointRef, SessionEndpoint, SessionTransport, TransportKind,
+    DeliveryOutcome, EndpointRef, SessionEndpoint, SessionTransport, TransportKind,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -50,7 +50,7 @@ impl SessionTransport for MismatchedEndpointTransport {
         _endpoint: &EndpointRef,
         _text: &str,
         _submit: bool,
-    ) -> Result<DeliveryCompletion> {
+    ) -> Result<DeliveryOutcome> {
         unreachable!("rollback test never delivers")
     }
 

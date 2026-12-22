@@ -6,7 +6,7 @@ use crate::session_host::transport::acp_spawn::{
     spawn_app_server_turn, spawn_pi_prompt, spawn_pi_steer,
 };
 use crate::session_host::transport::{
-    DeliveryCompletion, EndpointRef, LaunchSpec, PreparedLaunch, ResumeSpec, RpcLaunchSpec,
+    DeliveryOutcome, EndpointRef, LaunchSpec, PreparedLaunch, ResumeSpec, RpcLaunchSpec,
     SessionEndpoint, SessionTransport, TransportKind,
 };
 use anyhow::{Context, Result};
@@ -140,12 +140,7 @@ impl SessionTransport for RpcTransport {
         })
     }
 
-    async fn deliver(
-        &self,
-        ep: &EndpointRef,
-        text: &str,
-        submit: bool,
-    ) -> Result<DeliveryCompletion> {
+    async fn deliver(&self, ep: &EndpointRef, text: &str, submit: bool) -> Result<DeliveryOutcome> {
         if ep.kind != self.kind {
             anyhow::bail!(
                 "{} transport cannot deliver to {} endpoint",
@@ -223,7 +218,7 @@ impl SessionTransport for RpcTransport {
                 }
             }
         };
-        Ok(completion)
+        Ok(DeliveryOutcome::Delivered(completion))
     }
 
     fn is_live(&self, ep: &EndpointRef) -> bool {

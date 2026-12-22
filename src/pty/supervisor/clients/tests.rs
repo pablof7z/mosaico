@@ -7,7 +7,7 @@ fn attach(clients: &Clients) -> UnixStream {
     let reader = BufReader::new(supervisor);
     attach_client(
         reader,
-        Arc::new(Mutex::new(Box::new(Vec::<u8>::new()))),
+        PtyInput::new(Box::new(Vec::<u8>::new())),
         clients,
         &Arc::new(Mutex::new(VecDeque::new())),
     )

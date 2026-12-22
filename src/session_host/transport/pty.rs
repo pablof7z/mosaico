@@ -3,8 +3,8 @@
 use anyhow::Result;
 
 use super::{
-    DeliveryCompletion, EndpointDescriptor, EndpointRef, LaunchSpec, ResumeSpec, SessionEndpoint,
-    SessionTransport, TransportKind,
+    DeliveryCompletion, DeliveryOutcome, EndpointDescriptor, EndpointRef, LaunchSpec, ResumeSpec,
+    SessionEndpoint, SessionTransport, TransportKind,
 };
 
 pub struct PtyTransport;
@@ -89,21 +89,21 @@ impl SessionTransport for PtyTransport {
         self.launch(spec).await
     }
 
-    async fn deliver(
-        &self,
-        ep: &EndpointRef,
-        text: &str,
-        submit: bool,
-    ) -> Result<DeliveryCompletion> {
-        if !self.is_live(ep) {
-            anyhow::bail!("pty session {} is not live", ep.endpoint_id);
+    async fn deliver(&self, ep: &EndpointRef, text: &str, submit: bool) -> Result<DeliveryOutcome> {
+        let endpoint_id = ep.endpoint_id.clone();
+        let text = text.to_string();
+        let outcome = tokio::task::spawn_blocking(move || {
+            crate::pty::inject(&endpoint_id, &text, true, submit)
+        })
+        .await??;
+        match outcome {
+            crate::pty::InjectOutcome::Injected => Ok(DeliveryOutcome::Delivered(
+                DeliveryCompletion::ExternallyObserved,
+            )),
+            crate::pty::InjectOutcome::Deferred { retry_after } => {
+                Ok(DeliveryOutcome::Deferred { retry_after })
+            }
         }
-        crate::pty::inject(&ep.endpoint_id, text, true, false)?;
-        if submit {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            crate::pty::inject(&ep.endpoint_id, "", false, true)?;
-        }
-        Ok(DeliveryCompletion::ExternallyObserved)
     }
 
     fn is_live(&self, ep: &EndpointRef) -> bool {

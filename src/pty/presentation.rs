@@ -1,10 +1,7 @@
 //! Typed presentation-state protocol for a live PTY supervisor.
 
-use super::meta;
-use serde::de::DeserializeOwned;
+use super::rpc;
 use std::fmt;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -54,7 +51,8 @@ impl std::error::Error for PresentationUnavailable {}
 pub(crate) fn presentation_snapshot(
     id_or_path: &str,
 ) -> Result<PresentationSnapshot, PresentationUnavailable> {
-    request(id_or_path, "PRESENTATION\n", Duration::from_millis(100))
+    rpc::request(id_or_path, "PRESENTATION\n", Duration::from_millis(100))
+        .map_err(|error| PresentationUnavailable::new(error.to_string()))
 }
 
 pub(crate) fn presentation_observation(
@@ -70,40 +68,12 @@ pub(crate) fn kill_if_headless_at(
     id_or_path: &str,
     expected_epoch: u64,
 ) -> Result<ConditionalKillOutcome, PresentationUnavailable> {
-    request(
+    rpc::request(
         id_or_path,
         &format!("KILL_IF_HEADLESS {expected_epoch}\n"),
         Duration::from_secs(4),
     )
-}
-
-fn request<T: DeserializeOwned>(
-    id_or_path: &str,
-    command: &str,
-    timeout: Duration,
-) -> Result<T, PresentationUnavailable> {
-    let path = meta::resolve_socket(id_or_path);
-    let mut stream = UnixStream::connect(&path)
-        .map_err(|error| PresentationUnavailable::new(format!("{}: {error}", path.display())))?;
-    stream
-        .write_all(command.as_bytes())
-        .and_then(|_| stream.flush())
-        .map_err(|error| PresentationUnavailable::new(format!("request write failed: {error}")))?;
-    stream
-        .set_read_timeout(Some(timeout))
-        .map_err(|error| PresentationUnavailable::new(format!("read timeout failed: {error}")))?;
-    let mut response = String::new();
-    let read = BufReader::new(stream)
-        .read_line(&mut response)
-        .map_err(|error| PresentationUnavailable::new(format!("response read failed: {error}")))?;
-    if read == 0 {
-        return Err(PresentationUnavailable::new(
-            "supervisor closed without a response",
-        ));
-    }
-    serde_json::from_str(response.trim()).map_err(|error| {
-        PresentationUnavailable::new(format!("invalid supervisor response: {error}"))
-    })
+    .map_err(|error| PresentationUnavailable::new(error.to_string()))
 }
 
 #[cfg(test)]

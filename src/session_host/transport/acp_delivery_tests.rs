@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::rpc_harness::{Callbacks, Dialect, RpcHandle, SpawnConfig};
-use crate::session_host::transport::{DeliveryCompletion, EndpointRef, SessionTransport};
+use crate::session_host::transport::{
+    DeliveryCompletion, DeliveryOutcome, EndpointRef, SessionTransport,
+};
 
 pub(super) fn recording_cfg(capture: &std::path::Path, dialect: Dialect) -> SpawnConfig {
     let cwd = std::env::temp_dir();
@@ -87,10 +89,13 @@ async fn retained_rpc_transports_are_live_deliver_and_kill() {
             .is_err());
         assert!(wrong_transport.kill(&wrong_endpoint).await.is_err());
         assert!(transport.is_live(&endpoint));
-        let completion = transport
+        let DeliveryOutcome::Delivered(completion) = transport
             .deliver(&endpoint, "positive RPC delivery", true)
             .await
-            .unwrap();
+            .unwrap()
+        else {
+            panic!("RPC delivery must not defer");
+        };
 
         let request = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
@@ -157,10 +162,13 @@ async fn submitted_app_server_delivery_steers_an_active_turn() {
         kind: TransportKind::AppServer,
         endpoint_id: endpoint_id.clone(),
     };
-    let completion = transport
+    let DeliveryOutcome::Delivered(completion) = transport
         .deliver(&endpoint, "mid-turn human message", true)
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("active app-server steer must not defer");
+    };
     let request = tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
             if let Ok(bytes) = std::fs::read(&capture) {
