@@ -83,6 +83,7 @@ Inline exceptions for script-enforced checks go on the offending line as:
 | `docs/state-schema.md` matches `SCHEMA_VERSION` | `src/architecture_tests.rs::state_schema_doc_matches_code_schema_version` (`just test-unit`, CI) |
 | Integration-test helpers live under subdirectories loaded via `#[path]` | `scripts/check_integration_helpers.sh` (`just structure-check`, CI) |
 | Single hosted-open seam in `src/daemon/server/session_ops/launch/hosted.rs` | `scripts/check_hosted_open_seam.sh` (`just structure-check`, CI) |
+| Working terminal sessions receive directed mentions through hooks. Inbox pastes wake idle sessions. | The inbox delivery path in `src/daemon/server/session_ops/delivery/` and `working_launch_session_receives_operator_kind9_through_hook` (`just test-local-nip29`, CI) |
 | No temporal planning files (`PLAN*.md`, `TODO*.md`, `ROADMAP*.md`, `M[0-9]*.md`, `Plans/*`), committed reviews, or inline `// TODO:` in `src/` | `scripts/check_planning_hygiene.sh` (`just structure-check`, CI) |
 | No Cargo build/test/lint/fmt/install commands in `justfile`, `scripts/`, `.github/workflows/`, or `skills/mosaico-dev/` | `scripts/check_no_cargo_commands.sh` (`just structure-check`, CI) |
 | No bare-name daemon kills (`pkill -x mosaico`, `killall mosaico`); systemd units set `KillMode=process` | `scripts/check_daemon_restart_safety.sh` (`just structure-check`, CI) |

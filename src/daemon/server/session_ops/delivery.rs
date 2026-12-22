@@ -81,55 +81,12 @@ pub(crate) async fn deliver_spawn_prompt(
     }
 }
 
-pub(crate) async fn inject_pending_messages_pty(
-    state: &Arc<DaemonState>,
-    rec: &crate::state::Session,
-    endpoint_id: &str,
-) -> Result<bool> {
-    let pending = state.with_store(|s| s.peek_pending_for_pubkey(&rec.pubkey))?;
-    if pending.is_empty() {
-        return Ok(false);
-    };
-    let transport = transport_for_kind(TransportKind::Pty, state.rpc_registry());
-    let endpoint = EndpointRef {
-        kind: TransportKind::Pty,
-        endpoint_id: endpoint_id.to_string(),
-    };
-    let fact = delivery_scan_fact(
-        state,
-        rec,
-        pending.iter().map(|row| row.event_id.clone()).collect(),
-        Some(endpoint_id.to_string()),
-        transport.is_live(&endpoint),
-        true,
-    );
-    let decision = crate::reconcile::delivery::decide(&fact);
-    let effects = crate::reconcile::delivery::effects(decision.as_ref());
-    for effect in effects {
-        if let crate::reconcile::DeliveryEffect::Inject {
-            endpoint_id,
-            event_ids,
-            ..
-        } = effect
-        {
-            let injected =
-                inject_planned_messages(state, rec, &transport, &endpoint_id, &event_ids).await?;
-            if injected {
-                record_message_injection(state, &rec.pubkey);
-            }
-            return Ok(injected);
-        }
-    }
-    Ok(false)
-}
-
 fn delivery_scan_fact(
     state: &DaemonState,
     rec: &crate::state::Session,
     pending_event_ids: Vec<String>,
     endpoint_id: Option<String>,
     endpoint_live: bool,
-    force: bool,
 ) -> crate::reconcile::DeliveryScanFact {
     crate::reconcile::DeliveryScanFact {
         pubkey: rec.pubkey.clone(),
@@ -138,7 +95,6 @@ fn delivery_scan_fact(
         endpoint_live,
         last_injected_at: last_message_injection(state, &rec.pubkey),
         debounce_secs: MESSAGE_INJECT_DEBOUNCE_SECS,
-        force,
         at: now_secs(),
     }
 }

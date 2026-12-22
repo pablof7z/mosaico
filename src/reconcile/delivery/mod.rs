@@ -13,7 +13,6 @@ pub struct DeliveryScanFact {
     pub endpoint_live: bool,
     pub last_injected_at: Option<u64>,
     pub debounce_secs: u64,
-    pub force: bool,
     pub at: u64,
 }
 
@@ -67,7 +66,7 @@ pub fn decide(fact: &DeliveryScanFact) -> Option<DeliveryDecision> {
     }
     let last = fact.last_injected_at.unwrap_or(0);
     let elapsed = fact.at.saturating_sub(last);
-    if !fact.force && last > 0 && elapsed < fact.debounce_secs {
+    if last > 0 && elapsed < fact.debounce_secs {
         return Some(decision(
             fact,
             DeliveryAction::DeferDebounced,

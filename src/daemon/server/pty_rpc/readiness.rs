@@ -1,49 +1,5 @@
 use super::*;
 
-#[derive(serde::Deserialize)]
-struct PtySendParams {
-    session: String,
-}
-
-pub(in crate::daemon::server) async fn rpc_pty_send(
-    state: &Arc<DaemonState>,
-    params: &serde_json::Value,
-) -> Result<serde_json::Value> {
-    let p: PtySendParams =
-        serde::Deserialize::deserialize(params).context("parsing pty_send params")?;
-
-    let rec = state
-        .with_store(|store| super::super::resolution::resolve_public_session(store, &p.session))?
-        .with_context(|| "PTY send requires an npub, hex pubkey, or current handle")?;
-
-    let Some(pty_id) = pty_session_for(state, &rec) else {
-        return Ok(serde_json::json!({
-            "injected": false,
-            "reason": "no PTY endpoint registered for this session"
-        }));
-    };
-    if !crate::pty::is_live(&pty_id) {
-        return Ok(serde_json::json!({
-            "injected": false,
-            "pty_id": pty_id,
-            "reason": "PTY endpoint probe failed; bounded lifecycle reconciliation will verify ownership"
-        }));
-    }
-
-    let injected =
-        crate::daemon::server::session_ops::inject_pending_messages_pty(state, &rec, &pty_id)
-            .await?;
-    if injected {
-        Ok(serde_json::json!({ "injected": true, "pty_id": pty_id }))
-    } else {
-        Ok(serde_json::json!({
-            "injected": false,
-            "pty_id": pty_id,
-            "reason": "no unread messages for this session"
-        }))
-    }
-}
-
 /// Call `ensure_channel_ready` for the launch scope (the channel if given, else
 /// the root channel) before the hosted process is opened.
 ///
@@ -168,5 +124,3 @@ pub(in crate::daemon::server) async fn provision_before_spawn(
     }
     Ok(())
 }
-
-// ── pty_attach ────────────────────────────────────────────────────────────────

@@ -8,7 +8,6 @@ fn fact() -> DeliveryScanFact {
         endpoint_live: true,
         last_injected_at: None,
         debounce_secs: 20,
-        force: false,
         at: 100,
     }
 }

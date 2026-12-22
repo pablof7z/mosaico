@@ -3,7 +3,7 @@ use super::*;
 #[path = "pty_rpc/existing.rs"]
 mod existing;
 mod native_resume;
-mod send;
+mod readiness;
 mod spawn;
 mod status;
 #[cfg(test)]
@@ -12,7 +12,7 @@ mod tests;
 
 pub(super) use existing::rpc_pty_launch_existing;
 pub(super) use native_resume::rpc_pty_resume_native;
-pub(super) use send::{provision_before_spawn, rpc_pty_send};
+pub(super) use readiness::provision_before_spawn;
 pub(super) use spawn::rpc_pty_spawn;
 
 pub(super) async fn rpc_pty_status(state: &Arc<DaemonState>) -> Result<serde_json::Value> {
@@ -31,8 +31,6 @@ fn pty_session_for(state: &Arc<DaemonState>, session: &crate::state::Session) ->
         .ok()?
         .map(|locator| locator.locator_value)
 }
-
-// ── pty_send (manual pending-message injection) ───────────────────────────────
 
 #[derive(serde::Deserialize)]
 struct PtyAttachParams {

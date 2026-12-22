@@ -28,7 +28,7 @@ fn non_idempotent_method_is_not_retried_after_request_may_have_delivered() {
     let mut attempts = 0;
     let mut spawns = 0;
     let err = call_with_attempt(
-        "pty_send",
+        "channel_send",
         &serde_json::json!({}),
         |_, _| {
             attempts += 1;
@@ -80,7 +80,7 @@ fn pre_request_failure_can_retry_non_idempotent_method() {
     let mut attempts = 0;
     let mut spawns = 0;
     let value = call_with_attempt(
-        "pty_send",
+        "channel_send",
         &serde_json::json!({}),
         |_, _| {
             attempts += 1;

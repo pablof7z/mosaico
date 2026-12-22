@@ -1,5 +1,5 @@
 use crate::daemon::server::DaemonState;
-use crate::session_host::transport::{EndpointRef, TransportImpl};
+use crate::session_host::transport::{EndpointRef, TransportImpl, TransportKind};
 use crate::util::now_secs;
 use anyhow::Result;
 use std::sync::Arc;
@@ -118,6 +118,23 @@ pub(super) async fn inject_planned_messages(
     let Some(prompt) = collect_pending_prompt(state, rec, event_ids).await? else {
         return Ok(false);
     };
+
+    // The session may have started a turn while we were rendering the prompt.
+    if endpoint.kind == TransportKind::Pty {
+        let current = state.with_store(|s| s.get_session(&rec.pubkey));
+        if !matches!(&current, Ok(Some(session)) if session.is_running()
+            && session.runtime_generation == rec.runtime_generation && !session.is_working())
+        {
+            reenqueue_after_failure(
+                state,
+                rec,
+                &prompt.chat_ids,
+                &prompt.channels,
+                "PTY wake readiness check",
+            );
+            return current.map(|_| false);
+        }
+    }
 
     let delivered = transport.deliver(&endpoint, &prompt.text, true).await;
     let completion = match finish_delivery(

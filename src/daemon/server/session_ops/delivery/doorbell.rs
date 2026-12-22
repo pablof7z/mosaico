@@ -33,6 +33,11 @@ async fn ring_doorbells_inner(state: &Arc<DaemonState>) -> Result<()> {
         if crate::daemon::server::session_delivery::extension_delivery_live(state, &rec) {
             continue;
         }
+        // A working PTY session picks up mentions through its turn hooks.
+        // The doorbell can wake it once turn_end projects it back to idle.
+        if rec.is_working() && rec.admitted_transport == TransportKind::Pty.as_str() {
+            continue;
+        }
         let pubkey = rec.pubkey.clone();
         let pending = match state.with_store(|s| s.peek_pending_for_pubkey(&pubkey)) {
             Ok(pending) => pending,
@@ -90,7 +95,6 @@ async fn ring_doorbells_inner(state: &Arc<DaemonState>) -> Result<()> {
             pending.into_iter().map(|row| row.event_id).collect(),
             endpoint_id,
             endpoint_live,
-            false,
         );
         let decision = crate::reconcile::delivery::decide(&fact);
         let effects = crate::reconcile::delivery::effects(decision.as_ref());

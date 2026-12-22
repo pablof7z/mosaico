@@ -225,7 +225,6 @@ fn policy_plans_inject_for_live_endpoint_and_clears_dead() {
         endpoint_live: true,
         last_injected_at: None,
         debounce_secs: 20,
-        force: true,
         at: 100,
     })
     .unwrap();
@@ -246,7 +245,6 @@ fn policy_plans_inject_for_live_endpoint_and_clears_dead() {
         endpoint_live: false,
         last_injected_at: None,
         debounce_secs: 20,
-        force: true,
         at: 100,
     })
     .unwrap();

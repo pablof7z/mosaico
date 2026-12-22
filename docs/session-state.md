@@ -15,6 +15,11 @@ mid-turn activity, and automatic delivery together. Every local surface uses
 the same lifecycle projection. The presence publisher signs that projection as
 a kind:30315 lease for remote observers; it does not own a second state machine.
 
+For terminal sessions, automatic delivery pastes a prompt to wake an idle
+session. While a session is working, directed mentions stay in its inbox for
+the next harness hook. If any remain when the turn ends, automatic delivery
+checks the inbox again to wake the now-idle session.
+
 Fresh peer status is authoritative. A clean session end publishes `offline`
 immediately, while NIP-40 expiration makes an unrefreshed state `offline` for
 every viewer. Lease renewals refresh liveness without advancing the semantic

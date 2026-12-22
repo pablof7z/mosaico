@@ -239,9 +239,6 @@ native_thread_id, native_turn_id, error_message, error_details, finished_at}`.
 This diagnostic is separate from `state`; a failed native turn never invents a
 fifth presence state.
 
-### `pty_send`
-Sends keystrokes or text to a portable PTY session.
-
 ### `pty_spawn`
 Spawns a logical agent using its configured harness or the daemon's harness order.
 This interactive boundary selects PTY transport and may optionally pre-load a

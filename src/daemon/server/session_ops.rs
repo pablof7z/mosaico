@@ -5,9 +5,7 @@ mod admission;
 mod delivery;
 mod launch;
 
-pub(crate) use delivery::{
-    deliver_spawn_prompt, inject_pending_messages_pty, render_inbox_rows, ring_doorbells,
-};
+pub(crate) use delivery::{deliver_spawn_prompt, render_inbox_rows, ring_doorbells};
 pub(crate) use launch::{
     adopt_native_session, resume_agent, resume_agent_in_channel, spawn_agent,
     spawn_dispatched_ephemeral_agent, spawn_ephemeral_agent, spawn_ephemeral_agent_for_pubkey,

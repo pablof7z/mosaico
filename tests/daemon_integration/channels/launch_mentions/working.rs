@@ -66,7 +66,7 @@ fn install_hermes_profile_shim(
 }
 
 #[test]
-fn operator_kind9_injects_into_working_launch_session() {
+fn working_launch_session_receives_operator_kind9_through_hook() {
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let home = Home::new();
     write_config(&home, false);
@@ -118,9 +118,8 @@ fn operator_kind9_injects_into_working_launch_session() {
     )
     .expect("corrupt post-launch agent config");
 
-    let body = format!("operator relay injection {}", unique_session("body"));
+    let body = format!("operator relay mention {}", unique_session("body"));
     let event_id = rt().block_on(publish_user_kind9(&channel, &body, &rec.pubkey));
-    wait_for_injected_log(&log, &body);
 
     let mut observed = None;
     assert!(
@@ -132,6 +131,23 @@ fn operator_kind9_injects_into_working_launch_session() {
     );
     let observed = observed.expect("observed operator chat");
     assert_eq!(observed["body"].as_str(), Some(body.as_str()));
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            Store::open(&home.store_path())
+                .unwrap()
+                .peek_pending_for_pubkey(&rec.pubkey)
+                .unwrap()
+                .iter()
+                .any(|row| row.event_id == event_id)
+        }),
+        "the reply must be queued for the working session"
+    );
+    assert!(
+        !wait_until(Duration::from_secs(2), || {
+            std::fs::read_to_string(&log).is_ok_and(|text| text.contains(&body))
+        }),
+        "the doorbell pasted a user message while the session was working"
+    );
     let read_params = serde_json::json!({
         "session": &rec.pubkey,
         "channel": format!("#{channel}"),
@@ -151,6 +167,27 @@ fn operator_kind9_injects_into_working_launch_session() {
     .unwrap();
     rt().block_on(async {
         let mut client = DaemonClient::connect_or_spawn().await.expect("connect");
+        let hook_params = serde_json::json!({"pty_session": pty_id});
+        let first = client
+            .call("turn_check", hook_params.clone())
+            .await
+            .expect("check current turn");
+        assert!(
+            first["context"]
+                .as_str()
+                .is_some_and(|text| text.contains(&body)),
+            "the mid-turn hook did not receive the queued message: {first}"
+        );
+        let next = client
+            .call("turn_check", hook_params)
+            .await
+            .expect("check current turn again");
+        assert!(
+            next["context"]
+                .as_str()
+                .is_none_or(|text| !text.contains(&body)),
+            "the mid-turn hook received the message twice: {next}"
+        );
         client
             .call(
                 "turn_start",
@@ -266,14 +303,7 @@ fn native_hermes_profile_persists_admission_and_receives_tagged_delivery() {
         ["--profile", "builder"]
     );
 
-    Store::open(&home.store_path())
-        .unwrap()
-        .apply_session_turn_started(
-            &session.pubkey,
-            session.runtime_generation,
-            mosaico::util::now_secs(),
-        )
-        .expect("mark Hermes profile working");
+    assert!(!session.is_working());
     let body = format!("Hermes profile delivery {}", unique_session("body"));
     rt().block_on(publish_user_kind9(&channel, &body, &session.pubkey));
     wait_for_injected_log(&injected_log, &body);
