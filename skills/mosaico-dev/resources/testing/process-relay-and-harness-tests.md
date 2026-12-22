@@ -42,9 +42,8 @@ relay-signed group projections, or cross-backend discovery. Supply it through
 `NIP29_RELAY_BIN`. Mosaico does not build or own Croissant as product
 infrastructure.
 
-CI pins Croissant commit
-`d7cea0dc5cda1fd7da751c18f023e7fd5604b585`, Go `1.25.12`, and `nak`
-`v0.20.0` for deterministic BDD evidence.
+[The CI workflow](../../../../.github/workflows/ci.yml) defines the
+Croissant, Go, and `nak` versions used for deterministic relay tests.
 
 Use ephemeral loopback ports and isolated relay data. Readiness means a bounded
 connection succeeds and the child remains alive, not that a fixed delay

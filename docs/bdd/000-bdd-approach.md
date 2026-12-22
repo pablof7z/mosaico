@@ -40,10 +40,9 @@ The suite requires `nak` on `PATH` and an external Croissant executable:
 NIP29_RELAY_BIN=/absolute/path/to/croissant just test-behavior-contracts
 ```
 
-CI checks out Croissant commit
-`d7cea0dc5cda1fd7da751c18f023e7fd5604b585` (Croissant master after #12-#14),
-builds it with Go 1.25.12, pins
-`nak` 0.20.0, and runs the same recipe.
+[CI](../../.github/workflows/ci.yml) builds the pinned Croissant fixture with
+its selected Go version, installs the pinned `nak` release, and runs the same
+recipe.
 
 ## Runner
 
