@@ -172,16 +172,42 @@ pub(in crate::daemon::server) async fn rpc_session_start(
             );
         }
         runtime::bind_locators(store, &p, &admitted.observed_harness, &pubkey, now)?;
+        if let Some((_, kind)) = p.hosted_endpoint()? {
+            if matches!(
+                kind,
+                crate::session_host::transport::TransportKind::Acp
+                    | crate::session_host::transport::TransportKind::AppServer
+                    | crate::session_host::transport::TransportKind::PiRpc
+            ) && admitted.presentation_state != crate::state::PresentationState::Headless
+            {
+                store.apply_session_presentation_edge(
+                    &pubkey,
+                    runtime_generation,
+                    admitted.attachment_epoch.saturating_add(1),
+                    crate::state::PresentationState::Headless,
+                    now,
+                )?;
+            }
+        }
         Ok(())
     })?;
     retire_reclaimed_profile(state, reclaimed_pubkey.as_deref())?;
 
+    let watched_pty_id = match p.hosted_endpoint()? {
+        Some((pty_id, crate::session_host::transport::TransportKind::Pty)) => {
+            Some(pty_id.to_string())
+        }
+        _ => None,
+    };
     let joined = joined_channels::record(state, &pubkey, channel.clone(), p.channels, now)?;
 
     if p.pty_session.is_some() {
         crate::daemon::server::session_ops::ring_doorbells(state.clone());
     }
     if already_running {
+        if let Some(pty_id) = watched_pty_id {
+            super::managed_lifecycle::watch_pty(state, pubkey.clone(), runtime_generation, pty_id);
+        }
         let lifecycle_epoch = state
             .with_store(|store| store.get_session(&pubkey))?
             .map(|session| session.lifecycle_epoch)
@@ -219,6 +245,9 @@ pub(in crate::daemon::server) async fn rpc_session_start(
 
     if let Some(guard) = reservation.as_mut() {
         guard.disarm();
+    }
+    if let Some(pty_id) = watched_pty_id {
+        super::managed_lifecycle::watch_pty(state, pubkey.clone(), runtime_generation, pty_id);
     }
     schedule_session_readiness(
         state,

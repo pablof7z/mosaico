@@ -2,7 +2,8 @@ use anyhow::{bail, Context, Result};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -16,36 +17,20 @@ pub(super) mod input_floor;
 mod session_exit;
 #[path = "supervisor/termination.rs"]
 mod termination;
+#[path = "supervisor/wake.rs"]
+mod wake;
+#[path = "supervisor/watchers.rs"]
+mod watchers;
 
-use clients::{attach_client, fanout, kill_if_headless, snapshot, Clients};
+use clients::{attach_client, fanout, kill_if_headless, register_watcher, snapshot, Clients};
 use input_floor::PtyInput;
+use wake::WakePipe;
+use watchers::Watchers;
 
 const BACKLOG_LIMIT: usize = 256 * 1024;
-
-pub(crate) type PresentationCallback =
-    Arc<dyn Fn(String, crate::pty::PresentationSnapshot) + Send + Sync>;
-pub(crate) type ExitReportCallback = Arc<dyn Fn(crate::pty::SupervisorExitReport) + Send + Sync>;
-
-#[derive(Clone)]
-pub struct SupervisorEventSink {
-    pub(crate) on_presentation_changed: PresentationCallback,
-    pub(crate) on_exit: ExitReportCallback,
-}
-
-impl Default for SupervisorEventSink {
-    fn default() -> Self {
-        Self {
-            on_presentation_changed: Arc::new(|_, _| {}),
-            on_exit: Arc::new(|_| {}),
-        }
-    }
-}
-
-impl std::fmt::Debug for SupervisorEventSink {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SupervisorEventSink(..)")
-    }
-}
+const MAX_INJECT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_COMMAND_LINE_BYTES: usize = 4096;
+const CLIENT_COMMAND_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct SupervisorArgs {
@@ -58,21 +43,23 @@ pub struct SupervisorArgs {
     pub session_name: Option<String>,
     pub ephemeral: bool,
     pub command: Vec<String>,
-    pub events: SupervisorEventSink,
 }
 
 pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
     if args.command.is_empty() {
         bail!("pty supervisor command must not be empty");
     }
-    let clients = clients::new(args.id.clone(), args.events.on_presentation_changed.clone());
+    let wake_pipe = WakePipe::new()?;
+    let _sigchld = wake::register_sigchld(wake_pipe.clone())?;
+    let watchers = Watchers::new(wake_pipe.clone());
+    let clients = clients::new(watchers.clone());
     let backlog = Arc::new(Mutex::new(VecDeque::with_capacity(BACKLOG_LIMIT)));
     let mut session_exit_guard = session_exit::SessionExitGuard::new(
         args.id.clone(),
         clients.clone(),
+        watchers.clone(),
         args.command.clone(),
         backlog.clone(),
-        args.events.on_exit.clone(),
     );
 
     prepare_socket_dir(&args.socket)?;
@@ -95,6 +82,7 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
         pair.master.try_clone_reader()?,
         clients.clone(),
         backlog.clone(),
+        wake_pipe.clone(),
     ));
 
     // Binding is the public readiness boundary. Do it only after the harness
@@ -104,6 +92,8 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
     run_accept_loop(
         &args.agent,
         &listener,
+        &wake_pipe,
+        &watchers,
         pair.master.as_ref(),
         &pty_input,
         child.as_mut(),
@@ -173,6 +163,7 @@ fn spawn_output_pump(
     mut reader: Box<dyn Read + Send>,
     clients: Clients,
     backlog: Arc<Mutex<VecDeque<u8>>>,
+    wake: Arc<WakePipe>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut buf = [0_u8; 8192];
@@ -183,12 +174,14 @@ fn spawn_output_pump(
             remember(&backlog, &buf[..n]);
             fanout(&clients, &buf[..n]);
         }
+        // Secondary child-exit nudge in case EOF arrives alongside SIGCHLD.
+        wake.wake();
     })
 }
 
 fn bind_supervisor_socket(socket: &std::path::Path) -> Result<UnixListener> {
     if let Err(err) = std::fs::remove_file(socket) {
-        if err.kind() != std::io::ErrorKind::NotFound {
+        if err.kind() != ErrorKind::NotFound {
             eprintln!(
                 "[mosaico pty supervisor] could not remove stale socket {}: {err}",
                 socket.display()
@@ -201,10 +194,71 @@ fn bind_supervisor_socket(socket: &std::path::Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
+struct PendingClient {
+    stream: UnixStream,
+    buf: Vec<u8>,
+    deadline: Instant,
+}
+
+enum PendingRead {
+    Waiting,
+    Ready { line: String, trailing: Vec<u8> },
+    Closed,
+}
+
+impl PendingClient {
+    fn new(stream: UnixStream) -> Result<Self> {
+        stream
+            .set_nonblocking(true)
+            .context("setting accepted pty client socket nonblocking")?;
+        Ok(Self {
+            stream,
+            buf: Vec::with_capacity(128),
+            deadline: Instant::now() + CLIENT_COMMAND_READ_TIMEOUT,
+        })
+    }
+
+    fn try_read_line(&mut self) -> PendingRead {
+        let mut chunk = [0_u8; 1024];
+        loop {
+            match self.stream.read(&mut chunk) {
+                Ok(0) => {
+                    if self.buf.is_empty() {
+                        return PendingRead::Closed;
+                    }
+                    let line = String::from_utf8_lossy(&self.buf).into_owned();
+                    self.buf.clear();
+                    return PendingRead::Ready {
+                        line,
+                        trailing: Vec::new(),
+                    };
+                }
+                Ok(n) => {
+                    self.buf.extend_from_slice(&chunk[..n]);
+                    if let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
+                        let trailing = self.buf.split_off(pos + 1);
+                        let line = String::from_utf8_lossy(&self.buf).into_owned();
+                        self.buf.clear();
+                        return PendingRead::Ready { line, trailing };
+                    }
+                    if self.buf.len() > MAX_COMMAND_LINE_BYTES {
+                        return PendingRead::Closed;
+                    }
+                }
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == ErrorKind::WouldBlock => return PendingRead::Waiting,
+                Err(_) => return PendingRead::Closed,
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_accept_loop(
     agent: &str,
     listener: &UnixListener,
+    wake_pipe: &WakePipe,
+    watchers: &Watchers,
     master: &(dyn portable_pty::MasterPty + Send),
     pty_input: &Arc<PtyInput>,
     child: &mut (dyn portable_pty::Child + Send + Sync),
@@ -213,36 +267,189 @@ fn run_accept_loop(
     output_pump: &mut Option<std::thread::JoinHandle<()>>,
     session_exit_guard: &mut session_exit::SessionExitGuard,
 ) -> Result<()> {
+    let mut pending_clients: Vec<PendingClient> = Vec::new();
+
     loop {
         if let Some(status) = child.try_wait()? {
             session_exit_guard.record_child_exit(agent, &status, output_pump);
             return Ok(());
         }
-        match listener.accept() {
-            Ok((stream, _)) => {
-                stream
-                    .set_nonblocking(false)
-                    .context("setting accepted pty client socket blocking")?;
-                match handle_client(stream, master, pty_input, child, clients, backlog) {
-                    Ok(Some((status, _presentation))) => {
+
+        let now = Instant::now();
+        pending_clients.retain(|client| client.deadline > now);
+
+        let watcher_fds = watchers.poll_entries();
+        let mut pollfds = Vec::with_capacity(2 + pending_clients.len() + watcher_fds.len());
+        pollfds.push(libc::pollfd {
+            fd: listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        pollfds.push(libc::pollfd {
+            fd: wake_pipe.read_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        let pending_start = pollfds.len();
+        for client in &pending_clients {
+            pollfds.push(libc::pollfd {
+                fd: client.stream.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+        let watcher_start = pollfds.len();
+        for &(fd, events) in &watcher_fds {
+            pollfds.push(libc::pollfd {
+                fd,
+                events,
+                revents: 0,
+            });
+        }
+
+        let timeout_ms = pending_clients
+            .iter()
+            .map(|client| client.deadline.saturating_duration_since(now))
+            .min()
+            .map_or(-1_i32, |dur| {
+                i32::try_from(dur.as_millis()).unwrap_or(i32::MAX).max(1)
+            });
+
+        let rc = unsafe {
+            libc::poll(
+                pollfds.as_mut_ptr(),
+                pollfds.len() as libc::nfds_t,
+                timeout_ms,
+            )
+        };
+        if rc < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err).context("polling pty supervisor sockets");
+        }
+
+        if pollfds[1].revents & libc::POLLIN != 0 {
+            wake_pipe.drain();
+        }
+
+        let watcher_ready: Vec<(std::os::fd::RawFd, i16)> = pollfds[watcher_start..]
+            .iter()
+            .filter(|pfd| pfd.revents != 0)
+            .map(|pfd| (pfd.fd, pfd.revents))
+            .collect();
+        if !watcher_ready.is_empty() {
+            watchers.handle_poll_events(&watcher_ready);
+        }
+
+        // Advance pending control connections whose fds signaled readiness.
+        let mut next_pending = Vec::with_capacity(pending_clients.len());
+        for (mut client, pfd) in pending_clients
+            .into_iter()
+            .zip(&pollfds[pending_start..watcher_start])
+        {
+            let revents = pfd.revents;
+            if revents == 0 {
+                next_pending.push(client);
+                continue;
+            }
+            if revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                continue;
+            }
+            match client.try_read_line() {
+                PendingRead::Waiting => {
+                    if revents & libc::POLLHUP == 0 {
+                        next_pending.push(client);
+                    }
+                }
+                PendingRead::Closed => {}
+                PendingRead::Ready { line, trailing } => {
+                    if let Some(status) = dispatch_client_command(
+                        client.stream,
+                        &line,
+                        trailing,
+                        master,
+                        pty_input,
+                        child,
+                        clients,
+                        backlog,
+                    ) {
                         session_exit_guard.record_child_exit(agent, &status, output_pump);
                         return Ok(());
                     }
-                    Ok(None) => {}
-                    Err(e) => eprintln!("[mosaico pty supervisor] client error: {e:#}"),
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(50));
+        }
+        pending_clients = next_pending;
+
+        // Accept new connections; attempt one immediate non-blocking read so
+        // fast local RPCs (`PRESENTATION`, `WATCH`, `PING`) complete without an
+        // extra `poll(2)` round-trip.
+        if pollfds[0].revents & libc::POLLIN != 0 {
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => match PendingClient::new(stream) {
+                        Ok(mut client) => match client.try_read_line() {
+                            PendingRead::Waiting => pending_clients.push(client),
+                            PendingRead::Closed => {}
+                            PendingRead::Ready { line, trailing } => {
+                                if let Some(status) = dispatch_client_command(
+                                    client.stream,
+                                    &line,
+                                    trailing,
+                                    master,
+                                    pty_input,
+                                    child,
+                                    clients,
+                                    backlog,
+                                ) {
+                                    session_exit_guard.record_child_exit(
+                                        agent,
+                                        &status,
+                                        output_pump,
+                                    );
+                                    return Ok(());
+                                }
+                            }
+                        },
+                        Err(e) => eprintln!("[mosaico pty supervisor] client error: {e:#}"),
+                    },
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e).context("accepting pty client"),
+                }
             }
-            Err(e) => return Err(e).context("accepting pty client"),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_client_command(
+    stream: UnixStream,
+    line: &str,
+    trailing: Vec<u8>,
+    master: &(dyn portable_pty::MasterPty + Send),
+    pty_input: &Arc<PtyInput>,
+    child: &mut (dyn portable_pty::Child + Send + Sync),
+    clients: &Clients,
+    backlog: &Arc<Mutex<VecDeque<u8>>>,
+) -> Option<portable_pty::ExitStatus> {
+    match handle_command(
+        stream, line, trailing, master, pty_input, child, clients, backlog,
+    ) {
+        Ok(Some((status, _presentation))) => Some(status),
+        Ok(None) => None,
+        Err(e) => {
+            eprintln!("[mosaico pty supervisor] client error: {e:#}");
+            None
         }
     }
 }
 
 fn cleanup_supervisor_files(socket: &std::path::Path, pty_id: &str) {
     if let Err(err) = std::fs::remove_file(socket) {
-        if err.kind() != std::io::ErrorKind::NotFound {
+        if err.kind() != ErrorKind::NotFound {
             eprintln!(
                 "[mosaico pty supervisor] could not remove socket {}: {err}",
                 socket.display()
@@ -254,25 +461,28 @@ fn cleanup_supervisor_files(socket: &std::path::Path, pty_id: &str) {
     }
 }
 
-const MAX_INJECT_BYTES: usize = 16 * 1024 * 1024;
-const CLIENT_COMMAND_READ_TIMEOUT: Duration = Duration::from_secs(5);
-
-fn handle_client(
-    stream: UnixStream,
+#[allow(clippy::too_many_arguments)]
+fn handle_command(
+    mut stream: UnixStream,
+    line: &str,
+    trailing: Vec<u8>,
     master: &(dyn portable_pty::MasterPty + Send),
     pty_input: &Arc<PtyInput>,
     child: &mut (dyn portable_pty::Child + Send + Sync),
     clients: &Clients,
     backlog: &Arc<Mutex<VecDeque<u8>>>,
 ) -> Result<Option<(portable_pty::ExitStatus, crate::pty::PresentationSnapshot)>> {
-    let _ = stream.set_read_timeout(Some(CLIENT_COMMAND_READ_TIMEOUT));
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
     let parts = line.split_whitespace().collect::<Vec<_>>();
     match parts.as_slice() {
+        ["WATCH"] => {
+            register_watcher(clients, stream);
+            Ok(None)
+        }
         ["ATTACH", rows, cols] => {
-            let _ = reader.get_ref().set_read_timeout(None);
+            stream
+                .set_nonblocking(false)
+                .context("setting attach socket blocking")?;
+            let _ = stream.set_read_timeout(None);
             if let (Ok(rows), Ok(cols)) = (rows.parse::<u16>(), cols.parse::<u16>()) {
                 let _ = master.resize(PtySize {
                     rows,
@@ -281,7 +491,7 @@ fn handle_client(
                     pixel_height: 0,
                 });
             }
-            attach_client(reader, pty_input.clone(), clients, backlog)?;
+            attach_client(stream, trailing, pty_input.clone(), clients, backlog)?;
             Ok(None)
         }
         ["INJECT", submit_flag, len] => {
@@ -294,12 +504,27 @@ fn handle_client(
             if len > MAX_INJECT_BYTES {
                 anyhow::bail!("INJECT payload {len} bytes exceeds {MAX_INJECT_BYTES}-byte limit");
             }
-            let mut payload = vec![0_u8; len];
-            reader.read_exact(&mut payload)?;
-            trace_bytes("supervisor inject", &payload);
-            let mut stream = reader.into_inner();
+            if trailing.len() > len {
+                anyhow::bail!(
+                    "INJECT trailing bytes {} exceed declared length {len}",
+                    trailing.len()
+                );
+            }
+            stream
+                .set_nonblocking(false)
+                .context("setting inject socket blocking")?;
+            let _ = stream.set_read_timeout(Some(CLIENT_COMMAND_READ_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(CLIENT_COMMAND_READ_TIMEOUT));
             let pty_input = pty_input.clone();
             std::thread::spawn(move || {
+                let mut payload = vec![0_u8; len];
+                payload[..trailing.len()].copy_from_slice(&trailing);
+                if trailing.len() < len
+                    && stream.read_exact(&mut payload[trailing.len()..]).is_err()
+                {
+                    return;
+                }
+                trace_bytes("supervisor inject", &payload);
                 let response = pty_input.try_inject(&payload, submit, Instant::now());
                 let _ = serde_json::to_writer(&mut stream, &response)
                     .and_then(|_| stream.write_all(b"\n").map_err(serde_json::Error::io))
@@ -327,15 +552,17 @@ fn handle_client(
             if let Some(status) = child.try_wait()? {
                 return Ok(Some((status, snapshot(clients))));
             }
-            reader.get_mut().write_all(b"READY\n")?;
-            reader.get_mut().flush()?;
+            prepare_sync_response(&stream)?;
+            stream.write_all(b"READY\n")?;
+            stream.flush()?;
             Ok(None)
         }
         ["PRESENTATION"] => {
+            prepare_sync_response(&stream)?;
             let presentation = snapshot(clients);
-            serde_json::to_writer(reader.get_mut(), &presentation)?;
-            reader.get_mut().write_all(b"\n")?;
-            reader.get_mut().flush()?;
+            serde_json::to_writer(&mut stream, &presentation)?;
+            stream.write_all(b"\n")?;
+            stream.flush()?;
             Ok(None)
         }
         ["KILL_IF_HEADLESS", expected_epoch] => {
@@ -347,13 +574,22 @@ fn handle_client(
                 confirmed_status = Some(termination::terminate_child_confirmed(child)?);
                 Ok(())
             })?;
-            serde_json::to_writer(reader.get_mut(), &outcome)?;
-            reader.get_mut().write_all(b"\n")?;
-            reader.get_mut().flush()?;
+            prepare_sync_response(&stream)?;
+            serde_json::to_writer(&mut stream, &outcome)?;
+            stream.write_all(b"\n")?;
+            stream.flush()?;
             Ok(confirmed_status.map(|status| (status, snapshot(clients))))
         }
         _ => bail!("unknown pty supervisor command: {}", line.trim()),
     }
+}
+
+fn prepare_sync_response(stream: &UnixStream) -> Result<()> {
+    stream
+        .set_nonblocking(false)
+        .context("setting pty control socket blocking for response")?;
+    let _ = stream.set_write_timeout(Some(CLIENT_COMMAND_READ_TIMEOUT));
+    Ok(())
 }
 
 fn remember(backlog: &Arc<Mutex<VecDeque<u8>>>, bytes: &[u8]) {
@@ -394,3 +630,7 @@ pub(super) fn trace_bytes(label: &str, bytes: &[u8]) {
         let _ = writeln!(file, "{label}: {} bytes [{hex}]", bytes.len());
     }
 }
+
+#[cfg(test)]
+#[path = "supervisor/tests.rs"]
+mod tests;

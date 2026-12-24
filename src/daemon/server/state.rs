@@ -130,7 +130,7 @@ pub(super) struct SessionRuntimeState {
     pub(super) active_waits: Arc<Mutex<super::channel_wait::ActiveWaitRegistry>>,
     pub(super) extension_delivery:
         Arc<Mutex<super::session_delivery::ActiveExtensionDeliveryRegistry>>,
-    pub(super) pty_probe_failures: Mutex<HashMap<(String, u64), u8>>,
+    pub(super) pty_watchers: super::managed_lifecycle::PtyWatchRegistry,
     pub(super) rpc_registry: crate::session_host::transport::AcpRegistry,
     pub(super) supervisor_reaper: crate::pty::SupervisorReaper,
     delivery_debounce: Mutex<HashMap<String, u64>>,
@@ -151,7 +151,7 @@ impl SessionRuntimeState {
             extension_delivery: Arc::new(Mutex::new(
                 super::session_delivery::ActiveExtensionDeliveryRegistry::default(),
             )),
-            pty_probe_failures: Mutex::new(HashMap::new()),
+            pty_watchers: super::managed_lifecycle::PtyWatchRegistry::new(),
             rpc_registry: crate::session_host::transport::AcpRegistry::new(),
             supervisor_reaper: crate::pty::SupervisorReaper::new(),
             delivery_debounce: Mutex::new(HashMap::new()),
@@ -215,10 +215,7 @@ impl SessionRuntimeState {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .evict_session(pubkey, generation);
-        self.pty_probe_failures
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .remove(&(pubkey.to_string(), generation));
+        self.pty_watchers.evict_session(pubkey, generation);
         let mut start_locks = self
             .start_locks
             .lock()

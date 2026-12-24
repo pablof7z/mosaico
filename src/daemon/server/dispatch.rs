@@ -72,10 +72,6 @@ pub(super) async fn dispatch(state: &Arc<DaemonState>, req: &Request) -> Respons
         "agent_key_create" => agent_config::rpc_agent_key_create(&state.agent_config, &req.params),
         "agent_remove" => agent_config::rpc_agent_remove(&state.agent_config, &req.params),
         "agent_usage" => rpc_agent_usage(state, &req.params),
-        "pty_supervisor_exit" => rpc::rpc_pty_supervisor_exit(state, &req.params).await,
-        "pty_presentation_changed" => {
-            managed_lifecycle::rpc_pty_presentation_changed(state, &req.params)
-        }
         "backend_profile_refresh" => rpc_backend_profile_refresh(state),
         "channel_create" => rpc_channel_create(state, &req.params).await,
         "channel_init" => channel_init::rpc_channel_init(state, &req.params).await,

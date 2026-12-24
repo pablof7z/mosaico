@@ -1,9 +1,10 @@
 use super::input_floor::PtyInput;
+use super::watchers::Watchers;
 use super::{trace, trace_bytes};
 use crate::pty::{ConditionalKillOutcome, PresentationSnapshot};
 use anyhow::Result;
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Condvar, Mutex};
@@ -84,15 +85,13 @@ struct ClientEntry {
     shutdown_handle: UnixStream,
 }
 
-type ChangeCallback = Arc<dyn Fn(PresentationSnapshot) + Send + Sync>;
-
 pub(super) struct ClientSet {
     next_id: u64,
     entries: HashMap<ClientId, ClientEntry>,
     active_writers: usize,
     attachment_epoch: u64,
     changed_at: u64,
-    on_change: ChangeCallback,
+    watchers: Arc<Watchers>,
 }
 
 pub(super) struct ClientsInner {
@@ -102,10 +101,25 @@ pub(super) struct ClientsInner {
 
 pub(super) type Clients = Arc<ClientsInner>;
 
-pub(super) fn new(pty_id: String, on_presentation: super::PresentationCallback) -> Clients {
-    new_with_callback(Arc::new(move |presentation| {
-        on_presentation(pty_id.clone(), presentation);
-    }))
+pub(super) fn new(watchers: Arc<Watchers>) -> Clients {
+    Arc::new(ClientsInner {
+        state: Mutex::new(ClientSet {
+            next_id: 1,
+            entries: HashMap::new(),
+            active_writers: 0,
+            attachment_epoch: 0,
+            changed_at: crate::util::now_secs(),
+            watchers,
+        }),
+        writers_drained: Condvar::new(),
+    })
+}
+
+pub(super) fn register_watcher(clients: &Clients, stream: UnixStream) {
+    // Hold `clients.state` while registering so the initial snapshot and all
+    // subsequent attach/detach publications are strictly linearized by epoch.
+    let state = lock_state(clients);
+    state.watchers.add(stream, snapshot_locked(&state));
 }
 
 pub(super) fn snapshot(clients: &Clients) -> PresentationSnapshot {
@@ -129,12 +143,13 @@ pub(super) fn kill_if_headless(
 }
 
 pub(super) fn attach_client(
-    mut reader: BufReader<UnixStream>,
+    mut stream: UnixStream,
+    initial_input: Vec<u8>,
     pty_input: Arc<PtyInput>,
     clients: &Clients,
     backlog: &Arc<Mutex<VecDeque<u8>>>,
 ) -> Result<()> {
-    let output = reader.get_ref().try_clone()?;
+    let output = stream.try_clone()?;
     let shutdown_handle = output.try_clone()?;
     let remembered = backlog
         .lock()
@@ -143,7 +158,7 @@ pub(super) fn attach_client(
         .copied()
         .collect::<Vec<_>>();
     let queue = ClientQueue::new(remembered);
-    let (client_id, on_change, presentation) = {
+    let client_id = {
         let mut state = lock_state(clients);
         let id = ClientId(state.next_id);
         state.next_id = state
@@ -159,9 +174,10 @@ pub(super) fn attach_client(
         );
         state.active_writers += 1;
         advance_epoch(&mut state, 1);
-        (id, state.on_change.clone(), snapshot_locked(&state))
+        let presentation = snapshot_locked(&state);
+        state.watchers.publish_presentation(presentation);
+        id
     };
-    on_change(presentation);
 
     let clients_for_writer = clients.clone();
     std::thread::spawn(move || {
@@ -170,9 +186,20 @@ pub(super) fn attach_client(
 
     let clients_for_reader = clients.clone();
     std::thread::spawn(move || {
+        if !initial_input.is_empty() {
+            trace_bytes("supervisor attach", &initial_input);
+            if pty_input
+                .write_client_bytes(&initial_input, Instant::now())
+                .is_err()
+            {
+                trace("supervisor attach write error");
+                detach_client(&clients_for_reader, client_id);
+                return;
+            }
+        }
         let mut buf = [0_u8; 4096];
         loop {
-            match reader.read(&mut buf) {
+            match stream.read(&mut buf) {
                 Ok(0) => {
                     trace("supervisor attach eof");
                     break;
@@ -202,7 +229,7 @@ pub(super) fn fanout(clients: &Clients, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
-    let (evicted, changed) = {
+    let evicted = {
         let mut state = lock_state(clients);
         let failed: Vec<ClientId> = state
             .entries
@@ -216,22 +243,18 @@ pub(super) fn fanout(clients: &Clients, bytes: &[u8]) {
             }
         }
         let removed = evicted.len();
-        let changed = if removed > 0 {
+        if removed > 0 {
             advance_epoch(&mut state, removed);
-            Some((state.on_change.clone(), snapshot_locked(&state)))
-        } else {
-            None
-        };
-        (evicted, changed)
+            let presentation = snapshot_locked(&state);
+            state.watchers.publish_presentation(presentation);
+        }
+        evicted
     };
     // Immediately close both queue and socket for evicted clients so any
     // writer blocked in write(2) AND its companion reader thread unblock now.
     for entry in evicted {
         entry.queue.close();
         let _ = entry.shutdown_handle.shutdown(Shutdown::Both);
-    }
-    if let Some((on_change, presentation)) = changed {
-        on_change(presentation);
     }
 }
 
@@ -314,21 +337,19 @@ fn run_client_writer(
 }
 
 fn detach_client(clients: &Clients, client_id: ClientId) {
-    let (dropped_entry, changed) = {
+    let dropped_entry = {
         let mut state = lock_state(clients);
         let entry = state.entries.remove(&client_id);
-        let changed = entry.as_ref().map(|_| {
+        if entry.is_some() {
             advance_epoch(&mut state, 1);
-            (state.on_change.clone(), snapshot_locked(&state))
-        });
-        (entry, changed)
+            let presentation = snapshot_locked(&state);
+            state.watchers.publish_presentation(presentation);
+        }
+        entry
     };
     if let Some(entry) = dropped_entry {
         entry.queue.close();
         let _ = entry.shutdown_handle.shutdown(Shutdown::Both);
-    }
-    if let Some((on_change, presentation)) = changed {
-        on_change(presentation);
     }
 }
 
@@ -354,20 +375,6 @@ fn advance_epoch(state: &mut ClientSet, transitions: usize) {
         .checked_add(transitions)
         .expect("PTY attachment epoch exhausted");
     state.changed_at = crate::util::now_secs();
-}
-
-fn new_with_callback(on_change: ChangeCallback) -> Clients {
-    Arc::new(ClientsInner {
-        state: Mutex::new(ClientSet {
-            next_id: 1,
-            entries: HashMap::new(),
-            active_writers: 0,
-            attachment_epoch: 0,
-            changed_at: crate::util::now_secs(),
-            on_change,
-        }),
-        writers_drained: Condvar::new(),
-    })
 }
 
 #[cfg(test)]

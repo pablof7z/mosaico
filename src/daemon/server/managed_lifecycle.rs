@@ -5,10 +5,13 @@ use crate::state::{PresentationState, RuntimeState, Session, StopReason};
 
 mod eviction;
 mod presentation;
+mod pty_watch;
 mod standing;
 #[cfg(test)]
 #[path = "managed_lifecycle/tests.rs"]
 mod tests;
+pub(super) use presentation::ensure_rpc_headless;
+pub(super) use pty_watch::{watch_pty, PtyWatchRegistry};
 pub(super) use standing::{admission_is_current, commit_confirmed_admission};
 
 pub(super) async fn reconcile_stopping(state: &Arc<DaemonState>) {
@@ -38,7 +41,6 @@ pub(super) fn spawn(state: Arc<DaemonState>) {
         loop {
             tick.tick().await;
             replay_supervisor_exits(&state).await;
-            presentation::reconcile(&state).await;
             standing::reconcile_running(&state, &mut repair_backoff).await;
             eviction::reconcile_stopping(&state).await;
             eviction::evict_due_idle_sessions(&state).await;
@@ -77,13 +79,6 @@ pub(super) async fn replay_supervisor_exits(state: &Arc<DaemonState>) {
             ),
         }
     }
-}
-
-pub(super) fn rpc_pty_presentation_changed(
-    state: &Arc<DaemonState>,
-    params: &serde_json::Value,
-) -> Result<serde_json::Value> {
-    presentation::rpc_changed(state, params)
 }
 
 pub(super) async fn supervisor_exited(

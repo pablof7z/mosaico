@@ -1,41 +1,45 @@
 use super::clients::{close_and_drain, fanout, snapshot, Clients};
+use super::watchers::Watchers;
 use crate::pty::PresentationSnapshot;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const EXIT_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
+const EXIT_WATCH_FLUSH_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub(super) struct SessionExitGuard {
     pty_id: String,
     clients: Clients,
+    watchers: Arc<Watchers>,
     command: Vec<String>,
     backlog: Arc<Mutex<VecDeque<u8>>>,
-    on_exit: super::ExitReportCallback,
     child_success: Option<bool>,
     child_exit_code: Option<u32>,
     diagnostic_tail: Option<String>,
     presentation: Option<PresentationSnapshot>,
+    emitted: bool,
 }
 
 impl SessionExitGuard {
     pub(super) fn new(
         pty_id: String,
         clients: Clients,
+        watchers: Arc<Watchers>,
         command: Vec<String>,
         backlog: Arc<Mutex<VecDeque<u8>>>,
-        on_exit: super::ExitReportCallback,
     ) -> Self {
         Self {
             pty_id,
             clients,
+            watchers,
             command,
             backlog,
-            on_exit,
             child_success: None,
             child_exit_code: None,
             diagnostic_tail: None,
             presentation: None,
+            emitted: false,
         }
     }
 
@@ -62,11 +66,14 @@ impl SessionExitGuard {
         self.diagnostic_tail = Some(diagnostic_tail);
         self.presentation = Some(snapshot(&self.clients));
         close_and_drain(&self.clients, EXIT_DRAIN_TIMEOUT);
+        self.emit_exit();
     }
-}
 
-impl Drop for SessionExitGuard {
-    fn drop(&mut self) {
+    fn emit_exit(&mut self) {
+        if self.emitted {
+            return;
+        }
+        self.emitted = true;
         let diagnostic_tail = self.diagnostic_tail.clone().unwrap_or_else(|| {
             let backlog = self.backlog.lock().unwrap();
             crate::pty::diagnostic::plain_tail(&backlog)
@@ -83,7 +90,14 @@ impl Drop for SessionExitGuard {
         if let Err(error) = crate::pty::persist_exit_report(&report) {
             eprintln!("[mosaico pty supervisor] could not persist exit report: {error:#}");
         }
-        (self.on_exit)(report);
+        self.watchers
+            .publish_exit_and_flush(&report, EXIT_WATCH_FLUSH_TIMEOUT);
+    }
+}
+
+impl Drop for SessionExitGuard {
+    fn drop(&mut self) {
+        self.emit_exit();
     }
 }
 

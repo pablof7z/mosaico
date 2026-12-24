@@ -2,6 +2,8 @@ use super::*;
 
 #[test]
 fn endpoint_socket_comes_from_launch_metadata() {
+    let home = tempfile::tempdir().unwrap();
+    let _guard = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());
     let meta = LaunchMetadata {
         id: "pty-1".into(),
         socket: "/tmp/pty-1.sock".into(),
@@ -14,12 +16,47 @@ fn endpoint_socket_comes_from_launch_metadata() {
         ephemeral: false,
         command: vec!["codex".into()],
     };
+    write_metadata(&meta).unwrap();
 
     assert_eq!(
-        endpoint_socket_in("pty-1", [meta]),
+        read_metadata("pty-1").map(|m| m.socket),
         Some("/tmp/pty-1.sock".into())
     );
-    assert_eq!(endpoint_socket_in("acp-1", std::iter::empty()), None);
+    assert_eq!(endpoint_socket("pty-1"), Some("/tmp/pty-1.sock".into()));
+    assert_eq!(
+        endpoint_socket("/tmp/direct.sock"),
+        Some("/tmp/direct.sock".into())
+    );
+    assert_eq!(endpoint_socket("acp-1"), None);
+    assert!(read_metadata("").is_none());
+    assert!(read_metadata("../pty-1").is_none());
+    assert!(read_metadata("sub/pty-1").is_none());
+}
+
+#[test]
+fn read_metadata_rejects_mismatched_embedded_id() {
+    let home = tempfile::tempdir().unwrap();
+    let _guard = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());
+    std::fs::create_dir_all(session_dir()).unwrap();
+    let mismatched = LaunchMetadata {
+        id: "other-id".into(),
+        socket: "/tmp/other.sock".into(),
+        supervisor_pid: 42,
+        instance_token: "token-other".into(),
+        child_pid: None,
+        agent: "agent".into(),
+        root: "/tmp".into(),
+        cwd: "/tmp".into(),
+        ephemeral: false,
+        command: vec!["codex".into()],
+    };
+    std::fs::write(
+        metadata_path("expected-id"),
+        serde_json::to_vec_pretty(&mismatched).unwrap(),
+    )
+    .unwrap();
+
+    assert!(read_metadata("expected-id").is_none());
 }
 
 #[cfg(unix)]

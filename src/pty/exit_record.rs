@@ -1,7 +1,7 @@
 use super::PresentationSnapshot;
 use anyhow::{Context, Result};
 
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct SupervisorExitReport {
     pub(crate) pty_id: String,
     pub(crate) child_success: Option<bool>,
@@ -33,6 +33,15 @@ pub(crate) fn persist(report: &SupervisorExitReport) -> Result<()> {
 
 pub(crate) fn remove(pty_id: &str) {
     let _ = std::fs::remove_file(path(pty_id));
+}
+
+pub(crate) fn read_one(pty_id: &str) -> Option<SupervisorExitReport> {
+    if pty_id.is_empty() || pty_id.contains('/') || pty_id.contains('\\') {
+        return None;
+    }
+    let bytes = std::fs::read(path(pty_id)).ok()?;
+    let report = serde_json::from_slice::<SupervisorExitReport>(&bytes).ok()?;
+    (report.pty_id == pty_id).then_some(report)
 }
 
 pub(crate) fn read_all() -> Vec<SupervisorExitReport> {

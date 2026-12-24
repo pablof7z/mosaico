@@ -1,12 +1,14 @@
 use super::*;
+use crate::pty::SupervisorWatchEvent;
+use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 fn attach(clients: &Clients) -> UnixStream {
     let (supervisor, peer) = UnixStream::pair().unwrap();
-    let reader = BufReader::new(supervisor);
     attach_client(
-        reader,
+        supervisor,
+        Vec::new(),
         PtyInput::new(Box::new(Vec::<u8>::new())),
         clients,
         &Arc::new(Mutex::new(VecDeque::new())),
@@ -16,16 +18,35 @@ fn attach(clients: &Clients) -> UnixStream {
 }
 
 fn clients() -> Clients {
-    new_with_callback(Arc::new(|_| {}))
+    let wake = super::super::wake::WakePipe::new().unwrap();
+    let watchers = Watchers::new(wake);
+    new(watchers)
 }
 
-fn clients_with_changes() -> (Clients, Arc<Mutex<Vec<PresentationSnapshot>>>) {
-    let changes = Arc::new(Mutex::new(Vec::new()));
-    let captured = changes.clone();
-    let clients = new_with_callback(Arc::new(move |presentation| {
-        captured.lock().unwrap().push(presentation);
-    }));
-    (clients, changes)
+fn clients_with_watcher() -> (Clients, BufReader<UnixStream>) {
+    let clients = clients();
+    let (supervisor_watch, daemon_watch) = UnixStream::pair().unwrap();
+    daemon_watch
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    register_watcher(&clients, supervisor_watch);
+    let mut reader = BufReader::new(daemon_watch);
+    // Drain initial registration snapshot.
+    let mut initial_line = String::new();
+    reader.read_line(&mut initial_line).unwrap();
+    let initial: SupervisorWatchEvent = serde_json::from_str(initial_line.trim()).unwrap();
+    assert!(matches!(initial, SupervisorWatchEvent::Presentation { .. }));
+    (clients, reader)
+}
+
+fn read_presentation(reader: &mut BufReader<UnixStream>) -> PresentationSnapshot {
+    let mut line = String::new();
+    let n = reader.read_line(&mut line).unwrap();
+    assert!(n > 0, "unexpected EOF on watch stream");
+    match serde_json::from_str::<SupervisorWatchEvent>(line.trim()).unwrap() {
+        SupervisorWatchEvent::Presentation { presentation } => presentation,
+        other => panic!("expected presentation watch event, got {other:?}"),
+    }
 }
 
 fn wait_for(clients: &Clients, attached_clients: u64, attachment_epoch: u64) {
@@ -46,7 +67,7 @@ fn wait_for(clients: &Clients, attached_clients: u64, attachment_epoch: u64) {
 
 #[test]
 fn attach_and_detach_advance_the_epoch() {
-    let (clients, changes) = clients_with_changes();
+    let (clients, mut watch) = clients_with_watcher();
     let initial = snapshot(&clients);
     assert_eq!(initial.attached_clients, 0);
     assert_eq!(initial.attachment_epoch, 0);
@@ -55,34 +76,26 @@ fn attach_and_detach_advance_the_epoch() {
     let attached = snapshot(&clients);
     assert_eq!(attached.attached_clients, 1);
     assert_eq!(attached.attachment_epoch, 1);
+    let first = read_presentation(&mut watch);
+    assert_eq!((first.attached_clients, first.attachment_epoch), (1, 1));
 
     drop(peer);
     wait_for(&clients, 0, 2);
-    let changes = changes.lock().unwrap();
-    assert_eq!(changes.len(), 2);
-    assert_eq!(
-        (changes[0].attached_clients, changes[0].attachment_epoch),
-        (1, 1)
-    );
-    assert_eq!(
-        (changes[1].attached_clients, changes[1].attachment_epoch),
-        (0, 2)
-    );
+    let second = read_presentation(&mut watch);
+    assert_eq!((second.attached_clients, second.attachment_epoch), (0, 2));
 }
 
 #[test]
 fn fanout_pruning_emits_a_detach_edge() {
-    let (clients, changes) = clients_with_changes();
+    let (clients, mut watch) = clients_with_watcher();
     let peer = attach(&clients);
+    let _attached = read_presentation(&mut watch);
     peer.shutdown(std::net::Shutdown::Both).unwrap();
 
     fanout(&clients, b"output");
 
     wait_for(&clients, 0, 2);
-    assert_eq!(
-        changes.lock().unwrap().last().copied(),
-        Some(snapshot(&clients))
-    );
+    assert_eq!(read_presentation(&mut watch), snapshot(&clients));
 }
 
 #[test]

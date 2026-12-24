@@ -5,9 +5,7 @@
 //! table in `server.rs` can call them as `rpc::rpc_*`.
 
 pub(super) mod channel_members;
-pub(super) mod pty_supervisor;
 
 pub use channel_members::{
     rpc_channel_add_member, rpc_channel_members, rpc_channel_remove_member, rpc_root_channels,
 };
-pub(super) use pty_supervisor::rpc_pty_supervisor_exit;

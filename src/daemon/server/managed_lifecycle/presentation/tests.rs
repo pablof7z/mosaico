@@ -6,7 +6,7 @@ fn reserve_rpc_session(
     harness: &str,
     transport: &str,
     locator_kind: &str,
-) {
+) -> Session {
     state.with_store(|store| {
         store
             .reserve_session_with_facts(
@@ -31,36 +31,41 @@ fn reserve_rpc_session(
         store
             .put_session_locator(harness, locator_kind, pubkey, pubkey, 1)
             .unwrap();
-    });
+        store.get_session(pubkey).unwrap().unwrap()
+    })
 }
 
 #[tokio::test]
 async fn rpc_transports_reconcile_as_headless_and_arm_idle_eviction() {
     let state = DaemonState::new_for_test().await;
-    reserve_rpc_session(
-        &state,
-        "acp-pk",
-        "claude-code",
-        "acp",
-        crate::state::LOCATOR_ACP,
-    );
-    reserve_rpc_session(
-        &state,
-        "app-server-pk",
-        "codex",
-        "app-server",
-        crate::state::LOCATOR_APP_SERVER,
-    );
-    reserve_rpc_session(
-        &state,
-        "pi-rpc-pk",
-        "pi",
-        "pi-rpc",
-        crate::state::LOCATOR_PI_RPC,
-    );
+    let sessions = [
+        reserve_rpc_session(
+            &state,
+            "acp-pk",
+            "claude-code",
+            "acp",
+            crate::state::LOCATOR_ACP,
+        ),
+        reserve_rpc_session(
+            &state,
+            "app-server-pk",
+            "codex",
+            "app-server",
+            crate::state::LOCATOR_APP_SERVER,
+        ),
+        reserve_rpc_session(
+            &state,
+            "pi-rpc-pk",
+            "pi",
+            "pi-rpc",
+            crate::state::LOCATOR_PI_RPC,
+        ),
+    ];
     let before = now_secs();
 
-    reconcile(&state).await;
+    for session in &sessions {
+        assert!(ensure_rpc_headless(&state, session).unwrap());
+    }
 
     let after = now_secs();
     state.with_store(|store| {
@@ -79,58 +84,50 @@ async fn rpc_transports_reconcile_as_headless_and_arm_idle_eviction() {
 }
 
 #[tokio::test]
-async fn failed_pty_probe_immediately_persists_unavailable_and_clears_idle() {
+async fn rpc_transports_admit_directly_as_headless_in_session_start() {
+    let home = tempfile::tempdir().unwrap();
+    let _env = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());
     let state = DaemonState::new_for_test().await;
-    let pubkey = "unreachable-pty";
-    state.with_store(|store| {
-        store
-            .reserve_session_with_facts(
-                &crate::state::RegisterSession {
-                    pubkey: pubkey.into(),
-                    observed_harness: "codex".into(),
-                    agent_slug: "codex".into(),
-                    launch_channel_h: "room".into(),
-                    work_root: "room".into(),
-                    child_pid: Some(std::process::id() as i32),
-                    now: 1,
-                },
-                &crate::state::AdmittedRuntimeFacts {
-                    observed_harness: "codex".into(),
-                    claimed_harness: String::new(),
-                    preset: String::new(),
-                    transport: "pty".into(),
-                    endpoint_provenance: "launch".into(),
-                },
-            )
-            .unwrap();
-        let session = store.get_session(pubkey).unwrap().unwrap();
-        store
-            .put_session_locator(
-                "codex",
-                crate::state::LOCATOR_PTY,
-                "missing-presentation-socket",
-                pubkey,
-                1,
-            )
-            .unwrap();
-        store
-            .apply_session_presentation_edge(
-                pubkey,
-                session.runtime_generation,
-                1,
-                PresentationState::Headless,
-                2,
-            )
-            .unwrap();
-    });
+    let before = now_secs();
 
-    reconcile(&state).await;
-
-    let retained = state
-        .with_store(|store| store.get_session(pubkey))
-        .unwrap()
+    for (agent, harness, transport, endpoint_id) in [
+        ("acp-agent", "claude-code", "acp", "acp-ep-1"),
+        ("app-agent", "codex", "app-server", "app-ep-1"),
+        ("pi-agent", "pi", "pi-rpc", "pi-ep-1"),
+    ] {
+        let resp = super::super::super::rpc_session_start(
+            &state,
+            &serde_json::json!({
+                "agent": agent,
+                "observed_harness": harness,
+                "admitted_transport": transport,
+                "endpoint_provenance": "launch",
+                "cwd": home.path(),
+                "channel": "room",
+                "pty_session": endpoint_id,
+                "endpoint_kind": transport,
+            }),
+            None,
+        )
+        .await
         .unwrap();
-    assert_eq!(retained.runtime_state, RuntimeState::Running);
-    assert_eq!(retained.presentation_state, PresentationState::Unavailable);
-    assert_eq!(retained.idle_deadline, 0);
+        let pubkey = resp["pubkey"].as_str().unwrap();
+        let session = state
+            .with_store(|store| store.get_session(pubkey))
+            .unwrap()
+            .unwrap();
+        let after = now_secs();
+        assert_eq!(
+            session.presentation_state,
+            PresentationState::Headless,
+            "transport {transport} must be Headless immediately at admission"
+        );
+        assert!((before..=after).contains(&session.idle_since));
+        assert_eq!(
+            session.idle_deadline,
+            session
+                .idle_since
+                .saturating_add(crate::state::HEADLESS_IDLE_TIMEOUT_SECS)
+        );
+    }
 }

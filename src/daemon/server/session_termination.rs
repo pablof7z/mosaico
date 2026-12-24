@@ -118,10 +118,7 @@ pub(super) async fn terminate_explicit(
 }
 
 pub(super) async fn terminate_explicit_unbound_pty(endpoint_id: &str) -> Result<Option<String>> {
-    if !crate::pty::read_all_metadata()
-        .iter()
-        .any(|metadata| metadata.id == endpoint_id)
-    {
+    if crate::pty::read_metadata(endpoint_id).is_none() {
         return Ok(None);
     }
     let transport = crate::session_host::transport::pty_transport();

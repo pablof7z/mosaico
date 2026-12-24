@@ -230,7 +230,10 @@ pub(in crate::daemon::server) async fn reconcile_sessions(
             );
             match unreachable_pty::reconcile(state, &snap) {
                 unreachable_pty::Decision::ReviveUnavailable => {}
-                unreachable_pty::Decision::RetainUnavailable => continue,
+                unreachable_pty::Decision::RetainUnavailable => {
+                    watch_reconciled_session(state, &snap);
+                    continue;
+                }
                 unreachable_pty::Decision::NotPty | unreachable_pty::Decision::Gone => {
                     match super::managed_lifecycle::stop_generation(
                         state,
@@ -324,6 +327,30 @@ pub(in crate::daemon::server) async fn reconcile_sessions(
                 "reconcile: failed to respawn session engine for a running session; leaving row running for retry on next restart"
             );
         }
+        watch_reconciled_session(state, &snap);
+    }
+}
+
+fn watch_reconciled_session(state: &Arc<DaemonState>, snap: &crate::state::Session) {
+    let locators = state
+        .with_store(|store| store.locators_for_pubkey(&snap.pubkey))
+        .unwrap_or_default();
+    if let Some(pty) = locators.iter().find(|locator| {
+        locator.locator_kind == crate::state::LOCATOR_PTY
+            && locator.runtime_generation == snap.runtime_generation
+    }) {
+        super::managed_lifecycle::watch_pty(
+            state,
+            snap.pubkey.clone(),
+            snap.runtime_generation,
+            pty.locator_value.clone(),
+        );
+    } else if let Err(error) = super::managed_lifecycle::ensure_rpc_headless(state, snap) {
+        tracing::warn!(
+            pubkey = %snap.pubkey,
+            %error,
+            "reconcile: failed to mark RPC transport session headless"
+        );
     }
 }
 

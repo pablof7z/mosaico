@@ -104,6 +104,15 @@ pub fn remove_metadata(id: &str) -> Result<()> {
     }
 }
 
+pub fn read_metadata(id: &str) -> Option<LaunchMetadata> {
+    if id.is_empty() || id.contains('/') || id.contains('\\') {
+        return None;
+    }
+    let bytes = std::fs::read(metadata_path(id)).ok()?;
+    let metadata = serde_json::from_slice::<LaunchMetadata>(&bytes).ok()?;
+    (metadata.id == id).then_some(metadata)
+}
+
 pub fn read_all_metadata() -> Vec<LaunchMetadata> {
     let Ok(entries) = std::fs::read_dir(session_dir()) else {
         return Vec::new();
@@ -130,10 +139,7 @@ pub(crate) enum OwnedSupervisorState {
 /// it owns this endpoint and instance token; a live PID owned by a different
 /// command proves the original supervisor exited and the OS recycled its PID.
 pub(crate) fn owned_supervisor_state(endpoint_id: &str) -> Result<OwnedSupervisorState> {
-    let Some(metadata) = read_all_metadata()
-        .into_iter()
-        .find(|metadata| metadata.id == endpoint_id)
-    else {
+    let Some(metadata) = read_metadata(endpoint_id) else {
         return Ok(OwnedSupervisorState::Missing);
     };
     let pid = i32::try_from(metadata.supervisor_pid).context("supervisor pid overflow")?;
@@ -157,10 +163,7 @@ pub(crate) fn owned_supervisor_state(endpoint_id: &str) -> Result<OwnedSuperviso
 /// does **not** block supervisor teardown — otherwise test/lab leftovers with a
 /// dead or never-bound child would pin supervisors forever.
 pub(in crate::pty) fn terminate_owned_supervisor(endpoint_id: &str) -> Result<bool> {
-    let Some(metadata) = read_all_metadata()
-        .into_iter()
-        .find(|metadata| metadata.id == endpoint_id)
-    else {
+    let Some(metadata) = read_metadata(endpoint_id) else {
         return Ok(false);
     };
     let pid = i32::try_from(metadata.supervisor_pid).context("supervisor pid overflow")?;
@@ -396,31 +399,18 @@ fn terminate_owned_child(pid: i32) -> Result<()> {
 /// Resolve a PTY endpoint id to its supervisor socket without inventing a
 /// socket for non-PTY endpoints. Absolute paths are accepted for direct callers.
 pub fn endpoint_socket(endpoint_id: &str) -> Option<String> {
-    endpoint_socket_in(endpoint_id, read_all_metadata())
-}
-
-fn endpoint_socket_in(
-    endpoint_id: &str,
-    metadata: impl IntoIterator<Item = LaunchMetadata>,
-) -> Option<String> {
     if std::path::Path::new(endpoint_id).is_absolute() {
         return Some(endpoint_id.to_string());
     }
-    metadata
-        .into_iter()
-        .find(|meta| meta.id == endpoint_id)
-        .map(|meta| meta.socket)
+    read_metadata(endpoint_id).map(|meta| meta.socket)
 }
 
 pub fn resolve_socket(id_or_path: &str) -> PathBuf {
     let path = PathBuf::from(id_or_path);
     if path.components().count() > 1 || id_or_path.ends_with(".sock") {
         path
-    } else if let Ok(bytes) = std::fs::read(metadata_path(id_or_path)) {
-        serde_json::from_slice::<LaunchMetadata>(&bytes)
-            .ok()
-            .map(|meta| PathBuf::from(meta.socket))
-            .unwrap_or_else(|| session_socket(id_or_path))
+    } else if let Some(meta) = read_metadata(id_or_path) {
+        PathBuf::from(meta.socket)
     } else {
         session_socket(id_or_path)
     }

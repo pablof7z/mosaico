@@ -25,6 +25,13 @@ pub(crate) enum ConditionalKillOutcome {
     PresentationChanged { presentation: PresentationSnapshot },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum SupervisorWatchEvent {
+    Presentation { presentation: PresentationSnapshot },
+    Exit { report: super::SupervisorExitReport },
+}
+
 #[derive(Debug)]
 pub(crate) struct PresentationUnavailable {
     detail: String,
