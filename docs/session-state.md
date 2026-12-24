@@ -54,6 +54,13 @@ recovery authority, and per-channel fabric standing:
   pending delivery. Ten minutes of that true inactivity conditionally stops
   the same runtime incarnation. Reattachment, a turn start, or accepted work
   cancels the old deadline.
+- A hosted, resumable runtime (headed or headless) may also arm voluntary
+  turn-end sleep (`mosaico my session sleep --self [--wake-in <dur>]`). Once
+  its current turn settles and no inbox work is pending, the daemon stops that
+  generation (`self_sleep`) without revoking identity, channel memberships, or
+  resume authority. Any optional wake-up timer is generation-fenced and
+  auto-cancelled if the session wakes early; otherwise it resumes the session
+  headless and injects a `<mosaico-wakeup>` notice.
 - A stopped, evicted, crashed, or resumed runtime retains its complete joined
   channel set. Runtime lifecycle never means leave, including a clean child
   exit. On restart the same durable session identity republishes and reconciles

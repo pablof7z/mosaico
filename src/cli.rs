@@ -147,6 +147,37 @@ pub(super) fn session_kill(session: String) -> Result<()> {
     bail!("could not kill session {session}: {reason}")
 }
 
+/// Arm voluntary turn-end sleep via `session_sleep`. The daemon stops this
+/// session's hosted process once the current turn finishes and optionally
+/// schedules a headless wake-up timer.
+pub(super) fn session_sleep(
+    session: String,
+    wake_in: Option<(String, u64)>,
+    wake_message: Option<String>,
+) -> Result<()> {
+    if crate::daemon::is_inhibited() {
+        return Ok(());
+    }
+    let wake_in_secs = wake_in.as_ref().map(|(_, secs)| *secs);
+    crate::daemon::blocking::call(
+        "session_sleep",
+        serde_json::json!({
+            "session": session,
+            "wake_in_secs": wake_in_secs,
+            "wake_message": wake_message,
+        }),
+    )?;
+    match wake_in {
+        Some((label, _)) => {
+            println!("Session sleep armed; runtime will stop when this turn ends (headless wake-up in {label}).");
+        }
+        None => {
+            println!("Session sleep armed; runtime will stop when this turn ends.");
+        }
+    }
+    Ok(())
+}
+
 /// Re-home the caller's own session into a fresh daemon-owned PTY. Runs
 /// server-side as one RPC (`session_pty_wrap`) — see
 /// `src/daemon/server/session_pty_wrap.rs` for the kill-then-resume sequence.

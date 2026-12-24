@@ -9,6 +9,10 @@ pub(super) enum SessionAction {
     End(SessionEndArgs),
     /// Kill this session's hosted process and mark it offline.
     Kill(SessionKillArgs),
+    /// Arm turn-end sleep: stop this session's hosted process once the current
+    /// turn finishes, preserving its identity, channels, and native resume
+    /// locator. Optionally schedule a headless wake-up timer.
+    Sleep(SessionSleepArgs),
     /// Re-home the caller's own session into a fresh daemon-owned PTY.
     ///
     /// For an agent whose harness was started manually outside a
@@ -47,6 +51,21 @@ pub(super) struct SessionKillArgs {
 }
 
 #[derive(Args)]
+pub(super) struct SessionSleepArgs {
+    /// Arm turn-end sleep for the session this command is running inside.
+    /// `sleep` never accepts a target other than the caller's own session.
+    #[arg(long = "self", required = true)]
+    pub(super) self_session: bool,
+    /// Optional headless wake-up timer (e.g. `30s`, `15m`, `1h`, `2d`).
+    /// Cancelled automatically if the session wakes earlier.
+    #[arg(long = "wake-in", value_name = "DURATION")]
+    pub(super) wake_in: Option<String>,
+    /// Optional reminder message delivered when `--wake-in` fires.
+    #[arg(long = "message", value_name = "TEXT", requires = "wake_in")]
+    pub(super) message: Option<String>,
+}
+
+#[derive(Args)]
 pub(super) struct SessionPtyWrapMeArgs {
     /// Confirm this re-homes the session this command runs inside.
     /// `pty-wrap-me` may only target the caller's own session — there is no
@@ -60,6 +79,7 @@ pub(super) fn session(action: SessionAction) -> Result<()> {
         SessionAction::Status(args) => status(args),
         SessionAction::End(args) => end(args),
         SessionAction::Kill(args) => kill(args),
+        SessionAction::Sleep(args) => sleep(args),
         SessionAction::PtyWrapMe(args) => pty_wrap_me(args),
     }
 }
@@ -94,6 +114,27 @@ fn kill(args: SessionKillArgs) -> Result<()> {
     }
     let session = self_session_anchor("kill")?;
     super::session_kill(session)
+}
+
+fn sleep(args: SessionSleepArgs) -> Result<()> {
+    if !args.self_session {
+        bail!("`mosaico my session sleep` requires `--self`");
+    }
+    let wake_in = match args.wake_in {
+        Some(raw) => Some((raw.clone(), crate::util::parse_duration_secs(&raw)?)),
+        None => {
+            if args
+                .message
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty())
+            {
+                bail!("`--message` requires `--wake-in`");
+            }
+            None
+        }
+    };
+    let session = self_session_anchor("sleep")?;
+    super::session_sleep(session, wake_in, args.message)
 }
 
 fn pty_wrap_me(args: SessionPtyWrapMeArgs) -> Result<()> {
@@ -198,6 +239,35 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "`mosaico my session pty-wrap-me --self` must run inside a managed mosaico session"
+        );
+    }
+
+    #[test]
+    fn sleep_requires_self_flag() {
+        let err = sleep(SessionSleepArgs {
+            self_session: false,
+            wake_in: None,
+            message: None,
+        })
+        .unwrap_err();
+
+        assert!(err.to_string().contains("requires `--self`"));
+    }
+
+    #[test]
+    fn sleep_outside_session_reports_clear_diagnostic() {
+        let _env = outside_any_session();
+
+        let err = sleep(SessionSleepArgs {
+            self_session: true,
+            wake_in: Some("1h".into()),
+            message: Some("check job".into()),
+        })
+        .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "`mosaico my session sleep --self` must run inside a managed mosaico session"
         );
     }
 }

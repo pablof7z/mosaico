@@ -43,7 +43,7 @@ The remaining tables are product-local authority:
 
 | Class | Tables |
 |---|---|
-| Sessions and local identity | `sessions`, `session_notice`, `session_locators`, `session_signers`, `handle_leases`, `profile_retirements`, `mcp_actor_aliases` |
+| Sessions and local identity | `sessions`, `session_notice`, `session_wakeups`, `session_locators`, `session_signers`, `handle_leases`, `profile_retirements`, `mcp_actor_aliases` |
 | Routes and reconciliation | `session_channels`, `session_standing`, `workspace_roots`, `channel_resolution_intents` |
 | Delivery and execution | `inbox`, `event_claims`, `native_turn_attempts` |
 | Operational evidence | `channel_readiness_attempts` |

@@ -119,6 +119,7 @@ mod tests {
             idle_deadline: 0,
             stopped_at: 0,
             stop_reason: None,
+            sleep_armed: false,
             turn_count: 0,
             busy_seconds: 0,
             created_at: 1,

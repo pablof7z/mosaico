@@ -183,6 +183,64 @@ fn session_kill_rejects_positional_target_without_self() {
 }
 
 #[test]
+fn session_sleep_self_parses_with_optional_wake_in_and_message() {
+    let cli = Cli::try_parse_from([
+        "mosaico",
+        "my",
+        "session",
+        "sleep",
+        "--self",
+        "--wake-in",
+        "1h",
+        "--message",
+        "check queued build",
+    ])
+    .unwrap();
+    match cli.cmd.expect("expected my command") {
+        Cmd::My {
+            action:
+                MyAction::Session {
+                    action: Some(SessionAction::Sleep(args)),
+                },
+        } => {
+            assert!(args.self_session);
+            assert_eq!(args.wake_in.as_deref(), Some("1h"));
+            assert_eq!(args.message.as_deref(), Some("check queued build"));
+        }
+        _ => panic!("expected my session sleep action"),
+    }
+}
+
+#[test]
+fn session_sleep_without_self_is_rejected() {
+    let err = parse_err(&["mosaico", "my", "session", "sleep"]);
+
+    assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+}
+
+#[test]
+fn session_sleep_rejects_message_without_wake_in() {
+    let err = parse_err(&[
+        "mosaico",
+        "my",
+        "session",
+        "sleep",
+        "--self",
+        "--message",
+        "orphan",
+    ]);
+
+    assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+}
+
+#[test]
+fn session_sleep_rejects_positional_target() {
+    let err = parse_err(&["mosaico", "my", "session", "sleep", "--self", "other"]);
+
+    assert_eq!(err.kind(), ErrorKind::UnknownArgument);
+}
+
+#[test]
 fn session_pty_wrap_me_self_parses() {
     let cli = Cli::try_parse_from(["mosaico", "my", "session", "pty-wrap-me", "--self"]).unwrap();
     match cli.cmd.expect("expected my command") {

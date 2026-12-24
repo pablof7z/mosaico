@@ -129,7 +129,7 @@ mod profile_retirements;
 mod session_lifecycle;
 mod session_native;
 mod session_recovery;
-pub use session_lifecycle::HEADLESS_IDLE_TIMEOUT_SECS;
+pub use session_lifecycle::{SessionWakeup, HEADLESS_IDLE_TIMEOUT_SECS};
 mod session_routes;
 pub use session_routes::{ConfirmedAdmissionCommit, LeavingRoute};
 mod session_standing;

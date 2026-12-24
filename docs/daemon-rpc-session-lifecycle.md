@@ -144,6 +144,30 @@ Revocation disables automatic execution but does not discard an already
 observed and parked direct inbox row; that row stays pending for retry or
 manual action. Relay acknowledgement by itself never creates that row.
 
+## `session_sleep`
+
+```jsonc
+params: {"session": "npub1…"|"hex"|"handle",
+         "wake_in_secs": 3600|null,
+         "wake_message": "check queued build"|null}
+result: {"armed": true, "wake_at": 1766592000|null}
+```
+
+Arms voluntary turn-end passivation for the caller's own running, hosted,
+resumable session (`mosaico my session sleep --self [--wake-in <dur>] [--message <text>]`).
+Refuses unhosted sessions and sessions without a native resume locator. Unlike
+automatic headless idle eviction, voluntary sleep is allowed to stop a `headed`
+PTY once the current turn ends and no pending/in-flight inbox work remains,
+recording `stop_reason = "self_sleep"` while preserving channel memberships and
+recovery authority.
+
+When `wake_in_secs` is provided, the daemon persists a generation-fenced row in
+`session_wakeups`. If the session wakes earlier (via mention, manual attach, or
+a new turn starting before passivation), the wake-up timer is cancelled
+automatically. When the timer fires on a still-stopped generation, the daemon
+resumes the session headless (`LaunchIntent::Managed`) and delivers a
+`<mosaico-wakeup>` prompt through `deliver_spawn_prompt`.
+
 ## `pty_resume_native`
 
 ```jsonc

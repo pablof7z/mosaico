@@ -52,6 +52,7 @@ string_enum!(StopReason {
     AttachedCleanExit => "attached_clean_exit",
     IdleEvicted => "idle_evicted",
     HeadlessExit => "headless_exit",
+    SelfSleep => "self_sleep",
     Crash => "crash",
     OperatorKill => "operator_kill",
     Revoked => "revoked",
@@ -93,6 +94,7 @@ pub struct Session {
     pub idle_deadline: u64,
     pub stopped_at: u64,
     pub stop_reason: Option<StopReason>,
+    pub sleep_armed: bool,
     pub turn_count: u64,
     /// Approximate cumulative time spent in the working state.
     pub busy_seconds: u64,

@@ -46,6 +46,7 @@ mod session_dispatch;
 mod session_dispatch_handler;
 pub(crate) mod session_ops;
 mod session_records;
+mod session_sleep;
 mod state;
 mod telemetry;
 use background::spawn_pruner;
@@ -243,6 +244,7 @@ use session_pty_wrap::rpc_session_pty_wrap;
 pub(crate) use session_signing::{
     load_session_identity, prepare_session_identity, PreparedIdentity,
 };
+use session_sleep::rpc_session_sleep;
 use session_start::rpc_session_start;
 use subscriptions::{ensure_subscription, sync_subscriptions};
 use turns::{rpc_turn_check, rpc_turn_end, rpc_turn_start};

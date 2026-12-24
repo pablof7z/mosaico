@@ -180,6 +180,18 @@ async fn finish_lifecycle(state: Arc<DaemonState>, pubkey: String, generation: u
                 None,
             )
             .await;
+            if state
+                .with_store(|store| store.get_session(&pubkey))
+                .ok()
+                .flatten()
+                .is_some_and(|current| {
+                    current.runtime_generation == generation
+                        && current.is_running()
+                        && current.sleep_armed
+                })
+            {
+                crate::daemon::server::managed_lifecycle::kick_sleep_passivation(state.clone());
+            }
             crate::daemon::server::session_ops::ring_doorbells(state)
         }
         Ok(false) => tracing::debug!(

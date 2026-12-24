@@ -9,8 +9,8 @@ pub(super) const COLS: &str =
      observed_harness, claimed_harness, admitted_preset, admitted_transport, \
      endpoint_provenance, child_pid, runtime_state, presentation_state, \
      work_state, recovery_state, lifecycle_epoch, attachment_epoch, idle_since, idle_deadline, \
-     stopped_at, stop_reason, turn_count, busy_seconds, created_at, last_seen, turn_started_at, \
-     seen_cursor, title, state_changed_at";
+     stopped_at, stop_reason, sleep_armed, turn_count, busy_seconds, created_at, last_seen, \
+     turn_started_at, seen_cursor, title, state_changed_at";
 
 fn conversion<T>(index: usize, result: Result<T>) -> rusqlite::Result<T> {
     result.map_err(|error| {
@@ -53,14 +53,15 @@ pub(super) fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<Session> {
         idle_deadline: row.get(18)?,
         stopped_at: row.get(19)?,
         stop_reason,
-        turn_count: row.get(21)?,
-        busy_seconds: row.get(22)?,
-        created_at: row.get(23)?,
-        last_seen: row.get(24)?,
-        turn_started_at: row.get(25)?,
-        seen_cursor: row.get(26)?,
-        title: row.get(27)?,
-        state_changed_at: row.get(28)?,
+        sleep_armed: row.get::<_, i64>(21)? != 0,
+        turn_count: row.get(22)?,
+        busy_seconds: row.get(23)?,
+        created_at: row.get(24)?,
+        last_seen: row.get(25)?,
+        turn_started_at: row.get(26)?,
+        seen_cursor: row.get(27)?,
+        title: row.get(28)?,
+        state_changed_at: row.get(29)?,
     })
 }
 
@@ -161,7 +162,7 @@ impl Store {
                  child_pid=excluded.child_pid,
                  runtime_state='running', presentation_state='unavailable', work_state='idle',
                  lifecycle_epoch=sessions.lifecycle_epoch+1, attachment_epoch=0,
-                 idle_since=0, idle_deadline=0, stopped_at=0, stop_reason=NULL,
+                 idle_since=0, idle_deadline=0, stopped_at=0, stop_reason=NULL, sleep_armed=0,
                  created_at=excluded.created_at, last_seen=excluded.last_seen, turn_started_at=0,
                  state_changed_at=excluded.state_changed_at",
             params![
@@ -185,6 +186,7 @@ impl Store {
             "UPDATE handle_leases SET live=1, last_active_at=?2 WHERE pubkey=?1",
             params![r.pubkey, r.now],
         )?;
+        tx.execute("DELETE FROM session_wakeups WHERE pubkey=?1", [&r.pubkey])?;
         tx.commit()?;
         Ok(generation)
     }
@@ -271,7 +273,7 @@ impl Store {
         let changed = tx.execute(
             "UPDATE sessions
              SET runtime_state='stopped', presentation_state='unavailable', work_state='idle',
-                 lifecycle_epoch=lifecycle_epoch+1, idle_since=0, idle_deadline=0,
+                 lifecycle_epoch=lifecycle_epoch+1, idle_since=0, idle_deadline=0, sleep_armed=0,
                  busy_seconds=busy_seconds + CASE WHEN work_state='working'
                      AND turn_started_at>0 THEN MAX(0, ?4-turn_started_at) ELSE 0 END,
                  stopped_at=?4, stop_reason=?3, turn_started_at=0, state_changed_at=?4

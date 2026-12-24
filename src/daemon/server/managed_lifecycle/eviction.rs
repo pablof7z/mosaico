@@ -16,15 +16,24 @@ pub(super) async fn reconcile_stopping(state: &Arc<DaemonState>) {
         .with_store(|store| store.list_stopping_sessions())
         .unwrap_or_default();
     for session in sessions {
-        if session.stop_reason != Some(StopReason::IdleEvicted) {
-            tracing::error!(
-                pubkey = %session.pubkey,
-                reason = ?session.stop_reason,
-                "recovering stopping session with invalid ownership marker"
-            );
-        }
-        if let Err(error) = finish_idle_eviction(state, session).await {
-            tracing::warn!(%error, "stopping session reconciliation remains retryable");
+        match session.stop_reason {
+            Some(StopReason::SelfSleep) => {
+                if let Err(error) = super::sleep::finish_sleep_stop(state, session).await {
+                    tracing::warn!(%error, "stopping self-sleep session reconciliation remains retryable");
+                }
+            }
+            reason => {
+                if reason != Some(StopReason::IdleEvicted) {
+                    tracing::error!(
+                        pubkey = %session.pubkey,
+                        reason = ?session.stop_reason,
+                        "recovering stopping session with invalid ownership marker"
+                    );
+                }
+                if let Err(error) = finish_idle_eviction(state, session).await {
+                    tracing::warn!(%error, "stopping session reconciliation remains retryable");
+                }
+            }
         }
     }
 }

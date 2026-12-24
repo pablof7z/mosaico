@@ -52,5 +52,17 @@ pub(in crate::daemon::server) async fn drive_turn_ended(
         None,
     )
     .await;
+    if state
+        .with_store(|store| store.get_session(&session.pubkey))
+        .ok()
+        .flatten()
+        .is_some_and(|current| {
+            current.runtime_generation == session.runtime_generation
+                && current.is_running()
+                && current.sleep_armed
+        })
+    {
+        super::managed_lifecycle::kick_sleep_passivation(state.clone());
+    }
     Ok(())
 }

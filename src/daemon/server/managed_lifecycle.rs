@@ -6,6 +6,7 @@ use crate::state::{PresentationState, RuntimeState, Session, StopReason};
 mod eviction;
 mod presentation;
 mod pty_watch;
+mod sleep;
 mod standing;
 #[cfg(test)]
 #[path = "managed_lifecycle/tests.rs"]
@@ -16,6 +17,12 @@ pub(super) use standing::{admission_is_current, commit_confirmed_admission};
 
 pub(super) async fn reconcile_stopping(state: &Arc<DaemonState>) {
     eviction::reconcile_stopping(state).await;
+}
+
+pub(in crate::daemon::server) fn kick_sleep_passivation(state: Arc<DaemonState>) {
+    tokio::spawn(async move {
+        sleep::passivate_armed_sessions(&state).await;
+    });
 }
 
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
@@ -43,7 +50,9 @@ pub(super) fn spawn(state: Arc<DaemonState>) {
             replay_supervisor_exits(&state).await;
             standing::reconcile_running(&state, &mut repair_backoff).await;
             eviction::reconcile_stopping(&state).await;
+            sleep::passivate_armed_sessions(&state).await;
             eviction::evict_due_idle_sessions(&state).await;
+            sleep::wake_due_sleeping_sessions(&state).await;
         }
     });
 }
@@ -92,15 +101,19 @@ pub(super) async fn supervisor_exited(
         return Ok(false);
     };
     if session.runtime_state == RuntimeState::Stopping
-        && session.stop_reason == Some(StopReason::IdleEvicted)
+        && matches!(
+            session.stop_reason,
+            Some(StopReason::IdleEvicted | StopReason::SelfSleep)
+        )
     {
+        let stop_reason = session.stop_reason.unwrap_or(StopReason::IdleEvicted);
         cancel_session(state, &session.pubkey, session.runtime_generation);
         let stopped = state.with_store(|store| {
             store.finalize_runtime_stopped_if_epoch(
                 &session.pubkey,
                 session.runtime_generation,
                 session.lifecycle_epoch,
-                StopReason::IdleEvicted,
+                stop_reason,
                 exited_at,
             )
         })?;

@@ -69,6 +69,119 @@ fn detach_while_working_arms_only_when_the_turn_ends() {
 }
 
 #[test]
+fn voluntary_sleep_waits_for_turn_end_allows_headed_and_fences_wakeup_timer() {
+    let store = seed();
+    let generation = running(&store).runtime_generation;
+    assert!(store
+        .apply_session_presentation_edge("pk", generation, 1, PresentationState::Headed, 5)
+        .unwrap());
+    assert!(store
+        .apply_session_turn_started("pk", generation, 10)
+        .unwrap());
+    assert!(store
+        .arm_session_sleep("pk", generation, Some(100), "check queued job", 15)
+        .unwrap());
+
+    // Repeated turn_started while already working must not disarm sleep.
+    assert!(store
+        .apply_session_turn_started("pk", generation, 16)
+        .unwrap());
+    assert!(running(&store).sleep_armed);
+    // Not due while mid-turn.
+    assert!(store.list_due_sleep_sessions().unwrap().is_empty());
+
+    // Turn ends: headed session is now immediately due for voluntary sleep.
+    assert!(store
+        .apply_session_turn_ended("pk", generation, 20)
+        .unwrap());
+    assert_eq!(store.list_due_sleep_sessions().unwrap().len(), 1);
+
+    // Pending inbox fences voluntary sleep until delivered.
+    store
+        .enqueue_inbox("ev-1", "pk", "human", "room", "wait one more thing", 21)
+        .unwrap();
+    assert!(store.list_due_sleep_sessions().unwrap().is_empty());
+    let claimed = store
+        .claim_pending_event_ids_for_pubkey(&["ev-1".to_string()], "pk", 22)
+        .unwrap();
+    assert_eq!(claimed.len(), 1);
+    store
+        .mark_injected_for_echo(&["ev-1".to_string()], "pk", 22)
+        .unwrap();
+    assert!(store.list_due_sleep_sessions().unwrap().is_empty());
+
+    // Starting a new turn from idle disarms sleep and cancels the wake-up timer.
+    assert!(store
+        .apply_session_turn_started("pk", generation, 23)
+        .unwrap());
+    assert!(!running(&store).sleep_armed);
+    assert!(store
+        .apply_session_turn_ended("pk", generation, 25)
+        .unwrap());
+    assert!(store.list_due_sleep_sessions().unwrap().is_empty());
+
+    // Arm again, settle turn, stop as SelfSleep, and confirm wake-up timer fires at 100.
+    assert!(store
+        .apply_session_turn_started("pk", generation, 30)
+        .unwrap());
+    assert!(store
+        .arm_session_sleep("pk", generation, Some(100), "wake up call", 31)
+        .unwrap());
+    assert!(store
+        .apply_session_turn_ended("pk", generation, 35)
+        .unwrap());
+    let current = running(&store);
+    let stopping = store
+        .reserve_sleep_stop("pk", generation, current.lifecycle_epoch, 36)
+        .unwrap()
+        .expect("sleep stop reserved");
+    assert_eq!(stopping.runtime_state, RuntimeState::Stopping);
+    assert_eq!(stopping.stop_reason, Some(StopReason::SelfSleep));
+    assert!(!stopping.sleep_armed);
+
+    let stopped = store
+        .finalize_runtime_stopped_if_epoch(
+            "pk",
+            generation,
+            stopping.lifecycle_epoch,
+            StopReason::SelfSleep,
+            37,
+        )
+        .unwrap()
+        .expect("sleep stop finalized");
+    assert_eq!(stopped.runtime_state, RuntimeState::Stopped);
+    assert!(store.list_due_session_wakeups(99).unwrap().is_empty());
+    let due = store.list_due_session_wakeups(100).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].0.armed_generation, generation);
+    assert_eq!(due[0].0.message, "wake up call");
+
+    // Early resume bumps generation and atomically cancels the pending wake-up timer.
+    let next_gen = store
+        .reserve_session_with_facts(
+            &RegisterSession {
+                pubkey: "pk".into(),
+                observed_harness: "grok".into(),
+                agent_slug: "grok".into(),
+                launch_channel_h: "room".into(),
+                work_root: "room".into(),
+                child_pid: Some(99),
+                now: 50,
+            },
+            &AdmittedRuntimeFacts {
+                observed_harness: "grok".into(),
+                claimed_harness: String::new(),
+                preset: String::new(),
+                transport: "acp".into(),
+                endpoint_provenance: "launch".into(),
+            },
+        )
+        .unwrap();
+    assert!(next_gen > generation);
+    assert!(store.list_due_session_wakeups(200).unwrap().is_empty());
+}
+
+#[test]
 fn reattach_cancels_deadline_and_stale_edges_are_ignored() {
     let store = seed();
     let session = running(&store);

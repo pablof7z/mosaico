@@ -39,8 +39,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     stopped_at        INTEGER NOT NULL DEFAULT 0,
     stop_reason       TEXT CHECK (stop_reason IS NULL OR stop_reason IN (
         'unknown', 'attached_clean_exit', 'idle_evicted', 'headless_exit',
-        'crash', 'operator_kill', 'revoked', 'superseded'
+        'self_sleep', 'crash', 'operator_kill', 'revoked', 'superseded'
     )),
+    sleep_armed       INTEGER NOT NULL DEFAULT 0 CHECK (sleep_armed IN (0, 1)),
     turn_count        INTEGER NOT NULL DEFAULT 0,
     busy_seconds      INTEGER NOT NULL DEFAULT 0,
     created_at        INTEGER NOT NULL,
@@ -54,6 +55,17 @@ CREATE INDEX IF NOT EXISTS idx_sessions_runtime
     ON sessions(runtime_state);
 CREATE INDEX IF NOT EXISTS idx_sessions_idle_deadline
     ON sessions(runtime_state, presentation_state, work_state, idle_deadline);
+
+-- Durable self-sleep wake-up timers, fenced to the generation that armed them.
+CREATE TABLE IF NOT EXISTS session_wakeups (
+    pubkey           TEXT PRIMARY KEY,
+    armed_generation INTEGER NOT NULL CHECK (armed_generation > 0),
+    wake_at          INTEGER NOT NULL CHECK (wake_at > 0),
+    message          TEXT NOT NULL DEFAULT '',
+    created_at       INTEGER NOT NULL CHECK (created_at > 0)
+);
+CREATE INDEX IF NOT EXISTS idx_session_wakeups_due
+    ON session_wakeups(wake_at, pubkey);
 
 -- Generation-scoped progressive notice already emitted to one session.
 CREATE TABLE IF NOT EXISTS session_notice (

@@ -39,6 +39,37 @@ pub fn parse_time(raw: &str) -> anyhow::Result<u64> {
     ))
 }
 
+/// Parse a positive relative duration (`30s`, `15m`, `1h`, `2d`, or bare
+/// seconds) into whole seconds.
+pub fn parse_duration_secs(raw: &str) -> anyhow::Result<u64> {
+    use anyhow::Context as _;
+    let value = raw.trim();
+    if value.is_empty() {
+        anyhow::bail!("invalid duration {raw:?}; use a duration like 30s, 15m, 1h, or 2d");
+    }
+    let secs = if let Ok(plain) = value.parse::<u64>() {
+        plain
+    } else {
+        let unit = value.chars().next_back().unwrap();
+        let number = value.strip_suffix(unit).unwrap_or("");
+        let amount = number.parse::<u64>().with_context(|| {
+            format!("invalid duration {raw:?}; use a duration like 30s, 15m, 1h, or 2d")
+        })?;
+        let factor = match unit {
+            's' | 'S' => 1,
+            'm' | 'M' => 60,
+            'h' | 'H' => 60 * 60,
+            'd' | 'D' => 24 * 60 * 60,
+            _ => anyhow::bail!("invalid duration {raw:?}; duration units are s, m, h, or d"),
+        };
+        amount
+            .checked_mul(factor)
+            .with_context(|| format!("duration {raw:?} is too large"))?
+    };
+    anyhow::ensure!(secs >= 1, "duration {raw:?} must be at least 1 second");
+    Ok(secs)
+}
+
 /// Current unix time in milliseconds.
 pub fn now_millis() -> u64 {
     SystemTime::now()
@@ -329,5 +360,23 @@ mod tests {
     #[test]
     fn now_is_after_2020() {
         assert!(now_secs() > 1_577_836_800);
+    }
+
+    #[test]
+    fn parse_duration_secs_accepts_units_and_bare_seconds() {
+        assert_eq!(parse_duration_secs("45").unwrap(), 45);
+        assert_eq!(parse_duration_secs("30s").unwrap(), 30);
+        assert_eq!(parse_duration_secs("15m").unwrap(), 15 * 60);
+        assert_eq!(parse_duration_secs("1h").unwrap(), 3600);
+        assert_eq!(parse_duration_secs("2d").unwrap(), 2 * 86_400);
+    }
+
+    #[test]
+    fn parse_duration_secs_rejects_zero_and_unknown_units() {
+        assert!(parse_duration_secs("0").is_err());
+        assert!(parse_duration_secs("0s").is_err());
+        assert!(parse_duration_secs("").is_err());
+        assert!(parse_duration_secs("5w").is_err());
+        assert!(parse_duration_secs("abc").is_err());
     }
 }
