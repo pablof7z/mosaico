@@ -18,7 +18,7 @@ pub(crate) use exit_record::{
     SupervisorExitReport,
 };
 pub(crate) use launch::new_endpoint_id;
-pub use launch::{spawn_session, SpawnSessionArgs};
+pub use launch::{spawn_session, SpawnSessionArgs, SupervisorReaper};
 pub use meta::{
     endpoint_socket, read_all_metadata, session_dir, session_socket, write_metadata, LaunchMetadata,
 };

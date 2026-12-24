@@ -1,3 +1,7 @@
+#[path = "launch/reaper.rs"]
+mod reaper;
+pub use reaper::SupervisorReaper;
+
 use super::meta::{session_socket, LaunchMetadata};
 use anyhow::{Context, Result};
 use std::os::unix::process::CommandExt;
@@ -21,10 +25,10 @@ pub struct SpawnSessionArgs {
     pub env_remove: Vec<String>,
 }
 
-pub fn spawn_session(args: SpawnSessionArgs) -> Result<LaunchMetadata> {
+pub fn spawn_session(args: SpawnSessionArgs, reaper: &SupervisorReaper) -> Result<LaunchMetadata> {
     let current_exe = std::env::current_exe().context("locating current mosaico executable")?;
     let bin = supervisor_executable(current_exe);
-    spawn_session_with_executable(args, bin)
+    spawn_session_with_executable(args, bin, reaper)
 }
 
 fn supervisor_executable(current_exe: PathBuf) -> PathBuf {
@@ -44,6 +48,7 @@ fn supervisor_executable(current_exe: PathBuf) -> PathBuf {
 fn spawn_session_with_executable(
     args: SpawnSessionArgs,
     bin: impl AsRef<std::ffi::OsStr>,
+    reaper: &SupervisorReaper,
 ) -> Result<LaunchMetadata> {
     if args.command.is_empty() {
         anyhow::bail!("pty launch command must not be empty");
@@ -126,9 +131,7 @@ fn spawn_session_with_executable(
         cleanup_failed_launch(&meta);
         return Err(error);
     }
-    std::thread::spawn(move || {
-        let _ = supervisor.wait();
-    });
+    reaper.register(supervisor);
     Ok(meta)
 }
 

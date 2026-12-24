@@ -31,7 +31,7 @@ pub(crate) fn session_is_headless(
         return true;
     };
     match kind {
-        TransportKind::Pty => !PtyTransport.output_is_visible(&EndpointRef {
+        TransportKind::Pty => !PtyTransport::default().output_is_visible(&EndpointRef {
             kind,
             endpoint_id: locator.locator_value,
         }),

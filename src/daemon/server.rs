@@ -156,6 +156,9 @@ impl DaemonState {
     pub(crate) fn rpc_registry(&self) -> &crate::session_host::transport::AcpRegistry {
         &self.runtime.rpc_registry
     }
+    pub(crate) fn supervisor_reaper(&self) -> &crate::pty::SupervisorReaper {
+        &self.runtime.supervisor_reaper
+    }
     fn hosted_pubkeys(&self) -> Vec<String> {
         self.runtime
             .hosted

@@ -118,6 +118,7 @@ pub(super) fn resolve_agent_source(
         identity,
         selector,
         rpc_registry: state.rpc_registry(),
+        supervisor_reaper: state.supervisor_reaper(),
     })
 }
 
@@ -131,6 +132,7 @@ pub(super) fn resolve_harness_source(
     admitted_transport: Option<&str>,
     intent: LaunchIntent,
     rpc_registry: &crate::session_host::transport::AcpRegistry,
+    supervisor_reaper: &crate::pty::SupervisorReaper,
 ) -> Result<ResolvedSource> {
     resolve_harness_source_with_catalog(
         harness,
@@ -141,6 +143,7 @@ pub(super) fn resolve_harness_source(
         None,
         None,
         rpc_registry,
+        supervisor_reaper,
     )
 }
 
@@ -154,6 +157,7 @@ struct SourceSpec<'a> {
     identity: crate::identity::AgentIdentity,
     selector: &'a str,
     rpc_registry: &'a crate::session_host::transport::AcpRegistry,
+    supervisor_reaper: &'a crate::pty::SupervisorReaper,
 }
 
 fn finish_source(spec: SourceSpec<'_>) -> Result<ResolvedSource> {
@@ -167,6 +171,7 @@ fn finish_source(spec: SourceSpec<'_>) -> Result<ResolvedSource> {
         identity,
         selector,
         rpc_registry,
+        supervisor_reaper,
     } = spec;
     let native_agent = native_profile
         .map(|native| native.activation())
@@ -192,8 +197,11 @@ fn finish_source(spec: SourceSpec<'_>) -> Result<ResolvedSource> {
         crate::harness::apply_native_agent(&mut resolved, native_agent, &scratch)
             .with_context(|| format!("applying native agent {selector:?}"))?;
     }
-    let transport =
-        crate::session_host::transport::select_transport(selected_transport, rpc_registry);
+    let transport = crate::session_host::transport::select_transport(
+        selected_transport,
+        rpc_registry,
+        supervisor_reaper,
+    );
     let prepared_launch = transport.prepare_launch(&mut resolved, id)?;
     Ok(ResolvedSource {
         transport,

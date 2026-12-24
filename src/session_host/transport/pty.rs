@@ -7,7 +7,16 @@ use super::{
     SessionEndpoint, SessionTransport, TransportKind,
 };
 
-pub struct PtyTransport;
+#[derive(Clone, Default)]
+pub struct PtyTransport {
+    reaper: crate::pty::SupervisorReaper,
+}
+
+impl PtyTransport {
+    pub fn new(reaper: crate::pty::SupervisorReaper) -> Self {
+        Self { reaper }
+    }
+}
 
 #[async_trait::async_trait]
 impl SessionTransport for PtyTransport {
@@ -62,18 +71,21 @@ impl SessionTransport for PtyTransport {
             &spec.pubkey,
             &spec.agent_nsec,
         );
-        let meta = crate::pty::spawn_session(crate::pty::SpawnSessionArgs {
-            id: spec.prepared.pty.id.clone(),
-            agent: spec.slug.clone(),
-            root: spec.root.clone(),
-            cwd: std::path::PathBuf::from(&spec.abs_path),
-            channel: spec.group.clone().filter(|group| !group.is_empty()),
-            session_name: spec.session_name.clone(),
-            ephemeral: spec.ephemeral,
-            command: spec.base_command.clone(),
-            env,
-            env_remove,
-        })?;
+        let meta = crate::pty::spawn_session(
+            crate::pty::SpawnSessionArgs {
+                id: spec.prepared.pty.id.clone(),
+                agent: spec.slug.clone(),
+                root: spec.root.clone(),
+                cwd: std::path::PathBuf::from(&spec.abs_path),
+                channel: spec.group.clone().filter(|group| !group.is_empty()),
+                session_name: spec.session_name.clone(),
+                ephemeral: spec.ephemeral,
+                command: spec.base_command.clone(),
+                env,
+                env_remove,
+            },
+            &self.reaper,
+        )?;
         Ok(SessionEndpoint {
             kind: TransportKind::Pty,
             endpoint_id: meta.id.clone(),

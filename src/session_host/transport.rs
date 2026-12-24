@@ -185,7 +185,7 @@ impl TransportImpl {
 
 pub fn transport_for_kind(kind: TransportKind, rpc_registry: &AcpRegistry) -> TransportImpl {
     match kind {
-        TransportKind::Pty => TransportImpl::new(PtyTransport),
+        TransportKind::Pty => TransportImpl::new(PtyTransport::default()),
         TransportKind::Acp | TransportKind::AppServer | TransportKind::PiRpc => {
             TransportImpl::new(RpcTransport::new(kind, rpc_registry.clone()))
         }
@@ -193,7 +193,7 @@ pub fn transport_for_kind(kind: TransportKind, rpc_registry: &AcpRegistry) -> Tr
 }
 
 pub fn pty_transport() -> TransportImpl {
-    TransportImpl::new(PtyTransport)
+    TransportImpl::new(PtyTransport::default())
 }
 
 /// Resolve a persisted hosted-session locator through the sole transport table.
@@ -239,7 +239,11 @@ pub fn hosted_endpoint_for(
 }
 
 /// Map a fully-resolved raw [`Transport`] to its hosting implementation.
-pub fn select_transport(transport: Transport, rpc_registry: &AcpRegistry) -> TransportImpl {
+pub fn select_transport(
+    transport: Transport,
+    rpc_registry: &AcpRegistry,
+    supervisor_reaper: &crate::pty::SupervisorReaper,
+) -> TransportImpl {
     match transport {
         Transport::Acp => {
             TransportImpl::new(RpcTransport::new(TransportKind::Acp, rpc_registry.clone()))
@@ -252,7 +256,7 @@ pub fn select_transport(transport: Transport, rpc_registry: &AcpRegistry) -> Tra
             TransportKind::PiRpc,
             rpc_registry.clone(),
         )),
-        Transport::Pty => TransportImpl::new(PtyTransport),
+        Transport::Pty => TransportImpl::new(PtyTransport::new(supervisor_reaper.clone())),
     }
 }
 

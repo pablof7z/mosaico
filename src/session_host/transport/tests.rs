@@ -63,13 +63,14 @@ fn admitted_hosted_transport_remains_distinct_when_locator_is_missing() {
 #[test]
 fn transport_selection_is_direct() {
     let registry = AcpRegistry::new();
+    let reaper = crate::pty::SupervisorReaper::new();
     for (transport, kind) in [
         (Transport::Pty, TransportKind::Pty),
         (Transport::Acp, TransportKind::Acp),
         (Transport::AppServer, TransportKind::AppServer),
         (Transport::PiRpc, TransportKind::PiRpc),
     ] {
-        assert_eq!(select_transport(transport, &registry).kind(), kind);
+        assert_eq!(select_transport(transport, &registry, &reaper).kind(), kind);
         assert_eq!(transport_kind_for(transport), kind);
     }
 }

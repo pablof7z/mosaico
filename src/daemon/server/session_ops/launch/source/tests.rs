@@ -24,6 +24,7 @@ fn interactive_launch_uses_pty_with_codex_no_daemon() {
         None,
         LaunchIntent::Interactive,
         &Default::default(),
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(source.command, ["codex", "--no-daemon"]);
@@ -50,6 +51,7 @@ fn one_harness_and_preset_realize_per_launch_transport() {
         None,
         LaunchIntent::Interactive,
         &Default::default(),
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(interactive.command, ["codex", "--no-daemon", "--yolo"]);
@@ -59,6 +61,7 @@ fn one_harness_and_preset_realize_per_launch_transport() {
         "reviewer",
         None,
         LaunchIntent::Managed,
+        &Default::default(),
         &Default::default(),
     )
     .unwrap();
@@ -76,6 +79,7 @@ fn missing_selected_preset_fails_loudly() {
         None,
         LaunchIntent::Interactive,
         &Default::default(),
+        &Default::default(),
     )
     .err()
     .unwrap();
@@ -90,6 +94,7 @@ fn managed_resume_can_preserve_admitted_transport() {
         "reviewer",
         Some("pty"),
         LaunchIntent::Managed,
+        &Default::default(),
         &Default::default(),
     )
     .unwrap();
@@ -114,6 +119,7 @@ fn agy_selects_pty_for_interactive_and_acp_for_managed_with_presets() {
         None,
         LaunchIntent::Interactive,
         &Default::default(),
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(interactive.command, ["agy", "--mode", "auto"]);
@@ -128,6 +134,7 @@ fn agy_selects_pty_for_interactive_and_acp_for_managed_with_presets() {
         None,
         LaunchIntent::Managed,
         &Default::default(),
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(managed.command, ["agy", "acp", "--sandbox"]);
@@ -141,6 +148,7 @@ fn agy_selects_pty_for_interactive_and_acp_for_managed_with_presets() {
         "agy-lab",
         Some("pty"),
         LaunchIntent::Managed,
+        &Default::default(),
         &Default::default(),
     )
     .unwrap();
@@ -187,6 +195,7 @@ fn existing_sessions_keep_their_harness_when_the_role_is_rebound() {
         "writer",
         Some("pty"),
         LaunchIntent::Managed,
+        &Default::default(),
         &Default::default(),
     )
     .unwrap();

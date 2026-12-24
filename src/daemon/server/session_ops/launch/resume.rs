@@ -80,6 +80,7 @@ async fn resume_session_record(
         Some(std::path::Path::new(&abs_path)),
         Some(rec.admitted_preset.as_str()).filter(|preset| !preset.is_empty()),
         state.rpc_registry(),
+        state.supervisor_reaper(),
     )?;
     let identity = resume_identity(state, rec, harness.as_str())?;
     let preset = source.preset.clone();
@@ -137,7 +138,14 @@ pub(crate) async fn adopt_native_session(
 ) -> Result<AdoptedNativeSession> {
     let slug = harness.agent_slug();
     let abs_path = workspace_abs_path(state, root, Some(cwd))?;
-    let source = resolve_harness_source(harness, slug, None, request.intent, state.rpc_registry())?;
+    let source = resolve_harness_source(
+        harness,
+        slug,
+        None,
+        request.intent,
+        state.rpc_registry(),
+        state.supervisor_reaper(),
+    )?;
     let preset = source.preset.clone();
     let reservation = admission::reserve_fresh(
         state,

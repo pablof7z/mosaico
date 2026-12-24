@@ -16,6 +16,7 @@ pub(in crate::daemon::server::session_ops::launch) fn resolve_harness_source_wit
     workspace: Option<&std::path::Path>,
     admitted_preset: Option<&str>,
     rpc_registry: &crate::session_host::transport::AcpRegistry,
+    supervisor_reaper: &crate::pty::SupervisorReaper,
 ) -> Result<ResolvedSource> {
     let home = crate::config::mosaico_home();
     let (profile, preset) = if crate::identity::is_configured(&home, slug) {
@@ -65,5 +66,6 @@ pub(in crate::daemon::server::session_ops::launch) fn resolve_harness_source_wit
         identity,
         selector: slug,
         rpc_registry,
+        supervisor_reaper,
     })
 }
