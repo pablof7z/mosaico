@@ -125,7 +125,29 @@ fn project_sessions_filtered(
                     endpoint,
                 } => {
                     projected_endpoints.insert(endpoint.endpoint_id.clone());
-                    let descriptor = transport.describe(&endpoint);
+                    let descriptor =
+                        if endpoint.kind == crate::session_host::transport::TransportKind::Pty {
+                            match endpoints.get(&endpoint.endpoint_id) {
+                                Some(op_ep) => crate::session_host::transport::EndpointDescriptor {
+                                    id: endpoint.endpoint_id.clone(),
+                                    kind: crate::session_host::transport::TransportKind::Pty,
+                                    live: op_ep.live,
+                                    attachable: op_ep.live,
+                                    cwd: Some(op_ep.metadata.cwd.clone()),
+                                    command: op_ep.metadata.command.clone(),
+                                },
+                                None => crate::session_host::transport::EndpointDescriptor {
+                                    id: endpoint.endpoint_id.clone(),
+                                    kind: crate::session_host::transport::TransportKind::Pty,
+                                    live: crate::pty::is_live(&endpoint.endpoint_id),
+                                    attachable: false,
+                                    cwd: None,
+                                    command: Vec::new(),
+                                },
+                            }
+                        } else {
+                            transport.describe(&endpoint)
+                        };
                     let kind = descriptor.kind.as_str();
                     (Some(descriptor), kind, None)
                 }

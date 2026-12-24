@@ -1,7 +1,8 @@
 //! Atomic public-handle and derived-session signer allocation.
 
+use super::memory::{HandleLeaseRow, MemoryState};
+use super::persist::ops::PersistOp;
 use super::*;
-use rusqlite::{Transaction, TransactionBehavior};
 
 impl Store {
     #[cfg(test)]
@@ -12,13 +13,10 @@ impl Store {
         session_name: Option<&str>,
         now: u64,
     ) -> Result<HandleAllocation> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let allocation = match session_name {
-            Some(name) => allocate_custom_handle_in(&tx, pubkey, agent_slug, name, now)?,
-            None => allocate_handle_in(&tx, pubkey, agent_slug, now)?,
-        };
-        tx.commit()?;
-        Ok(allocation)
+        self.write_mem(|mem, ops| match session_name {
+            Some(name) => allocate_custom_handle_in(mem, ops, pubkey, agent_slug, name, now),
+            None => allocate_handle_in(mem, ops, pubkey, agent_slug, now),
+        })
     }
 
     #[cfg(test)]
@@ -50,41 +48,67 @@ impl Store {
         now: u64,
         derive: impl FnOnce(&str) -> Result<(T, String)>,
     ) -> Result<(T, String, HandleAllocation)> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let signer_salt = crate::identity::new_session_signer_salt();
         let (value, pubkey) = derive(&signer_salt)?;
-        tx.execute(
-            "INSERT OR IGNORE INTO session_signers (pubkey, signer_salt) VALUES (?1, ?2)",
-            params![pubkey, signer_salt],
-        )?;
-        let stored_salt: String = tx.query_row(
-            "SELECT signer_salt FROM session_signers WHERE pubkey=?1",
-            [&pubkey],
-            |row| row.get(0),
-        )?;
-        if stored_salt != signer_salt {
-            anyhow::bail!("signer material changed for pubkey {pubkey:?}");
-        }
-        let allocation = match session_name {
-            Some(name) => allocate_custom_handle_in(&tx, &pubkey, agent_slug, name, now)?,
-            None => allocate_handle_in_with_hint(&tx, &pubkey, agent_slug, session_name_hint, now)?,
-        };
-        tx.commit()?;
+        // Durable commit-ack: a newly minted session signer salt must survive
+        // an immediate crash before the key is used on the relay.
+        let allocation = self.write_mem_sync(|mem, ops| {
+            if let Some(existing_salt) = mem.session_signers.get(&pubkey) {
+                if existing_salt != &signer_salt {
+                    anyhow::bail!("signer material changed for pubkey {pubkey:?}");
+                }
+            }
+            // Allocate/validate the handle BEFORE mutating `session_signers` so
+            // a rejected custom handle never leaves an orphaned signer salt in RAM.
+            let allocation = match session_name {
+                Some(name) => allocate_custom_handle_in(mem, ops, &pubkey, agent_slug, name, now)?,
+                None => allocate_handle_in_with_hint(
+                    mem,
+                    ops,
+                    &pubkey,
+                    agent_slug,
+                    session_name_hint,
+                    now,
+                )?,
+            };
+            if !mem.session_signers.contains_key(&pubkey) {
+                mem.session_signers
+                    .insert(pubkey.clone(), signer_salt.clone());
+                ops.insert(
+                    0,
+                    PersistOp::InsertSessionSigner {
+                        pubkey: pubkey.clone(),
+                        signer_salt: signer_salt.clone(),
+                    },
+                );
+            }
+            Ok(allocation)
+        })?;
         Ok((value, pubkey, allocation))
     }
 }
 
+fn lease_is_live(mem: &MemoryState, lease: &HandleLeaseRow) -> bool {
+    lease.live
+        || mem
+            .sessions
+            .get(&lease.pubkey)
+            .is_some_and(|s| s.runtime_state == RuntimeState::Running)
+}
+
 fn allocate_handle_in(
-    tx: &Transaction<'_>,
+    mem: &mut MemoryState,
+    ops: &mut Vec<PersistOp>,
     pubkey: &str,
     agent_slug: &str,
     now: u64,
 ) -> Result<HandleAllocation> {
-    if let Some(handle) = lease_for_pubkey(tx, pubkey)? {
-        tx.execute(
-            "UPDATE handle_leases SET live=1, last_active_at=?2 WHERE pubkey=?1",
-            params![pubkey, now],
-        )?;
+    if let Some(handle) = mem.handle_by_pubkey.get(pubkey).cloned() {
+        if let Some(lease) = mem.handle_leases.get_mut(&handle) {
+            lease.live = true;
+            lease.last_active_at = now;
+            ops.push(PersistOp::UpsertHandleLease(lease.clone()));
+        }
         return Ok(HandleAllocation {
             handle,
             reclaimed_pubkey: None,
@@ -92,39 +116,28 @@ fn allocate_handle_in(
     }
     for codename in candidates(pubkey) {
         let handle = crate::idref::session_handle(agent_slug, &codename);
-        let occupied = tx
-            .query_row(
-                "SELECT lease.pubkey,
-                        (lease.live=1 OR EXISTS(
-                            SELECT 1 FROM sessions AS session
-                            WHERE session.pubkey=lease.pubkey
-                              AND session.runtime_state='running'
-                        )),
-                        lease.last_active_at
-                 FROM handle_leases AS lease WHERE lease.handle=?1",
-                [&handle],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
-        let reclaimed_pubkey = match occupied {
+        let reclaimed_pubkey = match mem.handle_leases.get(&handle) {
             None => None,
-            Some((_owner, true, _)) => continue,
-            Some((_owner, false, last_active))
-                if now.saturating_sub(last_active) < HANDLE_LEASE_GRACE_SECS =>
-            {
+            Some(lease) if lease_is_live(mem, lease) => continue,
+            Some(lease) if now.saturating_sub(lease.last_active_at) < HANDLE_LEASE_GRACE_SECS => {
                 continue;
             }
-            Some((owner, false, _)) => Some(owner),
+            Some(lease) => Some(lease.pubkey.clone()),
         };
         if reclaimed_pubkey.is_some() {
-            tx.execute("DELETE FROM handle_leases WHERE handle=?1", [&handle])?;
+            mem.remove_handle_lease(&handle);
+            ops.push(PersistOp::DeleteHandleLease(handle.clone()));
         }
-        tx.execute(
-            "INSERT INTO handle_leases
-                (handle, pubkey, agent_slug, leased_at, last_active_at, live)
-             VALUES (?1, ?2, ?3, ?4, ?4, 1)",
-            params![handle, pubkey, agent_slug, now],
-        )?;
+        let row = HandleLeaseRow {
+            handle: handle.clone(),
+            pubkey: pubkey.to_string(),
+            agent_slug: agent_slug.to_string(),
+            leased_at: now,
+            last_active_at: now,
+            live: true,
+        };
+        mem.insert_handle_lease(row.clone());
+        ops.push(PersistOp::UpsertHandleLease(row));
         return Ok(HandleAllocation {
             handle,
             reclaimed_pubkey,
@@ -134,29 +147,31 @@ fn allocate_handle_in(
 }
 
 fn allocate_custom_handle_in(
-    tx: &Transaction<'_>,
+    mem: &mut MemoryState,
+    ops: &mut Vec<PersistOp>,
     pubkey: &str,
     agent_slug: &str,
     name: &str,
     now: u64,
 ) -> Result<HandleAllocation> {
     let handle = custom_handle(agent_slug, name)?;
-    if let Some(existing) = lease_for_pubkey(tx, pubkey)? {
+    if let Some(existing) = mem.handle_by_pubkey.get(pubkey).cloned() {
         if existing != handle {
             anyhow::bail!(
                 "session {pubkey:?} already uses {existing:?}, not requested name {name:?}"
             );
         }
-        tx.execute(
-            "UPDATE handle_leases SET live=1, last_active_at=?2 WHERE pubkey=?1",
-            params![pubkey, now],
-        )?;
+        if let Some(lease) = mem.handle_leases.get_mut(&existing) {
+            lease.live = true;
+            lease.last_active_at = now;
+            ops.push(PersistOp::UpsertHandleLease(lease.clone()));
+        }
         return Ok(HandleAllocation {
             handle: existing,
             reclaimed_pubkey: None,
         });
     }
-    claim_free_custom_handle(tx, pubkey, agent_slug, &handle, now, Reclaim::AnyDead)?
+    claim_free_custom_handle(mem, ops, pubkey, agent_slug, &handle, now, Reclaim::AnyDead)?
         .ok_or_else(|| anyhow::anyhow!("session name {name:?} is already in use as {handle:?}"))
 }
 
@@ -170,101 +185,76 @@ enum Reclaim {
     AfterGrace,
 }
 
-/// Try to lease `handle` for `pubkey`. `None` means the handle is live
-/// elsewhere, or (for `Reclaim::AfterGrace`) still inside its grace window;
-/// the caller decides whether that is a hard failure (an explicit name) or
-/// grounds to fall back to another name (a soft hint).
 fn claim_free_custom_handle(
-    tx: &Transaction<'_>,
+    mem: &mut MemoryState,
+    ops: &mut Vec<PersistOp>,
     pubkey: &str,
     agent_slug: &str,
     handle: &str,
     now: u64,
     reclaim: Reclaim,
 ) -> Result<Option<HandleAllocation>> {
-    let occupied = tx
-        .query_row(
-            "SELECT lease.pubkey,
-                    (lease.live=1 OR EXISTS(
-                        SELECT 1 FROM sessions AS session
-                        WHERE session.pubkey=lease.pubkey
-                          AND session.runtime_state='running'
-                    )),
-                    lease.last_active_at
-             FROM handle_leases AS lease WHERE lease.handle=?1",
-            [handle],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get::<_, u64>(2)?,
-                ))
-            },
-        )
-        .optional()?;
-    let reclaimed_pubkey = match occupied {
+    let reclaimed_pubkey = match mem.handle_leases.get(handle) {
         None => None,
-        Some((_owner, true, _)) => return Ok(None),
-        Some((_owner, false, last_active))
+        Some(lease) if lease_is_live(mem, lease) => return Ok(None),
+        Some(lease)
             if matches!(reclaim, Reclaim::AfterGrace)
-                && now.saturating_sub(last_active) < HANDLE_LEASE_GRACE_SECS =>
+                && now.saturating_sub(lease.last_active_at) < HANDLE_LEASE_GRACE_SECS =>
         {
             return Ok(None);
         }
-        Some((owner, false, _)) => {
-            tx.execute("DELETE FROM handle_leases WHERE handle=?1", [handle])?;
+        Some(lease) => {
+            let owner = lease.pubkey.clone();
+            mem.remove_handle_lease(handle);
+            ops.push(PersistOp::DeleteHandleLease(handle.to_string()));
             tracing::debug!(pubkey = %owner, %handle, "reclaiming dead custom handle lease");
             Some(owner)
         }
     };
-    tx.execute(
-        "INSERT INTO handle_leases
-            (handle, pubkey, agent_slug, leased_at, last_active_at, live)
-         VALUES (?1, ?2, ?3, ?4, ?4, 1)",
-        params![handle, pubkey, agent_slug, now],
-    )?;
+    let row = HandleLeaseRow {
+        handle: handle.to_string(),
+        pubkey: pubkey.to_string(),
+        agent_slug: agent_slug.to_string(),
+        leased_at: now,
+        last_active_at: now,
+        live: true,
+    };
+    mem.insert_handle_lease(row.clone());
+    ops.push(PersistOp::UpsertHandleLease(row));
     Ok(Some(HandleAllocation {
         handle: handle.to_string(),
         reclaimed_pubkey,
     }))
 }
 
-/// Auto-derive a codename, preferring a caller-supplied hint (e.g. a launcher's
-/// own name for this session) when it is present, valid under Mosaico's handle
-/// rules, not live, and not inside another session's lease grace window.
-/// Unlike an explicit `session_name`, a hint never fails registration: any
-/// rejection just falls through to the ordinary codename sequence.
 fn allocate_handle_in_with_hint(
-    tx: &Transaction<'_>,
+    mem: &mut MemoryState,
+    ops: &mut Vec<PersistOp>,
     pubkey: &str,
     agent_slug: &str,
     hint: Option<&str>,
     now: u64,
 ) -> Result<HandleAllocation> {
-    if lease_for_pubkey(tx, pubkey)?.is_none() {
+    if !mem.handle_by_pubkey.contains_key(pubkey) {
         let hinted_handle = hint
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .and_then(|name| custom_handle(agent_slug, &crate::slug::slugify(name)).ok());
         if let Some(handle) = hinted_handle {
-            if let Some(allocation) =
-                claim_free_custom_handle(tx, pubkey, agent_slug, &handle, now, Reclaim::AfterGrace)?
-            {
+            if let Some(allocation) = claim_free_custom_handle(
+                mem,
+                ops,
+                pubkey,
+                agent_slug,
+                &handle,
+                now,
+                Reclaim::AfterGrace,
+            )? {
                 return Ok(allocation);
             }
         }
     }
-    allocate_handle_in(tx, pubkey, agent_slug, now)
-}
-
-fn lease_for_pubkey(tx: &Transaction<'_>, pubkey: &str) -> Result<Option<String>> {
-    tx.query_row(
-        "SELECT handle FROM handle_leases WHERE pubkey=?1",
-        [pubkey],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(Into::into)
+    allocate_handle_in(mem, ops, pubkey, agent_slug, now)
 }
 
 #[cfg(test)]

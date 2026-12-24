@@ -2,14 +2,13 @@ use super::super::retry::MAX_RETRY_ATTEMPTS;
 use super::*;
 
 fn state_for(store: &Store, event_id: &str, claim_key: &str) -> String {
-    store
-        .conn
-        .query_row(
-            "SELECT state FROM event_claims WHERE event_id=?1 AND claim_key=?2",
-            params![event_id, claim_key],
-            |row| row.get(0),
-        )
-        .unwrap()
+    store.read_mem(|mem| {
+        mem.event_claims
+            .get(&(event_id.to_string(), claim_key.to_string()))
+            .unwrap()
+            .state
+            .clone()
+    })
 }
 
 #[test]
@@ -25,14 +24,13 @@ fn an_expired_lease_takeover_charges_the_crashed_attempt() {
         assert!(store
             .claim_orchestration_target("ev", key, "admin", "child", "a", now)
             .unwrap());
-        let attempts: u32 = store
-            .conn
-            .query_row(
-                "SELECT attempts FROM event_claims WHERE claim_key=?1",
-                [key],
-                |row| row.get(0),
-            )
-            .unwrap();
+        let attempts: u32 = store.read_mem(|mem| {
+            mem.event_claims
+                .values()
+                .find(|r| r.claim_key == key)
+                .unwrap()
+                .attempts as u32
+        });
         assert_eq!(attempts, takeover);
     }
     now += PROCESSING_LEASE_SECS + 1;
@@ -87,14 +85,19 @@ fn a_completed_offline_mention_run_leaves_a_compact_tombstone_in_one_write() {
         .complete_offline_mention_run("ev", "agent", generation, 11)
         .unwrap());
 
-    let row: (String, String, String, String) = store
-        .conn
-        .query_row(
-            "SELECT state, from_pubkey, channel_h, body FROM event_claims WHERE event_id='ev'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    let row: (String, String, String, String) = store.read_mem(|mem| {
+        let r = mem
+            .event_claims
+            .values()
+            .find(|r| r.event_id == "ev")
+            .unwrap();
+        (
+            r.state.clone(),
+            r.from_pubkey.clone(),
+            r.channel_h.clone(),
+            r.body.clone(),
         )
-        .unwrap();
+    });
     assert_eq!(
         row,
         (

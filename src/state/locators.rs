@@ -1,24 +1,11 @@
 //! Typed host-local runtime locators. Locators are never identities: every row
 //! resolves directly to the session pubkey.
 
+use super::persist::ops::PersistOp;
 use super::*;
-use rusqlite::{Transaction, TransactionBehavior};
 
 mod kinds;
 pub(crate) use kinds::*;
-
-const COLS: &str = "harness, locator_kind, locator_value, pubkey, runtime_generation, created_at";
-
-fn row_to_locator(row: &rusqlite::Row) -> rusqlite::Result<SessionLocator> {
-    Ok(SessionLocator {
-        harness: row.get(0)?,
-        locator_kind: row.get(1)?,
-        locator_value: row.get(2)?,
-        pubkey: row.get(3)?,
-        runtime_generation: row.get(4)?,
-        created_at: row.get(5)?,
-    })
-}
 
 impl Store {
     pub fn put_session_locator(
@@ -30,80 +17,103 @@ impl Store {
         created_at: u64,
     ) -> Result<()> {
         validate_locator_kind(locator_kind)?;
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let (recovery, generation) = tx
-            .query_row(
-                "SELECT recovery_state, runtime_generation FROM sessions WHERE pubkey=?1",
-                [pubkey],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)),
-            )
-            .optional()?
-            .context("session locator has no session")?;
-        let adds_delivery_path = matches!(
-            locator_kind,
-            LOCATOR_PTY | LOCATOR_ACP | LOCATOR_APP_SERVER | LOCATOR_PI_RPC
-        ) && !tx.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM session_locators
-                 WHERE pubkey=?1 AND harness=?2 AND locator_kind=?3
-                   AND runtime_generation=?4
-            )",
-            params![pubkey, harness, locator_kind, generation],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if locator_kind == LOCATOR_NATIVE_RESUME {
-            if recovery == RecoveryState::Revoked.as_str() {
-                anyhow::bail!("pubkey {pubkey} recovery authority is revoked");
-            }
-            tx.execute(
-                "DELETE FROM session_locators WHERE pubkey=?1 AND locator_kind=?2",
-                params![pubkey, LOCATOR_NATIVE_RESUME],
-            )?;
-        } else {
-            tx.execute(
-                "DELETE FROM session_locators
-                 WHERE pubkey=?1 AND harness=?2 AND locator_kind=?3",
-                params![pubkey, harness, locator_kind],
-            )?;
-        }
-        if adds_delivery_path {
-            tx.execute(
-                "UPDATE sessions SET state_changed_at=?3
-                 WHERE pubkey=?1 AND runtime_generation=?2
-                   AND runtime_state='running' AND work_state='idle'",
-                params![pubkey, generation, created_at],
-            )?;
-        }
-        let locator_generation = if locator_kind == LOCATOR_NATIVE_RESUME {
-            0
-        } else {
-            generation
-        };
-        tx.execute(
-            "INSERT INTO session_locators
-                 (harness, locator_kind, locator_value, pubkey, runtime_generation, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(harness, locator_kind, locator_value)
-             DO UPDATE SET pubkey=excluded.pubkey,
-                           runtime_generation=excluded.runtime_generation,
-                           created_at=excluded.created_at",
-            params![
-                harness,
+        self.write_mem(|mem, ops| {
+            let (recovery, generation) = mem
+                .sessions
+                .get(pubkey)
+                .map(|s| (s.recovery_state, s.runtime_generation))
+                .context("session locator has no session")?;
+            let adds_delivery_path = matches!(
                 locator_kind,
-                locator_value,
-                pubkey,
-                locator_generation,
-                created_at
-            ],
-        )?;
-        if locator_kind == LOCATOR_NATIVE_RESUME {
-            tx.execute(
-                "UPDATE sessions SET recovery_state='ready' WHERE pubkey=?1",
-                [pubkey],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+                LOCATOR_PTY | LOCATOR_ACP | LOCATOR_APP_SERVER | LOCATOR_PI_RPC
+            ) && !mem.locators_by_pubkey.get(pubkey).is_some_and(|keys| {
+                keys.iter().any(|key| {
+                    key.0 == harness
+                        && key.1 == locator_kind
+                        && mem
+                            .session_locators
+                            .get(key)
+                            .is_some_and(|loc| loc.runtime_generation == generation)
+                })
+            });
+
+            if locator_kind == LOCATOR_NATIVE_RESUME {
+                if recovery == RecoveryState::Revoked {
+                    anyhow::bail!("pubkey {pubkey} recovery authority is revoked");
+                }
+                let to_remove: Vec<(String, String, String)> = mem
+                    .locators_by_pubkey
+                    .get(pubkey)
+                    .into_iter()
+                    .flat_map(|keys| keys.iter())
+                    .filter(|(_, kind, _)| kind == LOCATOR_NATIVE_RESUME)
+                    .cloned()
+                    .collect();
+                for (h, k, v) in to_remove {
+                    if mem.remove_locator(&h, &k, &v).is_some() {
+                        ops.push(PersistOp::DeleteSessionLocator {
+                            harness: h,
+                            locator_kind: k,
+                            locator_value: v,
+                        });
+                    }
+                }
+            } else {
+                let to_remove: Vec<(String, String, String)> = mem
+                    .locators_by_pubkey
+                    .get(pubkey)
+                    .into_iter()
+                    .flat_map(|keys| keys.iter())
+                    .filter(|(h, kind, _)| h == harness && kind == locator_kind)
+                    .cloned()
+                    .collect();
+                for (h, k, v) in to_remove {
+                    if mem.remove_locator(&h, &k, &v).is_some() {
+                        ops.push(PersistOp::DeleteSessionLocator {
+                            harness: h,
+                            locator_kind: k,
+                            locator_value: v,
+                        });
+                    }
+                }
+            }
+
+            if adds_delivery_path {
+                if let Some(session) = mem.sessions.get_mut(pubkey) {
+                    if session.runtime_generation == generation
+                        && session.runtime_state == RuntimeState::Running
+                        && session.work_state == WorkState::Idle
+                    {
+                        session.state_changed_at = created_at;
+                        ops.push(PersistOp::UpsertSession(session.clone()));
+                    }
+                }
+            }
+
+            let locator_generation = if locator_kind == LOCATOR_NATIVE_RESUME {
+                0
+            } else {
+                generation
+            };
+            let locator = SessionLocator {
+                harness: harness.to_string(),
+                locator_kind: locator_kind.to_string(),
+                locator_value: locator_value.to_string(),
+                pubkey: pubkey.to_string(),
+                runtime_generation: locator_generation,
+                created_at,
+            };
+            mem.insert_locator(locator.clone());
+            ops.push(PersistOp::UpsertSessionLocator(locator));
+
+            if locator_kind == LOCATOR_NATIVE_RESUME {
+                if let Some(session) = mem.sessions.get_mut(pubkey) {
+                    session.recovery_state = RecoveryState::Ready;
+                    ops.push(PersistOp::UpsertSession(session.clone()));
+                }
+            }
+            Ok(())
+        })
     }
 
     pub fn resolve_pubkey_by_locator(
@@ -113,15 +123,15 @@ impl Store {
         locator_value: &str,
     ) -> Result<Option<String>> {
         validate_locator_kind(locator_kind)?;
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT pubkey FROM session_locators
-             WHERE harness=?1 AND locator_kind=?2 AND locator_value=?3",
-                params![harness, locator_kind, locator_value],
-                |row| row.get(0),
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            mem.session_locators
+                .get(&(
+                    harness.to_string(),
+                    locator_kind.to_string(),
+                    locator_value.to_string(),
+                ))
+                .map(|loc| loc.pubkey.clone())
+        }))
     }
 
     pub fn running_session_for_locator(
@@ -131,38 +141,45 @@ impl Store {
         locator_value: &str,
     ) -> Result<Option<Session>> {
         validate_locator_kind(locator_kind)?;
-        let pubkey: Option<String> = match harness {
-            Some(harness) => self
-                .conn
-                .query_row(
-                    "SELECT l.pubkey FROM session_locators l
-                 JOIN sessions s ON s.pubkey=l.pubkey
-                 WHERE l.harness=?1 AND l.locator_kind=?2 AND l.locator_value=?3
-                   AND s.runtime_state='running'
-                   AND (l.runtime_generation=0 OR l.runtime_generation=s.runtime_generation)
-                 LIMIT 1",
-                    params![harness, locator_kind, locator_value],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?,
-            None => self
-                .conn
-                .query_row(
-                    "SELECT l.pubkey FROM session_locators l
-                 JOIN sessions s ON s.pubkey=l.pubkey
-                 WHERE l.locator_kind=?1 AND l.locator_value=?2
-                   AND s.runtime_state='running'
-                   AND (l.runtime_generation=0 OR l.runtime_generation=s.runtime_generation)
-                 ORDER BY l.created_at DESC LIMIT 1",
-                    params![locator_kind, locator_value],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?,
-        };
-        match pubkey {
-            Some(pubkey) => self.get_session(&pubkey),
-            None => Ok(None),
-        }
+        Ok(self.read_mem(|mem| match harness {
+            Some(harness) => mem
+                .session_locators
+                .get(&(
+                    harness.to_string(),
+                    locator_kind.to_string(),
+                    locator_value.to_string(),
+                ))
+                .and_then(|loc| {
+                    let s = mem.sessions.get(&loc.pubkey)?;
+                    if s.runtime_state == RuntimeState::Running
+                        && (loc.runtime_generation == 0
+                            || loc.runtime_generation == s.runtime_generation)
+                    {
+                        Some(s.clone())
+                    } else {
+                        None
+                    }
+                }),
+            None => mem
+                .session_locators
+                .values()
+                .filter(|loc| {
+                    loc.locator_kind == locator_kind && loc.locator_value == locator_value
+                })
+                .filter_map(|loc| {
+                    let s = mem.sessions.get(&loc.pubkey)?;
+                    if s.runtime_state == RuntimeState::Running
+                        && (loc.runtime_generation == 0
+                            || loc.runtime_generation == s.runtime_generation)
+                    {
+                        Some((loc.created_at, s))
+                    } else {
+                        None
+                    }
+                })
+                .max_by_key(|(created_at, _)| *created_at)
+                .map(|(_, s)| s.clone()),
+        }))
     }
 
     pub fn session_for_runtime_locator(
@@ -171,24 +188,21 @@ impl Store {
         locator_value: &str,
     ) -> Result<Option<Session>> {
         validate_locator_kind(locator_kind)?;
-        let row = self
-            .conn
-            .query_row(
-                "SELECT l.pubkey, l.runtime_generation
-                 FROM session_locators l
-                 WHERE l.locator_kind=?1 AND l.locator_value=?2
-                   AND l.runtime_generation>0
-                 ORDER BY l.created_at DESC LIMIT 1",
-                params![locator_kind, locator_value],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)),
-            )
-            .optional()?;
-        let Some((pubkey, generation)) = row else {
-            return Ok(None);
-        };
-        Ok(self
-            .get_session(&pubkey)?
-            .filter(|session| session.runtime_generation == generation))
+        Ok(self.read_mem(|mem| {
+            mem.session_locators
+                .values()
+                .filter(|loc| {
+                    loc.locator_kind == locator_kind
+                        && loc.locator_value == locator_value
+                        && loc.runtime_generation > 0
+                })
+                .filter_map(|loc| {
+                    let s = mem.sessions.get(&loc.pubkey)?;
+                    (s.runtime_generation == loc.runtime_generation).then_some((loc.created_at, s))
+                })
+                .max_by_key(|(created_at, _)| *created_at)
+                .map(|(_, s)| s.clone())
+        }))
     }
 
     pub fn locators_for_value(
@@ -198,44 +212,58 @@ impl Store {
         locator_value: &str,
     ) -> Result<Vec<SessionLocator>> {
         validate_locator_kind(locator_kind)?;
-        let sql = match harness {
-            Some(_) => format!(
-                "SELECT {COLS} FROM session_locators
-                 WHERE harness=?1 AND locator_kind=?2 AND locator_value=?3
-                 ORDER BY created_at DESC"
-            ),
-            None => format!(
-                "SELECT {COLS} FROM session_locators
-                 WHERE locator_kind=?1 AND locator_value=?2 ORDER BY created_at DESC"
-            ),
-        };
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = match harness {
-            Some(harness) => stmt.query_map(
-                params![harness, locator_kind, locator_value],
-                row_to_locator,
-            )?,
-            None => stmt.query_map(params![locator_kind, locator_value], row_to_locator)?,
-        };
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<SessionLocator> = match harness {
+                Some(harness) => mem
+                    .session_locators
+                    .get(&(
+                        harness.to_string(),
+                        locator_kind.to_string(),
+                        locator_value.to_string(),
+                    ))
+                    .cloned()
+                    .into_iter()
+                    .collect(),
+                None => mem
+                    .session_locators
+                    .values()
+                    .filter(|loc| {
+                        loc.locator_kind == locator_kind && loc.locator_value == locator_value
+                    })
+                    .cloned()
+                    .collect(),
+            };
+            rows.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+            rows
+        }))
     }
 
     pub fn list_locators_of_kind(&self, locator_kind: &str) -> Result<Vec<SessionLocator>> {
         validate_locator_kind(locator_kind)?;
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLS} FROM session_locators
-             WHERE locator_kind=?1 ORDER BY created_at DESC"
-        ))?;
-        let rows = stmt.query_map([locator_kind], row_to_locator)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<SessionLocator> = mem
+                .session_locators
+                .values()
+                .filter(|loc| loc.locator_kind == locator_kind)
+                .cloned()
+                .collect();
+            rows.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+            rows
+        }))
     }
 
     pub fn locators_for_pubkey(&self, pubkey: &str) -> Result<Vec<SessionLocator>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLS} FROM session_locators WHERE pubkey=?1 ORDER BY created_at DESC"
-        ))?;
-        let rows = stmt.query_map([pubkey], row_to_locator)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<SessionLocator> = mem
+                .locators_by_pubkey
+                .get(pubkey)
+                .into_iter()
+                .flat_map(|keys| keys.iter())
+                .filter_map(|key| mem.session_locators.get(key).cloned())
+                .collect();
+            rows.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+            rows
+        }))
     }
 
     pub fn runtime_locator_for_session(
@@ -245,18 +273,20 @@ impl Store {
         locator_kind: &str,
     ) -> Result<Option<SessionLocator>> {
         validate_locator_kind(locator_kind)?;
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {COLS} FROM session_locators
-                     WHERE pubkey=?1 AND runtime_generation=?2 AND locator_kind=?3
-                       AND harness=(SELECT observed_harness FROM sessions WHERE pubkey=?1)"
-                ),
-                params![pubkey, runtime_generation, locator_kind],
-                row_to_locator,
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            let observed_harness = &mem.sessions.get(pubkey)?.observed_harness;
+            mem.locators_by_pubkey.get(pubkey)?.iter().find_map(|key| {
+                let loc = mem.session_locators.get(key)?;
+                if loc.runtime_generation == runtime_generation
+                    && loc.locator_kind == locator_kind
+                    && loc.harness == *observed_harness
+                {
+                    Some(loc.clone())
+                } else {
+                    None
+                }
+            })
+        }))
     }
 
     pub fn locator_for_session(
@@ -266,18 +296,17 @@ impl Store {
         locator_kind: &str,
     ) -> Result<Option<SessionLocator>> {
         validate_locator_kind(locator_kind)?;
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {COLS} FROM session_locators
-                     WHERE pubkey=?1 AND harness=?2 AND locator_kind=?3
-                     ORDER BY created_at DESC LIMIT 1"
-                ),
-                params![pubkey, harness, locator_kind],
-                row_to_locator,
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            mem.locators_by_pubkey
+                .get(pubkey)?
+                .iter()
+                .filter_map(|key| {
+                    let loc = mem.session_locators.get(key)?;
+                    (loc.harness == harness && loc.locator_kind == locator_kind).then_some(loc)
+                })
+                .max_by_key(|loc| loc.created_at)
+                .cloned()
+        }))
     }
 
     pub fn native_resume_locator(
@@ -285,35 +314,45 @@ impl Store {
         pubkey: &str,
         harness: &str,
     ) -> Result<Option<SessionLocator>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {COLS} FROM session_locators
-                 WHERE pubkey=?1 AND harness=?2 AND locator_kind=?3"
-                ),
-                params![pubkey, harness, LOCATOR_NATIVE_RESUME],
-                row_to_locator,
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            mem.locators_by_pubkey.get(pubkey)?.iter().find_map(|key| {
+                let loc = mem.session_locators.get(key)?;
+                (loc.harness == harness && loc.locator_kind == LOCATOR_NATIVE_RESUME)
+                    .then(|| loc.clone())
+            })
+        }))
     }
 
     pub fn clear_locator_kind(&self, pubkey: &str, locator_kind: &str) -> Result<()> {
         validate_locator_kind(locator_kind)?;
-        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "DELETE FROM session_locators WHERE pubkey=?1 AND locator_kind=?2",
-            params![pubkey, locator_kind],
-        )?;
-        if locator_kind == LOCATOR_NATIVE_RESUME {
-            transaction.execute(
-                "UPDATE sessions SET recovery_state='pending'
-                 WHERE pubkey=?1 AND recovery_state='ready'",
-                [pubkey],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(())
+        self.write_mem(|mem, ops| {
+            let to_remove: Vec<(String, String, String)> = mem
+                .locators_by_pubkey
+                .get(pubkey)
+                .into_iter()
+                .flat_map(|keys| keys.iter())
+                .filter(|(_, kind, _)| kind == locator_kind)
+                .cloned()
+                .collect();
+            for (h, k, v) in to_remove {
+                if mem.remove_locator(&h, &k, &v).is_some() {
+                    ops.push(PersistOp::DeleteSessionLocator {
+                        harness: h,
+                        locator_kind: k,
+                        locator_value: v,
+                    });
+                }
+            }
+            if locator_kind == LOCATOR_NATIVE_RESUME {
+                if let Some(session) = mem.sessions.get_mut(pubkey) {
+                    if session.recovery_state == RecoveryState::Ready {
+                        session.recovery_state = RecoveryState::Pending;
+                        ops.push(PersistOp::UpsertSession(session.clone()));
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     pub fn clear_runtime_locator_if_generation(
@@ -323,28 +362,55 @@ impl Store {
         runtime_generation: u64,
     ) -> Result<bool> {
         validate_locator_kind(locator_kind)?;
-        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let removed = transaction.execute(
-            "DELETE FROM session_locators
-             WHERE pubkey=?1 AND locator_kind=?2 AND runtime_generation=?3
-               AND harness=(SELECT observed_harness FROM sessions WHERE pubkey=?1)",
-            params![pubkey, locator_kind, runtime_generation],
-        )? > 0;
-        if removed
-            && matches!(
-                locator_kind,
-                LOCATOR_PTY | LOCATOR_ACP | LOCATOR_APP_SERVER | LOCATOR_PI_RPC
-            )
-        {
-            transaction.execute(
-                "UPDATE sessions SET state_changed_at=?3
-                 WHERE pubkey=?1 AND runtime_generation=?2
-                   AND runtime_state='running' AND work_state='idle'",
-                params![pubkey, runtime_generation, crate::util::now_secs()],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(removed)
+        let now = crate::util::now_secs();
+        self.write_mem(|mem, ops| {
+            let Some(observed_harness) =
+                mem.sessions.get(pubkey).map(|s| s.observed_harness.clone())
+            else {
+                return Ok(false);
+            };
+            let to_remove: Vec<(String, String, String)> = mem
+                .locators_by_pubkey
+                .get(pubkey)
+                .into_iter()
+                .flat_map(|keys| keys.iter())
+                .filter(|key| {
+                    mem.session_locators.get(key).is_some_and(|loc| {
+                        loc.locator_kind == locator_kind
+                            && loc.runtime_generation == runtime_generation
+                            && loc.harness == observed_harness
+                    })
+                })
+                .cloned()
+                .collect();
+            let removed = !to_remove.is_empty();
+            for (h, k, v) in to_remove {
+                if mem.remove_locator(&h, &k, &v).is_some() {
+                    ops.push(PersistOp::DeleteSessionLocator {
+                        harness: h,
+                        locator_kind: k,
+                        locator_value: v,
+                    });
+                }
+            }
+            if removed
+                && matches!(
+                    locator_kind,
+                    LOCATOR_PTY | LOCATOR_ACP | LOCATOR_APP_SERVER | LOCATOR_PI_RPC
+                )
+            {
+                if let Some(session) = mem.sessions.get_mut(pubkey) {
+                    if session.runtime_generation == runtime_generation
+                        && session.runtime_state == RuntimeState::Running
+                        && session.work_state == WorkState::Idle
+                    {
+                        session.state_changed_at = now;
+                        ops.push(PersistOp::UpsertSession(session.clone()));
+                    }
+                }
+            }
+            Ok(removed)
+        })
     }
 
     pub fn clear_session_locator_kind(
@@ -354,12 +420,26 @@ impl Store {
         locator_kind: &str,
     ) -> Result<()> {
         validate_locator_kind(locator_kind)?;
-        self.conn.execute(
-            "DELETE FROM session_locators
-             WHERE pubkey=?1 AND harness=?2 AND locator_kind=?3",
-            params![pubkey, harness, locator_kind],
-        )?;
-        Ok(())
+        self.write_mem(|mem, ops| {
+            let to_remove: Vec<(String, String, String)> = mem
+                .locators_by_pubkey
+                .get(pubkey)
+                .into_iter()
+                .flat_map(|keys| keys.iter())
+                .filter(|(h, kind, _)| h == harness && kind == locator_kind)
+                .cloned()
+                .collect();
+            for (h, k, v) in to_remove {
+                if mem.remove_locator(&h, &k, &v).is_some() {
+                    ops.push(PersistOp::DeleteSessionLocator {
+                        harness: h,
+                        locator_kind: k,
+                        locator_value: v,
+                    });
+                }
+            }
+            Ok(())
+        })
     }
 }
 

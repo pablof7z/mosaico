@@ -1,13 +1,14 @@
 use super::*;
+use std::path::Path;
 
 fn state_for(s: &Store, event_id: &str, target_pubkey: &str) -> String {
-    s.conn
-        .query_row(
-            "SELECT state FROM inbox WHERE event_id=?1 AND target_pubkey=?2",
-            params![event_id, target_pubkey],
-            |r| r.get(0),
-        )
-        .unwrap()
+    s.read_mem(|mem| {
+        mem.inbox
+            .get(&(event_id.to_string(), target_pubkey.to_string()))
+            .unwrap()
+            .state
+            .clone()
+    })
 }
 
 #[test]

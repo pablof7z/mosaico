@@ -1,5 +1,7 @@
 //! Durable handoff from inbox delivery to the exact agent turn that begins work.
 
+use super::memory::{EventClaimRow, MemoryState};
+use super::persist::ops::PersistOp;
 use super::*;
 
 const CLAIM_PREFIX: &str = "work-start:";
@@ -11,34 +13,36 @@ pub(crate) struct WorkStartClaim {
 }
 
 /// Stage an exact inbox event for the recipient's next work-start boundary.
-///
-/// This uses `event_claims` rather than a second delivery ledger: the claim is
-/// an idempotent, short-lived product-write effect keyed by `(event, recipient)`.
-pub(crate) fn stage_from_inbox_tx(
-    transaction: &rusqlite::Transaction<'_>,
+pub(super) fn stage_from_inbox_mem(
+    mem: &mut MemoryState,
+    ops: &mut Vec<PersistOp>,
     rows: &[InboxRow],
     now: u64,
-) -> Result<()> {
+) {
     for row in rows {
-        transaction.execute(
-            "INSERT OR IGNORE INTO event_claims
-                 (event_id, claim_key, state, from_pubkey, channel_h, body, created_at, updated_at)
-            VALUES (?1, ?2, 'pending', ?3, ?4, '', ?5, 0)",
-            params![
-                &row.event_id,
-                claim_key(&row.target_pubkey),
-                &row.from_pubkey,
-                &row.channel_h,
-                now,
-            ],
-        )?;
+        let key = (row.event_id.clone(), claim_key(&row.target_pubkey));
+        if mem.event_claims.contains_key(&key) {
+            continue;
+        }
+        let claim = EventClaimRow {
+            event_id: row.event_id.clone(),
+            claim_key: key.1.clone(),
+            state: "pending".to_string(),
+            from_pubkey: row.from_pubkey.clone(),
+            channel_h: row.channel_h.clone(),
+            body: String::new(),
+            created_at: now,
+            updated_at: 0,
+            attempts: 0,
+            retry_at: 0,
+        };
+        mem.event_claims.insert(key, claim.clone());
+        ops.push(PersistOp::UpsertEventClaim(claim));
     }
-    Ok(())
 }
 
 impl Store {
     /// Atomically take every unconsumed work-start handoff for one exact session.
-    /// A completed claim records the one permissible best-effort reaction attempt.
     pub(crate) fn take_work_start_claims(
         &self,
         target_pubkey: &str,
@@ -54,57 +58,45 @@ impl Store {
         event_ids: &[String],
         now: u64,
     ) -> Result<Vec<WorkStartClaim>> {
-        let key = claim_key(target_pubkey);
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let candidates = if event_ids.is_empty() {
-            let mut statement = transaction.prepare(
-                "SELECT event_id, channel_h
-                 FROM event_claims
-                 WHERE claim_key=?1 AND state='pending'
-                 ORDER BY created_at, event_id",
-            )?;
-            let rows = statement.query_map([&key], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        } else {
-            let mut statement = transaction.prepare(
-                "SELECT channel_h FROM event_claims
-                 WHERE event_id=?1 AND claim_key=?2 AND state='pending'",
-            )?;
-            let mut candidates = Vec::new();
-            for event_id in event_ids {
-                let channel_h = statement
-                    .query_row(params![event_id, &key], |row| row.get(0))
-                    .optional()?;
-                if let Some(channel_h) = channel_h {
-                    candidates.push((event_id.clone(), channel_h));
+        let key_str = claim_key(target_pubkey);
+        self.write_mem(|mem, ops| {
+            let candidates: Vec<(String, String)> = if event_ids.is_empty() {
+                let mut rows: Vec<(u64, String, String)> = mem
+                    .event_claims
+                    .values()
+                    .filter(|row| row.claim_key == key_str && row.state == "pending")
+                    .map(|row| (row.created_at, row.event_id.clone(), row.channel_h.clone()))
+                    .collect();
+                rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                rows.into_iter().map(|(_, eid, ch)| (eid, ch)).collect()
+            } else {
+                event_ids
+                    .iter()
+                    .filter_map(|event_id| {
+                        let row = mem.event_claims.get(&(event_id.clone(), key_str.clone()))?;
+                        (row.state == "pending").then(|| (event_id.clone(), row.channel_h.clone()))
+                    })
+                    .collect()
+            };
+
+            let mut out = Vec::with_capacity(candidates.len());
+            for (event_id, channel_h) in candidates {
+                let k = (event_id.clone(), key_str.clone());
+                if let Some(row) = mem.event_claims.get_mut(&k) {
+                    if row.state != "pending" {
+                        continue;
+                    }
+                    row.state = "completed".to_string();
+                    row.updated_at = now;
+                    ops.push(PersistOp::UpsertEventClaim(row.clone()));
+                    out.push(WorkStartClaim {
+                        event_id,
+                        channel_h,
+                    });
                 }
             }
-            candidates
-        };
-
-        let mut out = Vec::new();
-        for (event_id, channel_h) in candidates {
-            let changed = transaction.execute(
-                "UPDATE event_claims SET state='completed', updated_at=?3
-                 WHERE event_id=?1 AND claim_key=?2
-                   AND state='pending'",
-                params![&event_id, &key, now],
-            )?;
-            if changed == 0 {
-                continue;
-            }
-            out.push(WorkStartClaim {
-                event_id,
-                channel_h,
-            });
-        }
-        transaction.commit()?;
-        Ok(out)
+            Ok(out)
+        })
     }
 }
 
@@ -117,13 +109,12 @@ mod tests {
     use super::*;
 
     fn stage(store: &Store, rows: &[InboxRow], now: u64) {
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &store.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )
-        .unwrap();
-        stage_from_inbox_tx(&transaction, rows, now).unwrap();
-        transaction.commit().unwrap();
+        store
+            .write_mem(|mem, ops| {
+                stage_from_inbox_mem(mem, ops, rows, now);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

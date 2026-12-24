@@ -145,7 +145,19 @@ pub(in crate::daemon::server) async fn rpc_turn_check(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let rec = resolve_session(state, &CallerAnchor::from_params(params))?;
+    let rec = match resolve_session(state, &CallerAnchor::from_params(params)) {
+        Ok(rec) => rec,
+        Err(_) => {
+            return Ok(serde_json::json!({
+                "context": serde_json::Value::Null,
+                "audit": {
+                    "kind": "turn_check",
+                    "skipped": "session-not-found",
+                    "output": { "emitted": false, "bytes": 0, "text": null },
+                },
+            }));
+        }
+    };
     let owns_lifecycle = hook_owns_lifecycle(&rec.admitted_transport);
     let inbox_only = params
         .get("inbox_only")

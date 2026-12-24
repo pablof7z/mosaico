@@ -136,7 +136,7 @@ mod tests {
         let provider = Nip29Provider::new(
             runtime,
             view,
-            Arc::new(crate::state::StoreLock::new(Store::open_memory().unwrap())),
+            Store::open_memory().unwrap(),
             backend.public_key(),
             None,
             Vec::new(),

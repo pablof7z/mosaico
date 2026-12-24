@@ -1,7 +1,9 @@
-//! Local SQLite channel resolution intents and cleanup.
+//! Local channel resolution intents and cleanup.
 //!
 //! Relay-owned channel metadata lives in `Nip29View`, never in `Store`.
 
+use super::memory::ChannelResolutionIntentRow;
+use super::persist::ops::PersistOp;
 use super::*;
 
 impl Store {
@@ -10,29 +12,23 @@ impl Store {
     /// session-start hooks for the same `(parent, name)` from minting two ids while
     /// daemon-side readiness is still in flight.
     pub fn channel_resolution_intent(&self, parent: &str, name: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT channel_h FROM channel_resolution_intents
-                 WHERE parent=?1 AND name=?2",
-                params![parent, name],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            mem.channel_resolution_intents
+                .get(&(parent.to_string(), name.to_string()))
+                .map(|row| row.channel_h.clone())
+        }))
     }
 
     /// Immediate parent retained while a named channel's relay metadata is
     /// still pending. This is a readiness hint, not channel truth.
     pub fn channel_resolution_parent(&self, channel_h: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT parent FROM channel_resolution_intents
-                 WHERE channel_h=?1 ORDER BY created_at DESC LIMIT 1",
-                [channel_h],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            mem.channel_resolution_intents
+                .values()
+                .filter(|row| row.channel_h == channel_h)
+                .max_by_key(|row| row.created_at)
+                .map(|row| row.parent.clone())
+        }))
     }
 
     pub fn reserve_channel_resolution_intent(
@@ -42,43 +38,55 @@ impl Store {
         proposed_channel_h: &str,
         now: u64,
     ) -> Result<String> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO channel_resolution_intents
-                 (parent, name, channel_h, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![parent, name, proposed_channel_h, now],
-        )?;
-        self.channel_resolution_intent(parent, name)?
-            .ok_or_else(|| anyhow::anyhow!("failed to reserve channel resolution intent"))
+        self.write_mem(|mem, ops| {
+            let key = (parent.to_string(), name.to_string());
+            if let Some(existing) = mem.channel_resolution_intents.get(&key) {
+                return Ok(existing.channel_h.clone());
+            }
+            let row = ChannelResolutionIntentRow {
+                parent: parent.to_string(),
+                name: name.to_string(),
+                channel_h: proposed_channel_h.to_string(),
+                created_at: now,
+            };
+            mem.channel_resolution_intents.insert(key, row.clone());
+            ops.push(PersistOp::UpsertChannelResolutionIntent(row));
+            Ok(proposed_channel_h.to_string())
+        })
     }
 
     /// Drop host-local bindings for a channel after a confirmed kind:9008 delete.
     /// Nostr runtime owns the relay-derived group state and is not mutated here.
     pub fn purge_deleted_channel(&self, channel_h: &str) -> Result<()> {
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        transaction.execute(
-            "DELETE FROM session_channels WHERE channel_h=?1",
-            params![channel_h],
-        )?;
-        transaction.execute(
-            "DELETE FROM session_standing WHERE channel_h=?1",
-            params![channel_h],
-        )?;
-        transaction.execute(
-            "DELETE FROM channel_resolution_intents WHERE channel_h=?1",
-            params![channel_h],
-        )?;
-        // Workspace filesystem bindings are local-only and must not linger after
-        // a root is hard-deleted (kind:9008).
-        transaction.execute(
-            "DELETE FROM workspace_roots WHERE channel_h=?1",
-            params![channel_h],
-        )?;
-        transaction.commit()?;
-        Ok(())
+        self.write_mem(|mem, ops| {
+            let affected_pubkeys: Vec<String> = mem
+                .session_channels
+                .keys()
+                .filter(|(_, ch)| ch == channel_h)
+                .map(|(pk, _)| pk.clone())
+                .collect();
+            for pk in affected_pubkeys {
+                mem.remove_session_channel(&pk, channel_h);
+            }
+            ops.push(PersistOp::DeleteSessionChannelsForChannel(
+                channel_h.to_string(),
+            ));
+
+            mem.session_standing.retain(|(_, ch), _| ch != channel_h);
+            ops.push(PersistOp::DeleteSessionStandingForChannel(
+                channel_h.to_string(),
+            ));
+
+            mem.channel_resolution_intents
+                .retain(|_, row| row.channel_h != channel_h);
+            ops.push(PersistOp::DeleteChannelResolutionIntentsForChannel(
+                channel_h.to_string(),
+            ));
+
+            mem.workspace_roots.remove(channel_h);
+            ops.push(PersistOp::DeleteWorkspaceRoot(channel_h.to_string()));
+            Ok(())
+        })
     }
 }
 

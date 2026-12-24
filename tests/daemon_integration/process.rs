@@ -163,6 +163,7 @@ fn turn_lifecycle_drives_pubkey_row_resolved_from_harness_locator() {
         pubkey
     });
 
+    stop_daemon_for_restart(&home);
     let store = Store::open(&home.store_path()).unwrap();
     assert_eq!(
         store
@@ -206,6 +207,7 @@ fn turn_lifecycle_drives_pubkey_row_resolved_from_harness_locator() {
     store
         .mark_injected_for_echo(&["native-turn-injected-event".into()], &pubkey, 0)
         .unwrap();
+    drop(store);
 
     // turn_end via the harness alias must close the CANONICAL turn.
     rt().block_on(async {
@@ -220,6 +222,7 @@ fn turn_lifecycle_drives_pubkey_row_resolved_from_harness_locator() {
         .await
         .expect("turn_end");
     });
+    let store = Store::open(&home.store_path()).unwrap();
     let ended = store
         .get_session(&pubkey)
         .unwrap()

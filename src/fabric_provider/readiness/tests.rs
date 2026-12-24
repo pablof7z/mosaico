@@ -237,9 +237,7 @@ async fn relay_admin_satisfies_membership_when_the_local_view_has_no_roster() {
     let provider = Nip29Provider::new(
         runtime,
         std::sync::Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default()),
-        std::sync::Arc::new(crate::state::StoreLock::new(
-            crate::state::Store::open_memory().unwrap(),
-        )),
+        crate::state::Store::open_memory().unwrap(),
         management.public_key(),
         None,
         Vec::new(),
@@ -285,9 +283,7 @@ async fn a_refused_role_grant_is_success_only_when_the_relay_holds_it() {
     let provider = Nip29Provider::new(
         runtime,
         std::sync::Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default()),
-        std::sync::Arc::new(crate::state::StoreLock::new(
-            crate::state::Store::open_memory().unwrap(),
-        )),
+        crate::state::Store::open_memory().unwrap(),
         nostr::key::Keys::generate().public_key(),
         None,
         Vec::new(),

@@ -24,10 +24,8 @@ fn quiet_non_first_headed_turn_emits_no_context() {
     seed_channel(&store, &view);
     let mut rec = test_session("sess-freeze-2");
     rec.seen_cursor = crate::util::now_secs();
-    let m = crate::state::StoreLock::new(store);
-
     let ctx = render_turn_start_text_for_test(
-        &m,
+        &store,
         &view.current(),
         &rec,
         BACKEND,
@@ -43,8 +41,7 @@ fn first_turn_renders_awareness_snapshot_not_session_code() {
     let view = Nip29ViewStore::default();
     seed_channel(&store, &view);
     let rec = test_session("sess-intro");
-    let m = crate::state::StoreLock::new(store);
-    let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
+    let text = render_turn_start_text_for_test(&store, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
     assert!(
         text.contains("<mosaico>"),
@@ -103,9 +100,7 @@ fn first_turn_snapshot_uses_bound_instance_identity() {
         [],
     );
     let rec = store.get_session("pk-coder1").unwrap().unwrap();
-    let m = crate::state::StoreLock::new(store);
-
-    let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
+    let text = render_turn_start_text_for_test(&store, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
     assert!(
         text.contains("<self name=\"@willow-vale-071-coder\" host=\"laptop\""),
@@ -139,10 +134,8 @@ fn ended_turn_with_cursor_uses_delta_not_snapshot() {
     );
     let mut rec = test_session("sess-ended-turn");
     rec.seen_cursor = 150;
-    let m = crate::state::StoreLock::new(store);
-
     let text = render_turn_start_text_for_test(
-        &m,
+        &store,
         &view.current(),
         &rec,
         BACKEND,
@@ -172,9 +165,7 @@ fn first_turn_explains_unhosted_delivery_boundary() {
     let view = Nip29ViewStore::default();
     seed_channel(&store, &view);
     let rec = test_session("sess-unhosted");
-    let m = crate::state::StoreLock::new(store);
-
-    let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
+    let text = render_turn_start_text_for_test(&store, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
     assert!(
         text.contains("unhosted=\"true\""),
@@ -194,10 +185,8 @@ fn first_turn_with_live_extension_is_not_unhosted() {
     let view = Nip29ViewStore::default();
     seed_channel(&store, &view);
     let rec = test_session("sess-extension");
-    let m = crate::state::StoreLock::new(store);
-
     let text = render_turn_start_text_with_extension_for_test(
-        &m,
+        &store,
         &view.current(),
         &rec,
         BACKEND,
@@ -220,9 +209,7 @@ fn first_turn_does_not_call_an_unavailable_hosted_session_unhosted() {
     seed_channel(&store, &view);
     let mut rec = test_session("sess-with-pty");
     rec.admitted_transport = "pty".into();
-    let m = crate::state::StoreLock::new(store);
-
-    let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
+    let text = render_turn_start_text_for_test(&store, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
     assert!(!text.contains("unhosted=\"true\""), "got: {text:?}");
     assert!(!text.contains("This session is unhosted."), "got: {text:?}");
@@ -234,9 +221,8 @@ fn turn_check_context_returns_none_when_nothing_due() {
     let store = Store::open_memory().unwrap();
     let view = Nip29ViewStore::default();
     seed_channel(&store, &view);
-    let m = crate::state::StoreLock::new(store);
     let ctx = assemble_turn_check_context(
-        &m,
+        &store,
         &view.current(),
         &test_session("sess-no-rows"),
         "laptop",
@@ -270,10 +256,8 @@ fn turn_check_delta_shows_siblings_with_activity_excludes_self() {
     // The viewer's own status also changed — must NOT echo back.
     let own = observed_status("pk-coder", "coder", "My own work", "typing", true, 180, 200);
     install_relay_delivery(&store, &view, [sibling, own], []);
-    let m = crate::state::StoreLock::new(store);
-
     let text = assemble_turn_check_context(
-        &m,
+        &store,
         &view.current(),
         &test_session("sess-me"),
         "laptop",
@@ -316,10 +300,8 @@ fn turn_check_delta_suppressed_when_not_due() {
         )],
         [],
     );
-    let m = crate::state::StoreLock::new(store);
-
     let ctx = assemble_turn_check_context(
-        &m,
+        &store,
         &view.current(),
         &test_session("sess-me"),
         "laptop",

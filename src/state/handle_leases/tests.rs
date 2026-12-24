@@ -10,8 +10,15 @@ fn first_allocation_uses_one_word_tier_and_resume_keeps_it() {
     let first = allocate(&store, "pk-one", 10);
     assert_eq!(first.handle.split('-').count(), 2);
     store
-        .conn
-        .execute("UPDATE handle_leases SET live=0 WHERE pubkey='pk-one'", [])
+        .write_mem(|mem, ops| {
+            if let Some(handle) = mem.handle_by_pubkey.get("pk-one").cloned() {
+                if let Some(lease) = mem.handle_leases.get_mut(&handle) {
+                    lease.live = false;
+                    ops.push(PersistOp::UpsertHandleLease(lease.clone()));
+                }
+            }
+            Ok(())
+        })
         .unwrap();
     assert_eq!(
         allocate(&store, "pk-one", 10 + HANDLE_LEASE_GRACE_SECS + 1).handle,
@@ -73,8 +80,15 @@ fn seven_day_boundary_is_lazy_and_atomic() {
     let store = Store::open_memory().unwrap();
     let old = allocate(&store, "old", 100);
     store
-        .conn
-        .execute("UPDATE handle_leases SET live=0 WHERE pubkey='old'", [])
+        .write_mem(|mem, ops| {
+            if let Some(handle) = mem.handle_by_pubkey.get("old").cloned() {
+                if let Some(lease) = mem.handle_leases.get_mut(&handle) {
+                    lease.live = false;
+                    ops.push(PersistOp::UpsertHandleLease(lease.clone()));
+                }
+            }
+            Ok(())
+        })
         .unwrap();
     for i in 0..63 {
         let occupied = allocate(&store, &format!("occupied-{i}"), 100);

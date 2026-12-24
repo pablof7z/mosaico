@@ -2,14 +2,13 @@ use super::*;
 use std::collections::BTreeSet;
 
 fn state_for(store: &Store, event_id: &str, claim_key: &str) -> String {
-    store
-        .conn
-        .query_row(
-            "SELECT state FROM event_claims WHERE event_id=?1 AND claim_key=?2",
-            params![event_id, claim_key],
-            |row| row.get(0),
-        )
-        .unwrap()
+    store.read_mem(|mem| {
+        mem.event_claims
+            .get(&(event_id.to_string(), claim_key.to_string()))
+            .unwrap()
+            .state
+            .clone()
+    })
 }
 
 #[test]

@@ -3,12 +3,10 @@
 //! Presence remains lifecycle-only. This ledger records one exact delivery
 //! attempt and its native terminal evidence for operator diagnostics.
 
+use super::persist::ops::PersistOp;
 use super::*;
 
 const MAX_DIAGNOSTIC_CHARS: usize = 500;
-pub(super) const COLS: &str = "id, pubkey, runtime_generation, delivery_kind, delivery_event_id, \
-    native_thread_id, native_turn_id, outcome, error_message, error_details, \
-    started_at, finished_at";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeTurnDeliveryKind {
@@ -24,7 +22,7 @@ impl NativeTurnDeliveryKind {
         }
     }
 
-    fn parse(value: &str) -> Result<Self> {
+    pub(super) fn parse(value: &str) -> Result<Self> {
         match value {
             "inbox_event" => Ok(Self::InboxEvent),
             "spawn_prompt" => Ok(Self::SpawnPrompt),
@@ -57,7 +55,7 @@ impl NativeTurnOutcome {
         }
     }
 
-    fn parse(value: &str) -> Result<Self> {
+    pub(super) fn parse(value: &str) -> Result<Self> {
         match value {
             "started" => Ok(Self::Started),
             "completed" => Ok(Self::Completed),
@@ -113,29 +111,6 @@ pub struct FinishNativeTurnAttempt<'a> {
     pub finished_at: u64,
 }
 
-pub(super) fn row_to_attempt(row: &rusqlite::Row) -> rusqlite::Result<NativeTurnAttempt> {
-    let delivery_kind = row.get::<_, String>(3)?;
-    let outcome = row.get::<_, String>(7)?;
-    Ok(NativeTurnAttempt {
-        id: row.get(0)?,
-        pubkey: row.get(1)?,
-        runtime_generation: row.get(2)?,
-        delivery_kind: NativeTurnDeliveryKind::parse(&delivery_kind).map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, error.into())
-        })?,
-        delivery_event_id: row.get(4)?,
-        native_thread_id: row.get(5)?,
-        native_turn_id: row.get(6)?,
-        outcome: NativeTurnOutcome::parse(&outcome).map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, error.into())
-        })?,
-        error_message: row.get(8)?,
-        error_details: row.get(9)?,
-        started_at: row.get(10)?,
-        finished_at: row.get(11)?,
-    })
-}
-
 fn diagnostic(value: &str) -> String {
     crate::secret_scrub::scrub(value)
         .split_whitespace()
@@ -148,45 +123,78 @@ fn diagnostic(value: &str) -> String {
 
 impl Store {
     pub fn start_native_turn_attempt(&self, row: &NewNativeTurnAttempt<'_>) -> Result<i64> {
-        self.conn.execute(
-            "INSERT INTO native_turn_attempts
-                (pubkey, runtime_generation, delivery_kind, delivery_event_id,
-                 native_thread_id, outcome, started_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'started', ?6)",
-            params![
-                row.pubkey,
-                row.runtime_generation,
-                row.delivery_kind.as_str(),
-                row.delivery_event_id,
-                row.native_thread_id,
-                row.started_at,
-            ],
-        )?;
-        Ok(self.conn.last_insert_rowid())
+        anyhow::ensure!(
+            row.runtime_generation > 0,
+            "native turn attempt runtime_generation must be > 0"
+        );
+        anyhow::ensure!(
+            !row.native_thread_id.is_empty(),
+            "native turn attempt native_thread_id cannot be empty"
+        );
+        anyhow::ensure!(
+            row.started_at > 0,
+            "native turn attempt started_at must be > 0"
+        );
+        match row.delivery_kind {
+            NativeTurnDeliveryKind::InboxEvent => anyhow::ensure!(
+                !row.delivery_event_id.is_empty(),
+                "inbox_event native turn attempt requires non-empty delivery_event_id"
+            ),
+            NativeTurnDeliveryKind::SpawnPrompt => anyhow::ensure!(
+                row.delivery_event_id.is_empty(),
+                "spawn_prompt native turn attempt requires empty delivery_event_id"
+            ),
+        }
+        self.write_mem(|mem, ops| {
+            let id = mem.next_native_turn_attempt_id;
+            mem.next_native_turn_attempt_id += 1;
+            let entry = NativeTurnAttempt {
+                id,
+                pubkey: row.pubkey.to_string(),
+                runtime_generation: row.runtime_generation,
+                delivery_kind: row.delivery_kind,
+                delivery_event_id: row.delivery_event_id.to_string(),
+                native_thread_id: row.native_thread_id.to_string(),
+                native_turn_id: String::new(),
+                outcome: NativeTurnOutcome::Started,
+                error_message: String::new(),
+                error_details: String::new(),
+                started_at: row.started_at,
+                finished_at: 0,
+            };
+            mem.native_turn_attempts.insert(id, entry.clone());
+            ops.push(PersistOp::UpsertNativeTurnAttempt(entry));
+            Ok(id)
+        })
     }
 
     pub fn finish_native_turn_attempt(&self, row: &FinishNativeTurnAttempt<'_>) -> Result<bool> {
         if row.outcome == NativeTurnOutcome::Started {
             anyhow::bail!("a native turn attempt cannot finish as started");
         }
-        let changed = self.conn.execute(
-            "UPDATE native_turn_attempts
-                SET native_turn_id=?1, outcome=?2, error_message=?3,
-                    error_details=?4, finished_at=?5
-              WHERE id=?6 AND pubkey=?7 AND runtime_generation=?8
-                AND outcome='started' AND finished_at=0",
-            params![
-                row.native_turn_id,
-                row.outcome.as_str(),
-                diagnostic(row.error_message),
-                diagnostic(row.error_details),
-                row.finished_at,
-                row.id,
-                row.pubkey,
-                row.runtime_generation,
-            ],
-        )?;
-        Ok(changed == 1)
+        anyhow::ensure!(
+            row.finished_at > 0,
+            "a finished native turn attempt must have finished_at > 0"
+        );
+        self.write_mem(|mem, ops| {
+            let Some(entry) = mem.native_turn_attempts.get_mut(&row.id) else {
+                return Ok(false);
+            };
+            if entry.pubkey != row.pubkey
+                || entry.runtime_generation != row.runtime_generation
+                || entry.outcome != NativeTurnOutcome::Started
+                || entry.finished_at != 0
+            {
+                return Ok(false);
+            }
+            entry.native_turn_id = row.native_turn_id.to_string();
+            entry.outcome = row.outcome;
+            entry.error_message = diagnostic(row.error_message);
+            entry.error_details = diagnostic(row.error_details);
+            entry.finished_at = row.finished_at;
+            ops.push(PersistOp::UpsertNativeTurnAttempt(entry.clone()));
+            Ok(true)
+        })
     }
 
     pub fn latest_native_turn_attempt(
@@ -194,29 +202,38 @@ impl Store {
         pubkey: &str,
         runtime_generation: u64,
     ) -> Result<Option<NativeTurnAttempt>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {COLS} FROM native_turn_attempts
-                     WHERE pubkey=?1 AND runtime_generation=?2 AND outcome!='started'
-                     ORDER BY id DESC LIMIT 1"
-                ),
-                params![pubkey, runtime_generation],
-                row_to_attempt,
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            mem.native_turn_attempts
+                .values()
+                .rev()
+                .find(|attempt| {
+                    attempt.pubkey == pubkey
+                        && attempt.runtime_generation == runtime_generation
+                        && attempt.outcome != NativeTurnOutcome::Started
+                })
+                .cloned()
+        }))
     }
 
     pub fn reconcile_open_native_turn_attempts(&self, now: u64) -> Result<usize> {
-        Ok(self.conn.execute(
-            "UPDATE native_turn_attempts
-                SET outcome='unknown_reconciled',
-                    error_message='daemon restarted before native terminal evidence',
-                    finished_at=?1
-              WHERE outcome='started' AND finished_at=0",
-            params![now],
-        )?)
+        anyhow::ensure!(
+            now > 0,
+            "reconcile_open_native_turn_attempts requires now > 0"
+        );
+        self.write_mem(|mem, ops| {
+            let mut changed = 0usize;
+            for entry in mem.native_turn_attempts.values_mut() {
+                if entry.outcome == NativeTurnOutcome::Started && entry.finished_at == 0 {
+                    entry.outcome = NativeTurnOutcome::UnknownReconciled;
+                    entry.error_message =
+                        "daemon restarted before native terminal evidence".to_string();
+                    entry.finished_at = now;
+                    ops.push(PersistOp::UpsertNativeTurnAttempt(entry.clone()));
+                    changed += 1;
+                }
+            }
+            Ok(changed)
+        })
     }
 }
 

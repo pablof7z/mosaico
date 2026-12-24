@@ -7,6 +7,8 @@
 //! (failed, reclaimable at `retry_at`), `completed`, and terminal `failed`.
 //! Retry pacing lives in `retry`.
 
+use super::memory::EventClaimRow;
+use super::persist::ops::PersistOp;
 use super::*;
 
 #[path = "event_claims/ownership.rs"]
@@ -44,54 +46,61 @@ impl Store {
         now: u64,
     ) -> Result<bool> {
         let stale_before = now.saturating_sub(PROCESSING_LEASE_SECS);
-        // Taking over an expired lease charges the crashed run's attempt; the
-        // last allowed attempt goes terminal instead of running again.
-        let exhausted = self.conn.execute(
-            "UPDATE event_claims SET state='failed', attempts=attempts+1, updated_at=?3
-             WHERE event_id=?1 AND claim_key=?2 AND state='processing'
-               AND updated_at < ?4 AND attempts + 1 >= ?5",
-            params![
-                event_id,
-                claim_key,
-                now,
-                stale_before,
-                retry::MAX_RETRY_ATTEMPTS
-            ],
-        )?;
-        if exhausted > 0 {
-            retry::log_terminal(
-                event_id,
-                claim_key,
-                Some(retry::MAX_RETRY_ATTEMPTS),
-                "processing lease expired on its last attempt",
-            );
-            return Ok(false);
-        }
-        let n = self.conn.execute(
-            "INSERT INTO event_claims
-                 (event_id, claim_key, state, from_pubkey, channel_h, body, created_at, updated_at)
-             VALUES (?1, ?2, 'processing', ?3, ?4, ?5, ?6, ?6)
-             ON CONFLICT(event_id, claim_key) DO UPDATE SET
-                 state='processing',
-                 from_pubkey=excluded.from_pubkey,
-                 channel_h=excluded.channel_h,
-                 body=excluded.body,
-                 attempts=event_claims.attempts
-                     + (CASE event_claims.state WHEN 'processing' THEN 1 ELSE 0 END),
-                 updated_at=excluded.updated_at
-             WHERE (event_claims.state='pending' AND event_claims.retry_at<=?6)
-                OR (event_claims.state='processing' AND event_claims.updated_at < ?7)",
-            params![
-                event_id,
-                claim_key,
-                from_pubkey,
-                channel_h,
-                body,
-                now,
-                stale_before,
-            ],
-        )?;
-        Ok(n > 0)
+        self.write_mem(|mem, ops| {
+            #[cfg(test)]
+            if mem.fault_hide_event_claims || mem.fault_fail_event_claim_writes.contains(event_id) {
+                anyhow::bail!("injected event_claims store error");
+            }
+            let key = (event_id.to_string(), claim_key.to_string());
+            if let Some(existing) = mem.event_claims.get_mut(&key) {
+                if existing.state == "processing"
+                    && existing.updated_at < stale_before
+                    && existing.attempts + 1 >= u64::from(retry::MAX_RETRY_ATTEMPTS)
+                {
+                    existing.state = "failed".to_string();
+                    existing.attempts += 1;
+                    existing.updated_at = now;
+                    ops.push(PersistOp::UpsertEventClaim(existing.clone()));
+                    retry::log_terminal(
+                        event_id,
+                        claim_key,
+                        Some(retry::MAX_RETRY_ATTEMPTS),
+                        "processing lease expired on its last attempt",
+                    );
+                    return Ok(false);
+                }
+                let can_takeover = (existing.state == "pending" && existing.retry_at <= now)
+                    || (existing.state == "processing" && existing.updated_at < stale_before);
+                if !can_takeover {
+                    return Ok(false);
+                }
+                if existing.state == "processing" {
+                    existing.attempts += 1;
+                }
+                existing.state = "processing".to_string();
+                existing.from_pubkey = from_pubkey.to_string();
+                existing.channel_h = channel_h.to_string();
+                existing.body = body.to_string();
+                existing.updated_at = now;
+                ops.push(PersistOp::UpsertEventClaim(existing.clone()));
+                return Ok(true);
+            }
+            let row = EventClaimRow {
+                event_id: event_id.to_string(),
+                claim_key: claim_key.to_string(),
+                state: "processing".to_string(),
+                from_pubkey: from_pubkey.to_string(),
+                channel_h: channel_h.to_string(),
+                body: body.to_string(),
+                created_at: now,
+                updated_at: now,
+                attempts: 0,
+                retry_at: 0,
+            };
+            mem.event_claims.insert(key, row.clone());
+            ops.push(PersistOp::UpsertEventClaim(row));
+            Ok(true)
+        })
     }
 
     pub fn complete_orchestration_target(
@@ -100,12 +109,19 @@ impl Store {
         claim_key: &str,
         now: u64,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE event_claims SET state='completed', updated_at=?3
-             WHERE event_id=?1 AND claim_key=?2",
-            params![event_id, claim_key, now],
-        )?;
-        Ok(())
+        self.write_mem(|mem, ops| {
+            #[cfg(test)]
+            if mem.fault_hide_event_claims || mem.fault_fail_event_claim_writes.contains(event_id) {
+                anyhow::bail!("injected event_claims store error");
+            }
+            let key = (event_id.to_string(), claim_key.to_string());
+            if let Some(existing) = mem.event_claims.get_mut(&key) {
+                existing.state = "completed".to_string();
+                existing.updated_at = now;
+                ops.push(PersistOp::UpsertEventClaim(existing.clone()));
+            }
+            Ok(())
+        })
     }
 
     pub fn claim_management_command(
@@ -188,27 +204,31 @@ impl Store {
         generation: u32,
         now: u64,
     ) -> Result<bool> {
-        // One statement: the ownership check, the completion, and the compact
-        // tombstone land together. Nostr observations may replay an event long
-        // after the local message cache is pruned, so this process-spawning side
-        // effect keeps a compact tombstone instead of its payload.
-        Ok(self.conn.execute(
-            "UPDATE event_claims
-             SET state='completed', from_pubkey='', channel_h='', body='', updated_at=?4
-             WHERE event_id=?1 AND claim_key=?2
-               AND ((state='processing' AND attempts=?3) OR state IN ('pending', 'failed'))",
-            params![
-                event_id,
-                offline_mention_claim(mentioned_pubkey),
-                generation,
-                now
-            ],
-        )? > 0)
+        let key = (
+            event_id.to_string(),
+            offline_mention_claim(mentioned_pubkey),
+        );
+        self.write_mem(|mem, ops| {
+            let Some(existing) = mem.event_claims.get_mut(&key) else {
+                return Ok(false);
+            };
+            let eligible = (existing.state == "processing"
+                && existing.attempts == u64::from(generation))
+                || matches!(existing.state.as_str(), "pending" | "failed");
+            if !eligible {
+                return Ok(false);
+            }
+            existing.state = "completed".to_string();
+            existing.from_pubkey.clear();
+            existing.channel_h.clear();
+            existing.body.clear();
+            existing.updated_at = now;
+            ops.push(PersistOp::UpsertEventClaim(existing.clone()));
+            Ok(true)
+        })
     }
 
-    /// Return a claimed offline mention to the retryable state. Recovery owns
-    /// the side effect; inbox delivery remains independently pending under the
-    /// exact addressed pubkey.
+    /// Return a claimed offline mention to the retryable state.
     pub(crate) fn retry_offline_mention(
         &self,
         event_id: &str,
@@ -226,38 +246,51 @@ impl Store {
         limit: u32,
     ) -> Result<Vec<OfflineMentionClaim>> {
         let stale_before = now.saturating_sub(PROCESSING_LEASE_SECS);
-        let prefix = OFFLINE_MENTION_CLAIM_PREFIX;
-        let mut statement = self.conn.prepare(
-            "SELECT event_id, substr(claim_key, length(?1) + 1),
-                    from_pubkey, channel_h, body
-             FROM event_claims
-             WHERE claim_key LIKE ?2
-               AND ((state='pending' AND retry_at<=?3)
-                 OR (state='processing' AND updated_at<?4))
-             ORDER BY CASE state WHEN 'pending' THEN retry_at ELSE updated_at + ?6 + 1 END,
-                      event_id, claim_key
-             LIMIT ?5",
-        )?;
-        let rows = statement.query_map(
-            params![
-                prefix,
-                format!("{prefix}%"),
-                now,
-                stale_before,
-                limit,
-                PROCESSING_LEASE_SECS
-            ],
-            |row| {
-                Ok(OfflineMentionClaim {
-                    event_id: row.get(0)?,
-                    mentioned_pubkey: row.get(1)?,
-                    from_pubkey: row.get(2)?,
-                    channel_h: row.get(3)?,
-                    body: row.get(4)?,
+        self.read_mem(|mem| {
+            #[cfg(test)]
+            if mem.fault_hide_event_claims {
+                anyhow::bail!("injected event_claims hidden error");
+            }
+            let mut items: Vec<(u64, &EventClaimRow)> = mem
+                .event_claims
+                .values()
+                .filter(|row| {
+                    row.claim_key.starts_with(OFFLINE_MENTION_CLAIM_PREFIX)
+                        && ((row.state == "pending" && row.retry_at <= now)
+                            || (row.state == "processing" && row.updated_at < stale_before))
                 })
-            },
-        )?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+                .map(|row| {
+                    let due = if row.state == "pending" {
+                        row.retry_at
+                    } else {
+                        row.updated_at
+                            .saturating_add(PROCESSING_LEASE_SECS)
+                            .saturating_add(1)
+                    };
+                    (due, row)
+                })
+                .collect();
+            items.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.1.event_id.cmp(&b.1.event_id))
+                    .then_with(|| a.1.claim_key.cmp(&b.1.claim_key))
+            });
+            items.truncate(limit as usize);
+            Ok(items
+                .into_iter()
+                .map(|(_, row)| OfflineMentionClaim {
+                    event_id: row.event_id.clone(),
+                    mentioned_pubkey: row
+                        .claim_key
+                        .strip_prefix(OFFLINE_MENTION_CLAIM_PREFIX)
+                        .unwrap_or_default()
+                        .to_string(),
+                    from_pubkey: row.from_pubkey.clone(),
+                    channel_h: row.channel_h.clone(),
+                    body: row.body.clone(),
+                })
+                .collect())
+        })
     }
 }
 

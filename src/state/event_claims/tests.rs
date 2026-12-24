@@ -1,14 +1,13 @@
 use super::*;
 
 fn state_for(store: &Store, event_id: &str, claim_key: &str) -> String {
-    store
-        .conn
-        .query_row(
-            "SELECT state FROM event_claims WHERE event_id=?1 AND claim_key=?2",
-            params![event_id, claim_key],
-            |row| row.get(0),
-        )
-        .unwrap()
+    store.read_mem(|mem| {
+        mem.event_claims
+            .get(&(event_id.to_string(), claim_key.to_string()))
+            .unwrap()
+            .state
+            .clone()
+    })
 }
 
 #[test]
@@ -172,70 +171,87 @@ impl Store {
         event_id: &str,
         claim_prefix: &str,
     ) -> Option<(String, u32, String)> {
-        self.conn
-            .query_row(
-                "SELECT state, attempts, from_pubkey FROM event_claims
-                 WHERE event_id=?1 AND claim_key LIKE ?2",
-                params![event_id, format!("{claim_prefix}%")],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .ok()
+        self.read_mem(|mem| {
+            mem.event_claims
+                .values()
+                .filter(|row| row.event_id == event_id && row.claim_key.starts_with(claim_prefix))
+                .min_by(|a, b| a.claim_key.cmp(&b.claim_key))
+                .map(|row| {
+                    (
+                        row.state.clone(),
+                        row.attempts as u32,
+                        row.from_pubkey.clone(),
+                    )
+                })
+        })
     }
 
     /// Blank the stored requester. Only a claim writes it back, so seeing it
     /// again proves a handler claimed (and so ran) the target.
     pub(crate) fn scrub_event_claim_requester_for_test(&self, event_id: &str) {
-        self.conn
-            .execute(
-                "UPDATE event_claims SET from_pubkey='' WHERE event_id=?1",
-                [event_id],
-            )
-            .unwrap();
+        self.write_mem(|mem, ops| {
+            for row in mem.event_claims.values_mut() {
+                if row.event_id == event_id {
+                    row.from_pubkey.clear();
+                    ops.push(PersistOp::UpsertEventClaim(row.clone()));
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     /// Shift the event's claim timestamps `secs` into the past, standing in
     /// for wall-clock time passing.
     pub(crate) fn rewind_event_claims_for_test(&self, event_id: &str, secs: u64) {
-        self.conn
-            .execute(
-                "UPDATE event_claims
-                 SET created_at=created_at-?2, updated_at=updated_at-?2,
-                     retry_at=MAX(retry_at-?2, 0)
-                 WHERE event_id=?1",
-                params![event_id, secs],
-            )
-            .unwrap();
+        self.write_mem(|mem, ops| {
+            for row in mem.event_claims.values_mut() {
+                if row.event_id == event_id {
+                    row.created_at = row.created_at.saturating_sub(secs);
+                    row.updated_at = row.updated_at.saturating_sub(secs);
+                    row.retry_at = row.retry_at.saturating_sub(secs);
+                    ops.push(PersistOp::UpsertEventClaim(row.clone()));
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     /// Make every write fail while reads still succeed (as on a full disk).
     pub(crate) fn set_read_only_for_test(&self, read_only: bool) {
-        self.conn
-            .pragma_update(None, "query_only", read_only)
-            .unwrap();
+        let mut guard = self
+            .inner
+            .state
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        guard.fault_read_only = read_only;
     }
 
     /// Make event-claim reads fail by hiding the table, or restore it.
     pub(crate) fn hide_event_claims_for_test(&self, hidden: bool) {
-        let (from, to) = if hidden {
-            ("event_claims", "event_claims_hidden")
-        } else {
-            ("event_claims_hidden", "event_claims")
-        };
-        self.conn
-            .execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
-            .unwrap();
+        let mut guard = self
+            .inner
+            .state
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        guard.fault_hide_event_claims = hidden;
     }
 
     /// Rewind one claim's lease and schedule, standing in for time passing.
     pub(crate) fn rewind_claim_for_test(&self, event_id: &str, claim_key: &str, secs: u64) {
-        self.conn
-            .execute(
-                "UPDATE event_claims
-                 SET updated_at=updated_at-?3, retry_at=MAX(retry_at-?3, 0)
-                 WHERE event_id=?1 AND claim_key=?2",
-                params![event_id, claim_key, secs],
-            )
-            .unwrap();
+        self.write_mem(|mem, ops| {
+            if let Some(row) = mem
+                .event_claims
+                .get_mut(&(event_id.to_string(), claim_key.to_string()))
+            {
+                row.updated_at = row.updated_at.saturating_sub(secs);
+                row.retry_at = row.retry_at.saturating_sub(secs);
+                ops.push(PersistOp::UpsertEventClaim(row.clone()));
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     /// Set a claim's stored schedule directly.
@@ -245,22 +261,28 @@ impl Store {
         updated_at: u64,
         retry_at: u64,
     ) {
-        self.conn
-            .execute(
-                "UPDATE event_claims SET updated_at=?2, retry_at=?3 WHERE event_id=?1",
-                params![event_id, updated_at, retry_at],
-            )
-            .unwrap();
+        self.write_mem(|mem, ops| {
+            for row in mem.event_claims.values_mut() {
+                if row.event_id == event_id {
+                    row.updated_at = updated_at;
+                    row.retry_at = retry_at;
+                    ops.push(PersistOp::UpsertEventClaim(row.clone()));
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     /// Make every write to `event_id`'s claims fail, as a per-row store error.
     pub(crate) fn fail_writes_for_event_for_test(&self, event_id: &str) {
-        self.conn
-            .execute_batch(&format!(
-                "CREATE TRIGGER fail_{event_id} BEFORE UPDATE ON event_claims
-                 WHEN OLD.event_id='{event_id}'
-                 BEGIN SELECT RAISE(ABORT, 'injected store error'); END;"
-            ))
-            .unwrap();
+        let mut guard = self
+            .inner
+            .state
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        guard
+            .fault_fail_event_claim_writes
+            .insert(event_id.to_string());
     }
 }

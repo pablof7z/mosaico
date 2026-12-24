@@ -46,7 +46,7 @@ async fn run_with_lock(
     let nostr = Arc::new(nostr_open::open(&cfg)?);
     let view = Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default());
     let telemetry = telemetry::TelemetryState::spawn(storage.incidents_dir.clone());
-    let store = Arc::new(StoreLock::with_observer(store, telemetry.clone()));
+    store.set_lock_observer(telemetry.clone());
     let provider = Arc::new(Nip29Provider::new(
         nostr.clone(),
         view.clone(),
@@ -149,11 +149,16 @@ async fn run_with_lock(
     accept.abort();
     shutdown::rpc_sessions(&state).await;
     shutdown::pty_supervisors_if_requested();
-    cleanup();
     // Mosaico owns the group-records observation, so Mosaico withdraws it —
     // before the engine goes down under it.
     super::group_records::shutdown(&state).await;
     state.nostr().shutdown().await;
+    // Flush RAM-only heartbeats and all queued persistence ops BEFORE unlinking
+    // daemon.sock so restart callers observe durable state as soon as the socket disappears.
+    if let Err(error) = state.store.flush() {
+        tracing::error!(%error, "failed to flush state.db during daemon shutdown");
+    }
+    cleanup();
     drop(lock);
     Ok(())
 }

@@ -1,4 +1,4 @@
-use super::{HostedAgent, PeerTracked, SessionHandle, StatusTailKey, StatusTailSnapshot};
+use super::{HostedAgent, MonitoredSession, PeerTracked, StatusTailKey, StatusTailSnapshot};
 use crate::daemon::tail_event::TailEvent;
 use crate::reconcile::{StatusReconciler, SubscriptionReconciler};
 use crate::session::Harness;
@@ -124,7 +124,9 @@ impl ProfileRefreshState {
 /// In-process engines and identities for admitted local sessions.
 pub(super) struct SessionRuntimeState {
     pub(super) hosted: Mutex<HashMap<String, HostedAgent>>,
-    pub(super) engines: Mutex<HashMap<String, SessionHandle>>,
+    pub(super) engines: Mutex<HashMap<String, MonitoredSession>>,
+    pub(super) monitor_notify: Arc<Notify>,
+    pub(super) monitor_started: AtomicBool,
     pub(super) hook_contexts: crate::turn_context::HookContextStates,
     pub(super) channel_nudges: Mutex<crate::channel_nudge::ChannelNudgeState>,
     pub(super) active_waits: Arc<Mutex<super::channel_wait::ActiveWaitRegistry>>,
@@ -143,6 +145,8 @@ impl SessionRuntimeState {
         Self {
             hosted: Mutex::new(HashMap::new()),
             engines: Mutex::new(HashMap::new()),
+            monitor_notify: Arc::new(Notify::new()),
+            monitor_started: AtomicBool::new(false),
             hook_contexts: Mutex::new(HashMap::new()),
             channel_nudges: Mutex::new(crate::channel_nudge::ChannelNudgeState::default()),
             active_waits: Arc::new(Mutex::new(

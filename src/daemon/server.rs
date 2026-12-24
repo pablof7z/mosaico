@@ -9,9 +9,9 @@ use crate::config::{self, Config};
 use crate::domain::{ChatMessage, DomainEvent};
 use crate::fabric_provider::Nip29Provider;
 use crate::identity;
-use crate::runtime::{self, EngineParams};
+use crate::runtime::EngineParams;
 use crate::session::Harness;
-use crate::state::{Store, StoreLock};
+use crate::state::Store;
 use crate::util::{now_secs, pubkey_short};
 use anyhow::{Context, Result};
 use nostr::key::Keys;
@@ -20,7 +20,6 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::Notify;
 mod agent_blacklist;
 mod agent_config;
 mod agent_discovery;
@@ -56,14 +55,17 @@ use orchestration_handler::{claim_orchestration, orchestration_claim_keys, run_o
 use session_dispatch_handler::{
     claim_session_dispatch, run_session_dispatch, session_dispatch_claim_key,
 };
-use session_records::{HostedAgent, PeerTracked, SessionHandle, StatusTailKey, StatusTailSnapshot};
+use session_records::{
+    HostedAgent, MonitoredSession, PeerTracked, StatusTailKey, StatusTailSnapshot,
+};
 use state::{
     AgentConfigState, CatalogState, ConnectionState, DedupState, ProfileRefreshState,
     ReconcilerState, SessionRuntimeState, SubscriptionState,
 };
-/// Shared daemon state. Store guards span synchronous rusqlite calls, never `.await`.
+/// Shared daemon state. `Store` is RAM-first and internally synchronized;
+/// hot-path reads and writes never block on SQLite I/O.
 pub struct DaemonState {
-    store: Arc<StoreLock>,
+    store: Store,
     telemetry: Arc<telemetry::TelemetryState>,
     provider: Arc<RwLock<Arc<Nip29Provider>>>,
     nostr: Arc<RwLock<Arc<crate::nostr_runtime::NostrRuntime>>>,
@@ -110,7 +112,7 @@ impl DaemonState {
     }
     #[track_caller]
     pub(crate) fn with_store<R>(&self, f: impl FnOnce(&Store) -> R) -> R {
-        self.store.with(f)
+        f(&self.store)
     }
     pub(crate) fn mutate_agent_config<R>(&self, operation: impl FnOnce() -> R) -> R {
         self.agent_config.mutate(operation)

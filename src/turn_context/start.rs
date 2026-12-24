@@ -7,7 +7,7 @@ use super::reads::{ambient_by_joined_channel, context_instance, joined_channels,
 use super::TurnContext;
 use crate::fabric::nip29::view::Nip29View;
 use crate::fabric_context::{capture_inputs, inbox_seed, FabricContextInput};
-use crate::state::{Session, StoreLock};
+use crate::state::{Session, Store};
 use crate::util::now_secs;
 use anyhow::Result;
 
@@ -24,7 +24,7 @@ use anyhow::Result;
 /// [`assemble_turn_start`] and retain the accompanying receipt.
 #[cfg(test)]
 pub(crate) fn render_turn_start_text_for_test(
-    store: &StoreLock,
+    store: &Store,
     view: &Nip29View,
     rec: &Session,
     backend_pubkey: &str,
@@ -44,7 +44,7 @@ pub(crate) fn render_turn_start_text_for_test(
 
 #[cfg(test)]
 pub(crate) fn render_turn_start_text_with_extension_for_test(
-    store: &StoreLock,
+    store: &Store,
     view: &Nip29View,
     rec: &Session,
     backend_pubkey: &str,
@@ -70,7 +70,7 @@ pub(crate) fn render_turn_start_text_with_extension_for_test(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_start(
-    store: &StoreLock,
+    store: &Store,
     view: &Nip29View,
     rec: &Session,
     backend_pubkey: &str,
@@ -95,10 +95,7 @@ pub(crate) fn assemble_turn_start(
     }
     super::headless::push_mode_notice(store, hook_contexts, rec, true, &mut warnings);
 
-    let (joined, joined_read_failed) = {
-        let s = store.lock();
-        joined_channels(&s, view, rec)
-    };
+    let (joined, joined_read_failed) = joined_channels(store, view, rec);
 
     if first_turn && joined.is_empty() {
         warnings.push(
@@ -128,22 +125,20 @@ pub(crate) fn assemble_turn_start(
     }
 
     if first_turn {
-        let history_notices = {
-            let s = store.lock();
-            match super::history::prejoin_notices(&s, view, rec, &joined, now) {
-                Ok(notices) => notices,
-                Err(error) => {
-                    tracing::error!(
-                        pubkey = %rec.pubkey,
-                        %error,
-                        "turn_start: pre-join history summary failed"
-                    );
-                    warnings.push(
-                        "Fabric history summary failed; prior channel activity may be hidden."
-                            .to_string(),
-                    );
-                    Vec::new()
-                }
+        let history_notices = match super::history::prejoin_notices(store, view, rec, &joined, now)
+        {
+            Ok(notices) => notices,
+            Err(error) => {
+                tracing::error!(
+                    pubkey = %rec.pubkey,
+                    %error,
+                    "turn_start: pre-join history summary failed"
+                );
+                warnings.push(
+                    "Fabric history summary failed; prior channel activity may be hidden."
+                        .to_string(),
+                );
+                Vec::new()
             }
         };
         warnings.extend(history_notices);
@@ -181,10 +176,9 @@ pub(crate) fn assemble_turn_start(
     // passive channels, so the marker must fire even if every other read succeeds.
     let mut read_failed = joined_read_failed;
     let mentions = {
-        let s = store.lock();
         // A failed inbox claim must NOT render as an empty inbox: log loudly and
         // flag the turn so a visible marker is injected below.
-        let mentions = match take_inbox(&s, view, &rec.pubkey, now) {
+        let mentions = match take_inbox(store, view, &rec.pubkey, now) {
             Ok(rows) => rows,
             Err(e) => {
                 tracing::error!(
@@ -197,7 +191,7 @@ pub(crate) fn assemble_turn_start(
             }
         };
         let (_ambient, ambient_failed) =
-            ambient_by_joined_channel(&s, view, &joined, ambient_since, &self_pubkey);
+            ambient_by_joined_channel(store, view, &joined, ambient_since, &self_pubkey);
         read_failed |= ambient_failed;
         mentions
     };
@@ -214,10 +208,9 @@ pub(crate) fn assemble_turn_start(
     // stateful renderer is the single authority that both produces the injected
     // text and explains it, so the two cannot drift.
     let inputs = {
-        let s = store.lock();
-        let headless = crate::session_host::session_is_headless(&s, rec);
+        let headless = crate::session_host::session_is_headless(store, rec);
         capture_inputs(
-            &s,
+            store,
             view,
             &FabricContextInput {
                 session: Some(rec),

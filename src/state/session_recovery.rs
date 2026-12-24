@@ -1,7 +1,7 @@
 //! Two-phase destruction of exact-session recovery authority.
 
+use super::persist::ops::PersistOp;
 use super::*;
-use rusqlite::{Transaction, TransactionBehavior};
 
 impl Store {
     /// Durably prohibit another runtime reservation for this exact generation.
@@ -12,11 +12,17 @@ impl Store {
         pubkey: &str,
         runtime_generation: u64,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE sessions SET recovery_state='revoked'
-             WHERE pubkey=?1 AND runtime_generation=?2",
-            params![pubkey, runtime_generation],
-        )? == 1)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(false);
+            };
+            if session.runtime_generation != runtime_generation {
+                return Ok(false);
+            }
+            session.recovery_state = RecoveryState::Revoked;
+            ops.push(PersistOp::UpsertSession(session.clone()));
+            Ok(true)
+        })
     }
 
     /// Finalize an already-revoked generation after its process termination is
@@ -28,55 +34,96 @@ impl Store {
         runtime_generation: u64,
         now: u64,
     ) -> Result<bool> {
-        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let changed = transaction.execute(
-            "UPDATE sessions
-             SET runtime_state='stopped', presentation_state='unavailable', work_state='idle',
-                 lifecycle_epoch=lifecycle_epoch+1,
-                 busy_seconds=busy_seconds + CASE
-                     WHEN work_state='working' AND turn_started_at>0
-                     THEN MAX(0, ?3-turn_started_at) ELSE 0 END,
-                 idle_since=0, idle_deadline=0, stopped_at=?3,
-                 stop_reason='revoked', sleep_armed=0, turn_started_at=0, state_changed_at=?3
-             WHERE pubkey=?1 AND runtime_generation=?2 AND recovery_state='revoked'",
-            params![pubkey, runtime_generation, now],
-        )?;
-        if changed == 0 {
-            transaction.rollback()?;
-            return Ok(false);
-        }
-        transaction.execute(
-            "UPDATE handle_leases SET live=0, last_active_at=MAX(last_active_at, ?2)
-             WHERE pubkey=?1",
-            params![pubkey, now],
-        )?;
-        let lifecycle_epoch: u64 = transaction.query_row(
-            "SELECT lifecycle_epoch FROM sessions WHERE pubkey=?1",
-            [pubkey],
-            |row| row.get(0),
-        )?;
-        transaction.execute(
-            "INSERT INTO session_standing
-                 (pubkey, channel_h, state, standing_epoch,
-                  session_lifecycle_epoch, updated_at)
-             SELECT route.pubkey, route.channel_h, 'absent', 1, ?2, ?3
-               FROM session_channels route WHERE route.pubkey=?1
-             ON CONFLICT(pubkey, channel_h) DO NOTHING",
-            params![pubkey, lifecycle_epoch, now],
-        )?;
-        transaction.execute(
-            "UPDATE session_standing
-             SET standing_epoch=standing_epoch+1,
-                 session_lifecycle_epoch=?2, updated_at=?3
-             WHERE pubkey=?1 AND state='member'",
-            params![pubkey, lifecycle_epoch, now],
-        )?;
-        transaction.execute("DELETE FROM session_locators WHERE pubkey=?1", [pubkey])?;
-        transaction.execute("DELETE FROM session_signers WHERE pubkey=?1", [pubkey])?;
-        transaction.execute("DELETE FROM session_channels WHERE pubkey=?1", [pubkey])?;
-        transaction.execute("DELETE FROM session_wakeups WHERE pubkey=?1", [pubkey])?;
-        transaction.commit()?;
-        Ok(true)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(false);
+            };
+            if session.runtime_generation != runtime_generation
+                || session.recovery_state != RecoveryState::Revoked
+            {
+                return Ok(false);
+            }
+            if session.work_state == WorkState::Working && session.turn_started_at > 0 {
+                session.busy_seconds = session
+                    .busy_seconds
+                    .saturating_add(now.saturating_sub(session.turn_started_at));
+            }
+            session.runtime_state = RuntimeState::Stopped;
+            session.presentation_state = PresentationState::Unavailable;
+            session.work_state = WorkState::Idle;
+            session.lifecycle_epoch = session.lifecycle_epoch.saturating_add(1);
+            session.idle_since = 0;
+            session.idle_deadline = 0;
+            session.sleep_armed = false;
+            session.stopped_at = now;
+            session.stop_reason = Some(StopReason::Revoked);
+            session.turn_started_at = 0;
+            session.state_changed_at = now;
+            let lifecycle_epoch = session.lifecycle_epoch;
+            let final_last_seen = session.last_seen;
+            let updated_session = session.clone();
+            mem.dirty_last_seen.remove(pubkey);
+            ops.push(PersistOp::UpsertSession(updated_session));
+
+            if let Some(handle) = mem.handle_by_pubkey.get(pubkey).cloned() {
+                if let Some(lease) = mem.handle_leases.get_mut(&handle) {
+                    lease.live = false;
+                    lease.last_active_at = lease.last_active_at.max(now).max(final_last_seen);
+                    ops.push(PersistOp::UpsertHandleLease(lease.clone()));
+                }
+            }
+
+            let route_channels: Vec<String> = mem
+                .channels_by_pubkey
+                .get(pubkey)
+                .map(|set| set.iter().cloned().collect())
+                .unwrap_or_default();
+            for channel_h in route_channels {
+                let key = (pubkey.to_string(), channel_h.clone());
+                if let std::collections::hash_map::Entry::Vacant(e) =
+                    mem.session_standing.entry(key)
+                {
+                    let row = SessionStanding {
+                        pubkey: pubkey.to_string(),
+                        channel_h,
+                        state: StandingState::Absent,
+                        standing_epoch: 1,
+                        session_lifecycle_epoch: lifecycle_epoch,
+                        updated_at: now,
+                    };
+                    e.insert(row.clone());
+                    ops.push(PersistOp::UpsertSessionStanding(row));
+                }
+            }
+            for standing in mem.session_standing.values_mut() {
+                if standing.pubkey == pubkey && standing.state == StandingState::Member {
+                    standing.standing_epoch = standing.standing_epoch.saturating_add(1);
+                    standing.session_lifecycle_epoch = lifecycle_epoch;
+                    standing.updated_at = now;
+                    ops.push(PersistOp::UpsertSessionStanding(standing.clone()));
+                }
+            }
+
+            mem.remove_all_locators_for_pubkey(pubkey);
+            ops.push(PersistOp::DeleteSessionLocatorsForPubkey(
+                pubkey.to_string(),
+            ));
+
+            if mem.session_signers.remove(pubkey).is_some() {
+                ops.push(PersistOp::DeleteSessionSigner(pubkey.to_string()));
+            }
+
+            mem.remove_all_session_channels_for_pubkey(pubkey);
+            ops.push(PersistOp::DeleteSessionChannelsForPubkey(
+                pubkey.to_string(),
+            ));
+
+            if mem.session_wakeups.remove(pubkey).is_some() {
+                ops.push(PersistOp::DeleteSessionWakeup(pubkey.to_string()));
+            }
+
+            Ok(true)
+        })
     }
 }
 

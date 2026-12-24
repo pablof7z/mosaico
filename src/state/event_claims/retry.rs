@@ -1,13 +1,9 @@
 //! Durable retry pacing for failed event claims.
-//!
-//! Every failure is one attempt. Attempt `n` waits `RETRY_BASE_DELAY_SECS *
-//! 2^(n-1)`, capped at `RETRY_MAX_DELAY_SECS`; the `MAX_RETRY_ATTEMPTS`th
-//! failure, or a failure the caller knows is permanent, is terminal `failed`.
-//! `attempts` and `retry_at` are stored, so pacing survives a daemon restart.
-//! Every transition to `failed` is logged here, whichever path caused it.
 
+use super::memory::EventClaimRow;
+use super::persist::ops::PersistOp;
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const RETRY_BASE_DELAY_SECS: u64 = 30;
 pub(crate) const RETRY_MAX_DELAY_SECS: u64 = 60 * 60;
@@ -15,16 +11,25 @@ pub(crate) const MAX_RETRY_ATTEMPTS: u32 = 10;
 /// Claim-key prefixes whose events the demux retry driver re-dispatches.
 pub(crate) const ORCHESTRATION_CLAIM_PREFIX: &str = "orchestration:";
 pub(crate) const SESSION_DISPATCH_CLAIM_PREFIX: &str = "session-dispatch:";
-/// Orchestration and session-dispatch claims, re-dispatched from the view.
-const EVENT_DRIVEN: &str =
-    "(claim_key LIKE 'orchestration:%' OR claim_key LIKE 'session-dispatch:%')";
-/// Every claim the demux retry timer wakes for, including offline mentions,
-/// which recover from their stored claim payload.
-const TIMER_DRIVEN: &str = "(claim_key LIKE 'orchestration:%' \
-     OR claim_key LIKE 'session-dispatch:%' OR claim_key LIKE 'offline-mention:%')";
-/// When a reclaimable row becomes due: a `pending` retry at `retry_at`, an
-/// abandoned `processing` lease once it expires.
-const DUE_AT: &str = "CASE state WHEN 'pending' THEN retry_at ELSE updated_at + ?1 + 1 END";
+
+fn is_event_driven(claim_key: &str) -> bool {
+    claim_key.starts_with(ORCHESTRATION_CLAIM_PREFIX)
+        || claim_key.starts_with(SESSION_DISPATCH_CLAIM_PREFIX)
+}
+
+fn is_timer_driven(claim_key: &str) -> bool {
+    is_event_driven(claim_key) || claim_key.starts_with(OFFLINE_MENTION_CLAIM_PREFIX)
+}
+
+fn claim_due_at(row: &EventClaimRow) -> u64 {
+    if row.state == "pending" {
+        row.retry_at
+    } else {
+        row.updated_at
+            .saturating_add(PROCESSING_LEASE_SECS)
+            .saturating_add(1)
+    }
+}
 
 /// One reclaimable claim and when it is due.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,20 +63,22 @@ impl Store {
         claim_key: &str,
         now: u64,
     ) -> Result<Option<ClaimRetry>> {
-        let attempts = self
-            .conn
-            .query_row(
-                "SELECT attempts FROM event_claims
-                 WHERE event_id=?1 AND claim_key=?2 AND state='processing'",
-                params![event_id, claim_key],
-                |row| row.get::<_, u32>(0),
-            )
-            .optional()?;
-        let Some(attempts) = attempts else {
-            return Ok(None);
-        };
-        self.charge_attempt(event_id, claim_key, attempts, now, "out of retry attempts")
-            .map(Some)
+        self.write_mem(|mem, ops| {
+            #[cfg(test)]
+            if mem.fault_hide_event_claims || mem.fault_fail_event_claim_writes.contains(event_id) {
+                anyhow::bail!("injected event_claims store error");
+            }
+            let key = (event_id.to_string(), claim_key.to_string());
+            let Some(row) = mem.event_claims.get_mut(&key) else {
+                return Ok(None);
+            };
+            if row.state != "processing" {
+                return Ok(None);
+            }
+            let retry = charge_row_attempt(row, now, "out of retry attempts");
+            ops.push(PersistOp::UpsertEventClaim(row.clone()));
+            Ok(Some(retry))
+        })
     }
 
     /// Terminally fail a claim whose error cannot succeed on retry.
@@ -82,20 +89,21 @@ impl Store {
         now: u64,
         reason: &str,
     ) -> Result<()> {
-        let failed = self.conn.execute(
-            "UPDATE event_claims SET state='failed', updated_at=?3
-             WHERE event_id=?1 AND claim_key=?2 AND state IN ('pending', 'processing')",
-            params![event_id, claim_key, now],
-        )?;
-        if failed > 0 {
-            log_terminal(event_id, claim_key, None, reason);
-        }
-        Ok(())
+        self.write_mem(|mem, ops| {
+            let key = (event_id.to_string(), claim_key.to_string());
+            if let Some(row) = mem.event_claims.get_mut(&key) {
+                if matches!(row.state.as_str(), "pending" | "processing") {
+                    row.state = "failed".to_string();
+                    row.updated_at = now;
+                    ops.push(PersistOp::UpsertEventClaim(row.clone()));
+                    log_terminal(event_id, claim_key, None, reason);
+                }
+            }
+            Ok(())
+        })
     }
 
-    /// Earliest due time among timer-driven claims. Orchestration and
-    /// session-dispatch claims of a `parked` event (absent from the current
-    /// view) are skipped; offline mentions never depend on the view.
+    /// Earliest due time among timer-driven claims.
     pub(crate) fn next_claim_due_excluding(
         &self,
         parked: &BTreeSet<String>,
@@ -104,27 +112,33 @@ impl Store {
     }
 
     /// The earliest-due timer-driven claim, skipping parked events' view-driven
-    /// claims. The retry driver compares it across a pass to detect progress.
+    /// claims.
     pub(crate) fn earliest_due_claim(&self, parked: &BTreeSet<String>) -> Result<Option<DueClaim>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT event_id, claim_key, {EVENT_DRIVEN} AS from_view, {DUE_AT} AS due
-             FROM event_claims
-             WHERE {TIMER_DRIVEN} AND state IN ('pending', 'processing')
-             ORDER BY due, event_id, claim_key"
-        ))?;
-        let mut rows = statement.query(params![PROCESSING_LEASE_SECS])?;
-        while let Some(row) = rows.next()? {
-            let event_id: String = row.get(0)?;
-            let from_view: bool = row.get(2)?;
-            if !(from_view && parked.contains(&event_id)) {
-                return Ok(Some(DueClaim {
-                    event_id,
-                    claim_key: row.get(1)?,
-                    due: row.get(3)?,
-                }));
+        self.read_mem(|mem| {
+            #[cfg(test)]
+            if mem.fault_hide_event_claims {
+                anyhow::bail!("injected event_claims hidden error");
             }
-        }
-        Ok(None)
+            Ok(mem
+                .event_claims
+                .values()
+                .filter(|row| {
+                    is_timer_driven(&row.claim_key)
+                        && matches!(row.state.as_str(), "pending" | "processing")
+                        && !(is_event_driven(&row.claim_key) && parked.contains(&row.event_id))
+                })
+                .map(|row| DueClaim {
+                    event_id: row.event_id.clone(),
+                    claim_key: row.claim_key.clone(),
+                    due: claim_due_at(row),
+                })
+                .min_by(|a, b| {
+                    a.due
+                        .cmp(&b.due)
+                        .then_with(|| a.event_id.cmp(&b.event_id))
+                        .then_with(|| a.claim_key.cmp(&b.claim_key))
+                }))
+        })
     }
 
     /// Orchestration and session-dispatch events with a claim reclaimable at
@@ -134,96 +148,107 @@ impl Store {
         now: u64,
         parked: &BTreeSet<String>,
     ) -> Result<Vec<String>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT event_id FROM event_claims
-             WHERE {EVENT_DRIVEN} AND state IN ('pending', 'processing')
-               AND {DUE_AT} <= ?2
-             GROUP BY event_id
-             ORDER BY MIN({DUE_AT}), event_id"
-        ))?;
-        let rows = statement.query_map(params![PROCESSING_LEASE_SECS, now], |row| {
-            row.get::<_, String>(0)
-        })?;
-        let mut due = Vec::new();
-        for event_id in rows {
-            let event_id = event_id?;
-            if !parked.contains(&event_id) {
-                due.push(event_id);
+        self.read_mem(|mem| {
+            #[cfg(test)]
+            if mem.fault_hide_event_claims {
+                anyhow::bail!("injected event_claims hidden error");
             }
-        }
-        Ok(due)
+            let mut min_due_by_event: BTreeMap<&str, u64> = BTreeMap::new();
+            for row in mem.event_claims.values() {
+                if !is_event_driven(&row.claim_key)
+                    || !matches!(row.state.as_str(), "pending" | "processing")
+                    || parked.contains(&row.event_id)
+                {
+                    continue;
+                }
+                let due = claim_due_at(row);
+                if due <= now {
+                    min_due_by_event
+                        .entry(&row.event_id)
+                        .and_modify(|e| *e = (*e).min(due))
+                        .or_insert(due);
+                }
+            }
+            let mut events: Vec<(&str, u64)> = min_due_by_event.into_iter().collect();
+            events.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+            Ok(events.into_iter().map(|(id, _)| id.to_string()).collect())
+        })
     }
 
     /// The event's orchestration and session-dispatch claim keys, any state
     /// but terminal or completed.
     pub(crate) fn open_driven_claim_keys(&self, event_id: &str) -> Result<Vec<String>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT claim_key FROM event_claims
-             WHERE event_id=?1 AND {EVENT_DRIVEN} AND state IN ('pending', 'processing')"
-        ))?;
-        let rows = statement.query_map([event_id], |row| row.get::<_, String>(0))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    }
-
-    /// Charge one attempt to each due claim (a `pending` retry or an expired
-    /// `processing` lease) of an event the converged view does not hold, so a
-    /// vanished event backs off toward `failed` instead of staying due forever.
-    pub(crate) fn charge_absent_driven_claims(&self, event_id: &str, now: u64) -> Result<()> {
-        let due = {
-            let mut statement = self.conn.prepare(&format!(
-                "SELECT claim_key, attempts FROM event_claims
-                 WHERE event_id=?2 AND {EVENT_DRIVEN}
-                   AND state IN ('pending', 'processing') AND {DUE_AT} <= ?3"
-            ))?;
-            let rows = statement
-                .query_map(params![PROCESSING_LEASE_SECS, event_id, now], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
-                })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for (key, attempts) in due {
-            self.charge_attempt(
-                event_id,
-                &key,
-                attempts,
-                now,
-                "event stayed absent from the view through every retry",
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Count one more failed attempt: `pending` at the next backoff, or
-    /// terminal `failed` once attempts run out.
-    fn charge_attempt(
-        &self,
-        event_id: &str,
-        claim_key: &str,
-        attempts: u32,
-        now: u64,
-        exhausted_reason: &str,
-    ) -> Result<ClaimRetry> {
-        let attempts = attempts.saturating_add(1);
-        let retry = if attempts >= MAX_RETRY_ATTEMPTS {
-            log_terminal(event_id, claim_key, Some(attempts), exhausted_reason);
-            ClaimRetry::Exhausted { attempts }
-        } else {
-            ClaimRetry::Scheduled {
-                attempts,
-                retry_at: now + retry_delay_secs(attempts),
+        self.read_mem(|mem| {
+            #[cfg(test)]
+            if mem.fault_hide_event_claims {
+                anyhow::bail!("injected event_claims hidden error");
             }
-        };
-        let (state, retry_at) = match retry {
-            ClaimRetry::Scheduled { retry_at, .. } => ("pending", retry_at),
-            ClaimRetry::Exhausted { .. } => ("failed", 0),
-        };
-        self.conn.execute(
-            "UPDATE event_claims SET state=?3, attempts=?4, retry_at=?5, updated_at=?6
-             WHERE event_id=?1 AND claim_key=?2",
-            params![event_id, claim_key, state, attempts, retry_at, now],
-        )?;
-        Ok(retry)
+            Ok(mem
+                .event_claims
+                .values()
+                .filter(|row| {
+                    row.event_id == event_id
+                        && is_event_driven(&row.claim_key)
+                        && matches!(row.state.as_str(), "pending" | "processing")
+                })
+                .map(|row| row.claim_key.clone())
+                .collect())
+        })
     }
+
+    /// Charge one attempt to each due claim of an event the converged view
+    /// does not hold.
+    pub(crate) fn charge_absent_driven_claims(&self, event_id: &str, now: u64) -> Result<()> {
+        self.write_mem(|mem, ops| {
+            #[cfg(test)]
+            if mem.fault_hide_event_claims || mem.fault_fail_event_claim_writes.contains(event_id) {
+                anyhow::bail!("injected event_claims store error");
+            }
+            for row in mem.event_claims.values_mut() {
+                if row.event_id != event_id
+                    || !is_event_driven(&row.claim_key)
+                    || !matches!(row.state.as_str(), "pending" | "processing")
+                    || claim_due_at(row) > now
+                {
+                    continue;
+                }
+                charge_row_attempt(
+                    row,
+                    now,
+                    "event stayed absent from the view through every retry",
+                );
+                ops.push(PersistOp::UpsertEventClaim(row.clone()));
+            }
+            Ok(())
+        })
+    }
+}
+
+fn charge_row_attempt(row: &mut EventClaimRow, now: u64, exhausted_reason: &str) -> ClaimRetry {
+    let attempts = (row.attempts as u32).saturating_add(1);
+    let retry = if attempts >= MAX_RETRY_ATTEMPTS {
+        log_terminal(
+            &row.event_id,
+            &row.claim_key,
+            Some(attempts),
+            exhausted_reason,
+        );
+        ClaimRetry::Exhausted { attempts }
+    } else {
+        ClaimRetry::Scheduled {
+            attempts,
+            retry_at: now + retry_delay_secs(attempts),
+        }
+    };
+    let (state, retry_at) = match retry {
+        ClaimRetry::Scheduled { retry_at, .. } => ("pending", retry_at),
+        ClaimRetry::Exhausted { .. } => ("failed", 0),
+    };
+    row.state = state.to_string();
+    row.attempts = u64::from(attempts);
+    row.retry_at = retry_at;
+    row.updated_at = now;
+    retry
 }
 
 pub(super) fn log_terminal(event_id: &str, claim_key: &str, attempts: Option<u32>, reason: &str) {

@@ -67,6 +67,7 @@ fn pty_spawn_uses_requested_public_name_and_rejects_conflict() {
     );
 
     let native_id = unique_session("named-native");
+    stop_daemon_for_restart(&home);
     Store::open(&home.store_path())
         .unwrap()
         .set_native_resume_locator(
@@ -76,6 +77,9 @@ fn pty_spawn_uses_requested_public_name_and_rejects_conflict() {
             mosaico::util::now_secs(),
         )
         .unwrap();
+    rt().block_on(async {
+        let _ = Client::connect_or_spawn().await.expect("restart daemon");
+    });
     mosaico::pty::kill(&pty_id).unwrap();
     assert!(
         wait_until(std::time::Duration::from_secs(10), || {

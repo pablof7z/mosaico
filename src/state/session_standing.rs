@@ -1,3 +1,4 @@
+use super::persist::ops::PersistOp;
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,7 +15,7 @@ impl StandingState {
         }
     }
 
-    fn parse(value: &str) -> Result<Self> {
+    pub(super) fn parse(value: &str) -> Result<Self> {
         match value {
             "member" => Ok(Self::Member),
             "absent" => Ok(Self::Absent),
@@ -33,49 +34,30 @@ pub struct SessionStanding {
     pub updated_at: u64,
 }
 
-const COLS: &str = "pubkey, channel_h, state, standing_epoch, session_lifecycle_epoch, updated_at";
-
-fn row_to_standing(row: &rusqlite::Row) -> rusqlite::Result<SessionStanding> {
-    let raw: String = row.get(2)?;
-    let state = StandingState::parse(&raw).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(
-            2,
-            rusqlite::types::Type::Text,
-            Box::new(std::io::Error::other(error.to_string())),
-        )
-    })?;
-    Ok(SessionStanding {
-        pubkey: row.get(0)?,
-        channel_h: row.get(1)?,
-        state,
-        standing_epoch: row.get(3)?,
-        session_lifecycle_epoch: row.get(4)?,
-        updated_at: row.get(5)?,
-    })
-}
-
 impl Store {
     pub fn get_session_standing(
         &self,
         pubkey: &str,
         channel_h: &str,
     ) -> Result<Option<SessionStanding>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!("SELECT {COLS} FROM session_standing WHERE pubkey=?1 AND channel_h=?2"),
-                params![pubkey, channel_h],
-                row_to_standing,
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            mem.session_standing
+                .get(&(pubkey.to_string(), channel_h.to_string()))
+                .cloned()
+        }))
     }
 
     pub fn list_session_standing(&self, pubkey: &str) -> Result<Vec<SessionStanding>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT {COLS} FROM session_standing WHERE pubkey=?1 ORDER BY channel_h"
-        ))?;
-        let rows = statement.query_map([pubkey], row_to_standing)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<SessionStanding> = mem
+                .session_standing
+                .values()
+                .filter(|s| s.pubkey == pubkey)
+                .cloned()
+                .collect();
+            rows.sort_by(|a, b| a.channel_h.cmp(&b.channel_h));
+            rows
+        }))
     }
 
     /// Apply confirmed relay admission only while the same lifecycle still
@@ -87,52 +69,68 @@ impl Store {
         expected_lifecycle_epoch: u64,
         now: u64,
     ) -> Result<Option<u64>> {
-        let changed = self.conn.execute(
-            "INSERT INTO session_standing
-                 (pubkey, channel_h, state, standing_epoch,
-                  session_lifecycle_epoch, updated_at)
-             SELECT ?1, ?2, 'member', 1, lifecycle_epoch, ?4
-             FROM sessions
-             WHERE pubkey=?1 AND runtime_state='running' AND lifecycle_epoch=?3
-               AND recovery_state<>'revoked'
-             ON CONFLICT(pubkey, channel_h) DO UPDATE SET
-                 state='member',
-                 standing_epoch=session_standing.standing_epoch + 1,
-                 session_lifecycle_epoch=excluded.session_lifecycle_epoch,
-                 updated_at=excluded.updated_at
-             WHERE EXISTS (
-                 SELECT 1 FROM sessions
-                 WHERE pubkey=?1 AND runtime_state='running' AND lifecycle_epoch=?3
-                   AND recovery_state<>'revoked'
-             )",
-            params![pubkey, channel_h, expected_lifecycle_epoch, now],
-        )?;
-        if changed == 0 {
-            return Ok(None);
-        }
-        Ok(Some(self.conn.query_row(
-            "SELECT standing_epoch FROM session_standing WHERE pubkey=?1 AND channel_h=?2",
-            params![pubkey, channel_h],
-            |row| row.get(0),
-        )?))
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get(pubkey) else {
+                return Ok(None);
+            };
+            if session.runtime_state != RuntimeState::Running
+                || session.lifecycle_epoch != expected_lifecycle_epoch
+                || session.recovery_state == RecoveryState::Revoked
+            {
+                return Ok(None);
+            }
+            let key = (pubkey.to_string(), channel_h.to_string());
+            let next_epoch = match mem.session_standing.get_mut(&key) {
+                Some(existing) => {
+                    existing.state = StandingState::Member;
+                    existing.standing_epoch = existing.standing_epoch.saturating_add(1);
+                    existing.session_lifecycle_epoch = expected_lifecycle_epoch;
+                    existing.updated_at = now;
+                    let epoch = existing.standing_epoch;
+                    ops.push(PersistOp::UpsertSessionStanding(existing.clone()));
+                    epoch
+                }
+                None => {
+                    let row = SessionStanding {
+                        pubkey: pubkey.to_string(),
+                        channel_h: channel_h.to_string(),
+                        state: StandingState::Member,
+                        standing_epoch: 1,
+                        session_lifecycle_epoch: expected_lifecycle_epoch,
+                        updated_at: now,
+                    };
+                    mem.session_standing.insert(key, row.clone());
+                    ops.push(PersistOp::UpsertSessionStanding(row));
+                    1
+                }
+            };
+            Ok(Some(next_epoch))
+        })
     }
 
     /// Relay membership that has no matching session route is compensation
     /// work from a failed or stale admission commit.
     pub fn list_cleanup_due_member_standing(&self) -> Result<Vec<SessionStanding>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT {COLS}
-               FROM session_standing standing
-              WHERE standing.state='member'
-                AND NOT EXISTS (
-                    SELECT 1 FROM session_channels route
-                     WHERE route.pubkey=standing.pubkey
-                       AND route.channel_h=standing.channel_h
-                )
-              ORDER BY standing.updated_at, standing.pubkey, standing.channel_h"
-        ))?;
-        let rows = statement.query_map([], row_to_standing)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<SessionStanding> = mem
+                .session_standing
+                .values()
+                .filter(|standing| {
+                    standing.state == StandingState::Member
+                        && !mem
+                            .session_channels
+                            .contains_key(&(standing.pubkey.clone(), standing.channel_h.clone()))
+                })
+                .cloned()
+                .collect();
+            rows.sort_by(|a, b| {
+                a.updated_at
+                    .cmp(&b.updated_at)
+                    .then_with(|| a.pubkey.cmp(&b.pubkey))
+                    .then_with(|| a.channel_h.cmp(&b.channel_h))
+            });
+            rows
+        }))
     }
 
     pub fn mark_member_standing_absent_if_epoch(
@@ -143,19 +141,23 @@ impl Store {
         session_lifecycle_epoch: u64,
         now: u64,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE session_standing
-             SET state='absent', standing_epoch=standing_epoch+1, updated_at=?5
-             WHERE pubkey=?1 AND channel_h=?2 AND state='member'
-               AND standing_epoch=?3 AND session_lifecycle_epoch=?4",
-            params![
-                pubkey,
-                channel_h,
-                standing_epoch,
-                session_lifecycle_epoch,
-                now
-            ],
-        )? == 1)
+        self.write_mem(|mem, ops| {
+            let key = (pubkey.to_string(), channel_h.to_string());
+            let Some(existing) = mem.session_standing.get_mut(&key) else {
+                return Ok(false);
+            };
+            if existing.state != StandingState::Member
+                || existing.standing_epoch != standing_epoch
+                || existing.session_lifecycle_epoch != session_lifecycle_epoch
+            {
+                return Ok(false);
+            }
+            existing.state = StandingState::Absent;
+            existing.standing_epoch = existing.standing_epoch.saturating_add(1);
+            existing.updated_at = now;
+            ops.push(PersistOp::UpsertSessionStanding(existing.clone()));
+            Ok(true)
+        })
     }
 }
 

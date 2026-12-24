@@ -29,11 +29,20 @@ fn route_affinity_survives_standing_removal() {
     let store = Store::open_memory().unwrap();
     store.grant_session_route("pk", "room", 1).unwrap();
     store
-        .conn
-        .execute(
-            "INSERT INTO session_standing VALUES ('pk','room','member',1,2,2)",
-            [],
-        )
+        .write_mem(|mem, ops| {
+            let row = SessionStanding {
+                pubkey: "pk".into(),
+                channel_h: "room".into(),
+                state: StandingState::Member,
+                standing_epoch: 1,
+                session_lifecycle_epoch: 2,
+                updated_at: 2,
+            };
+            mem.session_standing
+                .insert(("pk".into(), "room".into()), row.clone());
+            ops.push(PersistOp::UpsertSessionStanding(row));
+            Ok(())
+        })
         .unwrap();
     store
         .mark_member_standing_absent_if_epoch("pk", "room", 1, 2, 10)
@@ -125,13 +134,11 @@ fn compensation_fallback_persists_due_after_primary_write_error() {
     let store = Store::open_memory().unwrap();
     let (generation, session) = running(&store);
     store
-        .conn
-        .execute_batch(
-            "CREATE TRIGGER reject_join_route BEFORE INSERT ON session_channels
-             WHEN NEW.channel_h='joined'
-             BEGIN SELECT RAISE(FAIL, 'forced route failure'); END;",
-        )
-        .unwrap();
+        .inner
+        .state
+        .write()
+        .unwrap()
+        .fault_fail_join_route_channel = Some("joined".to_string());
     assert!(store
         .commit_confirmed_session_admission("pk", "joined", generation, session.lifecycle_epoch, 2,)
         .is_err());
@@ -267,16 +274,13 @@ fn persisted_join_fence_survives_restart_and_nip29_view_rebuild() {
 }
 
 fn route_fence(store: &Store, pubkey: &str, channel_h: &str) -> (u64, u64) {
-    store
-        .conn
-        .query_row(
-            "SELECT joined_at, joined_event_seq
-               FROM session_channels
-              WHERE pubkey=?1 AND channel_h=?2",
-            params![pubkey, channel_h],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap()
+    store.read_mem(|mem| {
+        let row = mem
+            .session_channels
+            .get(&(pubkey.to_string(), channel_h.to_string()))
+            .unwrap();
+        (row.joined_at, row.joined_event_seq as u64)
+    })
 }
 
 fn insert_chat(store: &Store, id: &str, channel_h: &str, created_at: u64) -> RelayEvent {

@@ -155,9 +155,7 @@ mod tests {
         let provider = Nip29Provider::new(
             Arc::clone(&runtime),
             Arc::clone(&view),
-            Arc::new(crate::state::StoreLock::new(
-                crate::state::Store::open_memory().unwrap(),
-            )),
+            crate::state::Store::open_memory().unwrap(),
             admin.public_key(),
             None,
             Vec::new(),
@@ -192,9 +190,7 @@ mod tests {
         let provider = Nip29Provider::new(
             Arc::clone(&runtime),
             Arc::clone(&view),
-            Arc::new(crate::state::StoreLock::new(
-                crate::state::Store::open_memory().unwrap(),
-            )),
+            crate::state::Store::open_memory().unwrap(),
             admin.public_key(),
             None,
             Vec::new(),

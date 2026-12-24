@@ -1,4 +1,5 @@
 use super::*;
+use crate::state::{RegisterSession, StopReason};
 
 fn reg(pubkey: &str, channel: &str, now: u64) -> RegisterSession {
     RegisterSession {
@@ -10,37 +11,6 @@ fn reg(pubkey: &str, channel: &str, now: u64) -> RegisterSession {
         child_pid: None,
         now,
     }
-}
-
-#[test]
-fn table_samples_prefer_alive_sessions_and_locators() {
-    let store = Store::open_memory().unwrap();
-    store
-        .reserve_hook_session_for_test(&reg("alive", "room", 100))
-        .unwrap();
-    store
-        .reserve_hook_session_for_test(&reg("dead", "room", 200))
-        .unwrap();
-    store
-        .mark_runtime_stopped("dead", StopReason::Unknown, 201)
-        .unwrap();
-    store
-        .put_session_locator("codex", LOCATOR_PTY, "alive-endpoint", "alive", 100)
-        .unwrap();
-    store
-        .put_session_locator("codex", LOCATOR_PTY, "dead-endpoint", "dead", 200)
-        .unwrap();
-
-    let sessions = store
-        .application_table_sample_rows("sessions", &["pubkey"], 2)
-        .unwrap()
-        .unwrap();
-    let locators = store
-        .application_table_sample_rows("session_locators", &["locator_value"], 2)
-        .unwrap()
-        .unwrap();
-    assert_eq!(sessions[0]["pubkey"], "alive");
-    assert_eq!(locators[0]["locator_value"], "alive-endpoint");
 }
 
 #[test]
@@ -85,5 +55,92 @@ fn registered_work_root_cannot_change_on_relaunch() {
     assert_eq!(
         store.get_session("pk").unwrap().unwrap().work_root,
         "workspace"
+    );
+}
+
+#[test]
+fn touch_session_stays_in_ram_until_flushed_and_survives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .reserve_hook_session_for_test(&reg("pk-touch", "room", 100))
+            .unwrap();
+        store.flush().unwrap();
+
+        // Touch updates RAM immediately without enqueueing a SQLite write.
+        store.touch_session("pk-touch", 250).unwrap();
+        assert_eq!(
+            store.get_session("pk-touch").unwrap().unwrap().last_seen,
+            250
+        );
+
+        // Before flush, SQLite still holds the previous last_seen (100).
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let disk_before: u64 = conn
+            .query_row(
+                "SELECT last_seen FROM sessions WHERE pubkey='pk-touch'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(disk_before, 100);
+
+        // Flushing dirty last_seen persists 250 in one batched transaction.
+        store.flush().unwrap();
+        let disk_after: u64 = conn
+            .query_row(
+                "SELECT last_seen FROM sessions WHERE pubkey='pk-touch'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(disk_after, 250);
+        assert_eq!(store.integrity_check().unwrap(), "ok");
+    }
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(
+        reopened.get_session("pk-touch").unwrap().unwrap().last_seen,
+        250
+    );
+}
+
+#[test]
+fn reserve_derived_identity_does_not_leak_signer_on_duplicate_custom_name() {
+    let store = Store::open_memory().unwrap();
+    store
+        .allocate_custom_handle("pk-existing", "codex", "taken", 10)
+        .unwrap();
+    let err = store
+        .reserve_derived_identity("codex", Some("taken"), None, 20, |_salt| {
+            Ok(((), "pk-new".to_string()))
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("already in use"));
+    assert!(
+        store.session_signer_salt("pk-new").unwrap().is_none(),
+        "rejected custom handle must not leave an orphaned signer salt in RAM"
+    );
+}
+
+#[test]
+fn autoincrement_high_water_survives_prune_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let first_seq;
+    {
+        let store = Store::open(&path).unwrap();
+        first_seq = store.record_event_arrival("ev-1").unwrap();
+        let second_seq = store.record_event_arrival("ev-2").unwrap();
+        assert!(second_seq > first_seq);
+        store.flush().unwrap();
+    }
+    let reopened = Store::open(&path).unwrap();
+    let third_seq = reopened.record_event_arrival("ev-3").unwrap();
+    assert!(
+        third_seq > first_seq + 1,
+        "reopened store must continue monotonic arrival sequence; got {third_seq}"
     );
 }

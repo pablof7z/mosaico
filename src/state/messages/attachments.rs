@@ -1,3 +1,4 @@
+use super::persist::ops::PersistOp;
 use super::*;
 use std::path::Path;
 
@@ -8,21 +9,25 @@ impl Store {
         let directory = directory
             .to_str()
             .context("attachment directory path is not valid UTF-8")?;
-        let changed = self.conn.execute(
-            "INSERT INTO message_attachments (event_id, directory)
-             VALUES (?1, ?2)
-             ON CONFLICT(event_id) DO NOTHING",
-            params![event_id, directory],
-        )?;
-        Ok(changed > 0)
+        anyhow::ensure!(
+            !directory.is_empty(),
+            "attachment directory cannot be empty"
+        );
+        self.write_mem(|mem, ops| {
+            if mem.message_attachments.contains_key(event_id) {
+                return Ok(false);
+            }
+            mem.message_attachments
+                .insert(event_id.to_string(), directory.to_string());
+            ops.push(PersistOp::InsertMessageAttachment {
+                event_id: event_id.to_string(),
+                directory: directory.to_string(),
+            });
+            Ok(true)
+        })
     }
 
     pub(crate) fn message_attachment_dir(&self, event_id: &str) -> Result<String> {
-        Ok(self
-            .conn
-            .prepare_cached("SELECT directory FROM message_attachments WHERE event_id=?1")?
-            .query_row([event_id], |row| row.get(0))
-            .optional()?
-            .unwrap_or_default())
+        Ok(self.read_mem(|mem| mem.attachment_dir_for(event_id)))
     }
 }

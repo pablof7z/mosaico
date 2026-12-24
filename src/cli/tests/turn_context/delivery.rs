@@ -23,10 +23,8 @@ fn turn_check_chat_shown_once_not_per_tool_call() {
             tags_json: "[]".to_string(),
         }],
     );
-    let m = crate::state::StoreLock::new(store);
-
     let text = assemble_turn_check_context(
-        &m,
+        &store,
         &view.current(),
         &test_session("sess-me"),
         "laptop",
@@ -44,7 +42,7 @@ fn turn_check_chat_shown_once_not_per_tool_call() {
     );
     // Cursor advanced past the row (since=150 > 120): no re-emit.
     let text2 = assemble_turn_check_context(
-        &m,
+        &store,
         &view.current(),
         &test_session("sess-me"),
         "laptop",
@@ -90,10 +88,8 @@ fn turn_check_direct_mentions_surface_from_inbox() {
         )
         .unwrap();
     assert!(newly, "first enqueue is newly parked");
-    let m = crate::state::StoreLock::new(store);
-
     let ctx = assemble_turn_check_context(
-        &m,
+        &store,
         &view.current(),
         &test_session("sess-me"),
         "laptop",
@@ -104,10 +100,12 @@ fn turn_check_direct_mentions_surface_from_inbox() {
     assert!(ctx.contains("please review this now"), "got: {ctx:?}");
 
     // Drained → marked delivered → not handled-as-pending again.
-    let s = m.lock();
     assert!(
-        s.peek_pending_for_pubkey("pk-coder").unwrap().is_empty(),
+        store
+            .peek_pending_for_pubkey("pk-coder")
+            .unwrap()
+            .is_empty(),
         "delivered mention must not remain pending"
     );
-    assert!(s.is_event_handled("mention-1", "pk-coder").unwrap());
+    assert!(store.is_event_handled("mention-1", "pk-coder").unwrap());
 }

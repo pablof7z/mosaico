@@ -2,9 +2,12 @@ use super::super::*;
 use super::reg;
 
 fn count_rows(s: &Store, table: &str) -> i64 {
-    s.conn
-        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap()
+    s.read_mem(|mem| match table {
+        "inbox" => mem.inbox.len() as i64,
+        "native_turn_attempts" => mem.native_turn_attempts.len() as i64,
+        "event_claims" => mem.event_claims.len() as i64,
+        _ => panic!("unexpected table {table}"),
+    })
 }
 
 #[test]
@@ -92,13 +95,12 @@ fn terminally_failed_claims_are_pruned_after_the_retention_window() {
 
     assert_eq!(report.completed_event_claims, 1);
     let remaining = |event_id: &str| {
-        s.conn
-            .query_row(
-                "SELECT COUNT(*) FROM event_claims WHERE event_id=?1",
-                [event_id],
-                |row| row.get::<_, u32>(0),
-            )
-            .unwrap()
+        s.read_mem(|mem| {
+            mem.event_claims
+                .values()
+                .filter(|r| r.event_id == event_id)
+                .count() as u32
+        })
     };
     assert_eq!((remaining("old"), remaining("recent")), (0, 1));
 }

@@ -204,6 +204,7 @@ fn channel_commands_require_channel_when_session_joined_to_multiple_channels() {
         }),
         "both ambiguous destination roots must first be delivered through Nostr runtime"
     );
+    stop_daemon_for_restart(&home);
     let store = Store::open(&home.store_path()).unwrap();
     let pubkey = Keys::generate().public_key().to_hex();
     store
@@ -232,6 +233,7 @@ fn channel_commands_require_channel_when_session_joined_to_multiple_channels() {
     store
         .grant_session_route(&pubkey, "other-chat-channel", 2)
         .unwrap();
+    drop(store);
 
     let write_err = rt().block_on(async {
         let mut client = Client::connect_or_spawn().await.expect("connect");

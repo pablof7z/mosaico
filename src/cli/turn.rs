@@ -101,14 +101,41 @@ pub(super) async fn turn_start(
     })
 }
 
+pub(super) enum TurnCheckOutcome {
+    Ok(HookContextResult),
+    SessionNotFound,
+    DaemonUnavailable(String),
+}
+
 /// Mid-turn check for PostToolUse / `PreInvocation` (`inv > 0`) hooks.
 pub(super) async fn turn_check(
     budget: &super::hooks::HookBudget,
     session: Option<String>,
     emit: EmitFormat,
 ) -> Result<HookContextResult> {
+    match turn_check_with_outcome(budget, session, emit).await {
+        TurnCheckOutcome::Ok(result) => Ok(result),
+        TurnCheckOutcome::SessionNotFound => Ok(HookContextResult {
+            context: None,
+            emitted: false,
+        }),
+        TurnCheckOutcome::DaemonUnavailable(detail) => {
+            eprintln!("[mosaico] post-tool-use hook skipped: {detail}");
+            Ok(HookContextResult {
+                context: None,
+                emitted: false,
+            })
+        }
+    }
+}
+
+pub(super) async fn turn_check_with_outcome(
+    budget: &super::hooks::HookBudget,
+    session: Option<String>,
+    emit: EmitFormat,
+) -> TurnCheckOutcome {
     if crate::daemon::is_inhibited() {
-        return Ok(HookContextResult {
+        return TurnCheckOutcome::Ok(HookContextResult {
             context: None,
             emitted: false,
         });
@@ -119,25 +146,22 @@ pub(super) async fn turn_check(
     }));
     match budget.call("turn_check", params).await {
         Ok(v) => {
+            if v["audit"]["skipped"].as_str() == Some("session-not-found") {
+                return TurnCheckOutcome::SessionNotFound;
+            }
             if let Some(ctx) = v["context"].as_str() {
                 emit_context(ctx, emit);
-                return Ok(HookContextResult {
+                return TurnCheckOutcome::Ok(HookContextResult {
                     context: Some(ctx.to_string()),
                     emitted: true,
                 });
             }
-            Ok(HookContextResult {
+            TurnCheckOutcome::Ok(HookContextResult {
                 context: None,
                 emitted: false,
             })
         }
-        Err(e) => {
-            eprintln!("[mosaico] post-tool-use hook skipped: {e:#}");
-            Ok(HookContextResult {
-                context: None,
-                emitted: false,
-            })
-        }
+        Err(e) => TurnCheckOutcome::DaemonUnavailable(format!("{e:#}")),
     }
 }
 

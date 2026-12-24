@@ -1,15 +1,19 @@
 use nostr::key::Keys;
-use std::sync::Arc;
-use tokio::sync::Notify;
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub(super) struct HostedAgent {
     pub(super) keys: Keys,
 }
 
-pub(super) struct SessionHandle {
-    pub(super) cancel: Arc<Notify>,
+pub(super) struct MonitoredSession {
     pub(super) runtime_generation: u64,
+    pub(super) signing_keys: Keys,
+    pub(super) watch_pid: Option<i32>,
+    pub(super) presence_lease_interval: Duration,
+    pub(super) process_probe_interval: Duration,
+    pub(super) next_lease_at: Instant,
+    pub(super) next_probe_at: Instant,
 }
 
 /// Metadata tracked only to derive ephemeral join/leave tail events from the

@@ -26,12 +26,12 @@ use crate::fabric::nip29::readiness::ChannelReadiness;
 use crate::fabric::nip29::view::Nip29ViewStore;
 use crate::fabric::nip29::wire::Nip29WireCodec;
 use crate::nostr_runtime::NostrRuntime;
-use crate::state::{Store, StoreLock};
+use crate::state::Store;
 
 /// NIP-29 product semantics. Transport remains in [`NostrRuntime`].
 pub struct Nip29Provider {
     wire: Nip29WireCodec,
-    store: Arc<StoreLock>,
+    store: Store,
     runtime: Arc<NostrRuntime>,
     view: Arc<Nip29ViewStore>,
     management_pubkey: PublicKey,
@@ -60,7 +60,7 @@ impl Nip29Provider {
     pub(crate) fn new(
         runtime: Arc<NostrRuntime>,
         view: Arc<Nip29ViewStore>,
-        store: Arc<StoreLock>,
+        store: Store,
         management_pubkey: PublicKey,
         user_nsec: Option<String>,
         whitelisted_pubkeys: Vec<String>,
@@ -294,7 +294,6 @@ impl Nip29Provider {
     }
 
     pub(in crate::fabric_provider) fn with_store<R>(&self, f: impl FnOnce(&Store) -> R) -> R {
-        let store = self.store.lock();
-        f(&store)
+        f(&self.store)
     }
 }

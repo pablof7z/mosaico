@@ -6,6 +6,8 @@
 //! longer projects the channel. Phase two records the confirmed relay
 //! removal; a failed removal restores the original route.
 
+use super::memory::SessionChannelRow;
+use super::persist::ops::PersistOp;
 use super::*;
 
 /// The route a leave removed, kept so a failed relay removal can restore it
@@ -29,39 +31,32 @@ impl Store {
     /// Remove `channel_h` from the session's routes while its relay standing
     /// is still `member`. Returns `None` when the session has no such route.
     pub fn begin_route_leave(&self, pubkey: &str, channel_h: &str) -> Result<Option<LeavingRoute>> {
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let route = transaction
-            .query_row(
-                "SELECT route.joined_at, route.joined_event_seq, session.runtime_generation,
-                        (SELECT standing.standing_epoch FROM session_standing standing
-                          WHERE standing.pubkey=route.pubkey
-                            AND standing.channel_h=route.channel_h
-                            AND standing.state='member')
-                   FROM session_channels route
-                   JOIN sessions session ON session.pubkey=route.pubkey
-                  WHERE route.pubkey=?1 AND route.channel_h=?2",
-                params![pubkey, channel_h],
-                |row| {
-                    Ok(LeavingRoute {
-                        joined_at: row.get(0)?,
-                        joined_event_seq: row.get(1)?,
-                        runtime_generation: row.get(2)?,
-                        standing_epoch: row.get(3)?,
-                    })
-                },
-            )
-            .optional()?;
-        if route.is_some() {
-            transaction.execute(
-                "DELETE FROM session_channels WHERE pubkey=?1 AND channel_h=?2",
-                params![pubkey, channel_h],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(route)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get(pubkey) else {
+                return Ok(None);
+            };
+            let runtime_generation = session.runtime_generation;
+            let key = (pubkey.to_string(), channel_h.to_string());
+            let Some(route) = mem.session_channels.get(&key).cloned() else {
+                return Ok(None);
+            };
+            let standing_epoch = mem
+                .session_standing
+                .get(&key)
+                .filter(|s| s.state == StandingState::Member)
+                .map(|s| s.standing_epoch);
+            mem.remove_session_channel(pubkey, channel_h);
+            ops.push(PersistOp::DeleteSessionChannel {
+                pubkey: pubkey.to_string(),
+                channel_h: channel_h.to_string(),
+            });
+            Ok(Some(LeavingRoute {
+                joined_at: route.joined_at,
+                joined_event_seq: route.joined_event_seq,
+                runtime_generation,
+                standing_epoch,
+            }))
+        })
     }
 
     /// Restore the route a leave removed because the relay removal failed,
@@ -75,26 +70,37 @@ impl Store {
         channel_h: &str,
         route: &LeavingRoute,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
-            "INSERT INTO session_channels (pubkey, channel_h, joined_at, joined_event_seq)
-             SELECT ?1, ?2, ?3, ?4
-              WHERE EXISTS (
-                        SELECT 1 FROM sessions
-                         WHERE pubkey=?1 AND runtime_generation=?5
-                           AND recovery_state<>'revoked')
-                AND NOT EXISTS (
-                        SELECT 1 FROM session_channels WHERE pubkey=?1 AND channel_h=?2)
-                AND (SELECT standing_epoch FROM session_standing
-                      WHERE pubkey=?1 AND channel_h=?2 AND state='member') IS ?6",
-            params![
-                pubkey,
-                channel_h,
-                route.joined_at,
-                route.joined_event_seq,
-                route.runtime_generation,
-                route.standing_epoch
-            ],
-        )? == 1)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get(pubkey) else {
+                return Ok(false);
+            };
+            if session.runtime_generation != route.runtime_generation
+                || session.recovery_state == RecoveryState::Revoked
+            {
+                return Ok(false);
+            }
+            let key = (pubkey.to_string(), channel_h.to_string());
+            if mem.session_channels.contains_key(&key) {
+                return Ok(false);
+            }
+            let current_standing_epoch = mem
+                .session_standing
+                .get(&key)
+                .filter(|s| s.state == StandingState::Member)
+                .map(|s| s.standing_epoch);
+            if current_standing_epoch != route.standing_epoch {
+                return Ok(false);
+            }
+            let restored = SessionChannelRow {
+                pubkey: pubkey.to_string(),
+                channel_h: channel_h.to_string(),
+                joined_at: route.joined_at,
+                joined_event_seq: route.joined_event_seq,
+            };
+            mem.insert_session_channel(restored.clone());
+            ops.push(PersistOp::UpsertSessionChannel(restored));
+            Ok(true)
+        })
     }
 
     /// Record the relay-confirmed removal of a left channel.

@@ -1,25 +1,20 @@
 //! Durable correlation between redacted remote MCP callers and local sessions.
 
+use super::memory::{McpActorAliasRow, SessionChannelRow};
+use super::persist::ops::PersistOp;
 use super::*;
 
 impl Store {
     pub(crate) fn is_mcp_actor_pubkey(&self, pubkey: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM mcp_actor_aliases WHERE pubkey=?1)",
-            [pubkey],
-            |row| row.get(0),
-        )?)
+        Ok(self.read_mem(|mem| mem.mcp_actor_by_pubkey.contains_key(pubkey)))
     }
 
     pub(crate) fn mcp_actor_pubkey(&self, actor_key: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT pubkey FROM mcp_actor_aliases WHERE actor_key=?1",
-                [actor_key],
-                |row| row.get(0),
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            mem.mcp_actor_aliases
+                .get(actor_key)
+                .map(|row| row.pubkey.clone())
+        }))
     }
 
     pub(crate) fn bind_mcp_actor(
@@ -29,24 +24,37 @@ impl Store {
         pubkey: &str,
         now: u64,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO mcp_actor_aliases
-                 (actor_key, actor_kind, pubkey, created_at, last_seen)
-             VALUES (?1, ?2, ?3, ?4, ?4)
-             ON CONFLICT(actor_key) DO UPDATE SET
-                 last_seen=excluded.last_seen",
-            params![actor_key, actor_kind, pubkey, now],
-        )?;
-        let stored: (String, String) = self.conn.query_row(
-            "SELECT actor_kind, pubkey FROM mcp_actor_aliases WHERE actor_key=?1",
-            [actor_key],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
         anyhow::ensure!(
-            stored == (actor_kind.to_string(), pubkey.to_string()),
-            "MCP actor identity changed for {actor_key}"
+            matches!(actor_kind, "openai" | "grok"),
+            "invalid MCP actor kind {actor_kind:?}"
         );
-        Ok(())
+        self.write_mem(|mem, ops| {
+            if let Some(existing) = mem.mcp_actor_aliases.get_mut(actor_key) {
+                anyhow::ensure!(
+                    existing.actor_kind == actor_kind && existing.pubkey == pubkey,
+                    "MCP actor identity changed for {actor_key}"
+                );
+                existing.last_seen = now;
+                ops.push(PersistOp::UpsertMcpActorAlias(existing.clone()));
+                return Ok(());
+            }
+            if let Some(existing_key) = mem.mcp_actor_by_pubkey.get(pubkey) {
+                anyhow::bail!("MCP actor pubkey {pubkey} is already bound to {existing_key}");
+            }
+            let row = McpActorAliasRow {
+                actor_key: actor_key.to_string(),
+                actor_kind: actor_kind.to_string(),
+                pubkey: pubkey.to_string(),
+                created_at: now,
+                last_seen: now,
+            };
+            mem.mcp_actor_by_pubkey
+                .insert(pubkey.to_string(), actor_key.to_string());
+            mem.mcp_actor_aliases
+                .insert(actor_key.to_string(), row.clone());
+            ops.push(PersistOp::UpsertMcpActorAlias(row));
+            Ok(())
+        })
     }
 
     pub(crate) fn reserve_mcp_actor_session(
@@ -57,50 +65,106 @@ impl Store {
         now: u64,
     ) -> Result<()> {
         let idle_deadline = now.saturating_add(HEADLESS_IDLE_TIMEOUT_SECS);
-        self.conn.execute(
-            "INSERT INTO sessions
-                 (pubkey, runtime_generation, agent_slug, work_root,
-                  runtime_state, presentation_state, work_state, recovery_state,
-                  lifecycle_epoch, idle_since, idle_deadline, created_at, last_seen)
-             VALUES (?1, 1, ?2, ?3, 'running', 'headless', 'idle', 'ready',
-                     1, ?4, ?5, ?4, ?4)",
-            params![pubkey, agent_slug, channel, now, idle_deadline],
-        )?;
-        self.grant_session_route(pubkey, channel, now)?;
-        Ok(())
+        self.write_mem(|mem, ops| {
+            anyhow::ensure!(
+                !mem.sessions.contains_key(pubkey),
+                "MCP actor session {pubkey} already exists"
+            );
+            let session = Session {
+                pubkey: pubkey.to_string(),
+                runtime_generation: 1,
+                agent_slug: agent_slug.to_string(),
+                work_root: channel.to_string(),
+                readiness_parent: String::new(),
+                observed_harness: String::new(),
+                claimed_harness: String::new(),
+                admitted_preset: String::new(),
+                admitted_transport: String::new(),
+                endpoint_provenance: String::new(),
+                child_pid: None,
+                runtime_state: RuntimeState::Running,
+                presentation_state: PresentationState::Headless,
+                work_state: WorkState::Idle,
+                recovery_state: RecoveryState::Ready,
+                lifecycle_epoch: 1,
+                attachment_epoch: 0,
+                idle_since: now,
+                idle_deadline,
+                stopped_at: 0,
+                stop_reason: None,
+                sleep_armed: false,
+                turn_count: 0,
+                busy_seconds: 0,
+                created_at: now,
+                last_seen: now,
+                turn_started_at: 0,
+                seen_cursor: 0,
+                title: String::new(),
+                state_changed_at: 0,
+            };
+            mem.sessions.insert(pubkey.to_string(), session.clone());
+            ops.push(PersistOp::UpsertSession(session));
+
+            let key = (pubkey.to_string(), channel.to_string());
+            if !mem.session_channels.contains_key(&key) {
+                let row = SessionChannelRow {
+                    pubkey: pubkey.to_string(),
+                    channel_h: channel.to_string(),
+                    joined_at: now,
+                    joined_event_seq: mem.latest_arrival_sequence(),
+                };
+                mem.insert_session_channel(row.clone());
+                ops.push(PersistOp::UpsertSessionChannel(row));
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn activate_mcp_actor(&self, actor_key: &str, pubkey: &str, now: u64) -> Result<()> {
         let idle_deadline = now.saturating_add(HEADLESS_IDLE_TIMEOUT_SECS);
-        let (state, recovery): (String, String) = self.conn.query_row(
-            "SELECT runtime_state, recovery_state FROM sessions WHERE pubkey=?1",
-            [pubkey],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        anyhow::ensure!(
-            state != "stopping",
-            "MCP actor is currently stopping; retry the call"
-        );
-        anyhow::ensure!(recovery != "revoked", "MCP actor recovery is revoked");
-        self.conn.execute(
-            "UPDATE sessions SET
-                 runtime_generation=runtime_generation+CASE WHEN runtime_state='stopped' THEN 1 ELSE 0 END,
-                 runtime_state='running', presentation_state='headless', work_state='idle',
-                 lifecycle_epoch=lifecycle_epoch+CASE WHEN runtime_state='stopped' THEN 1 ELSE 0 END,
-                 idle_since=?2, idle_deadline=?3, stopped_at=0, stop_reason=NULL,
-                 last_seen=?2, state_changed_at=?2
-             WHERE pubkey=?1",
-            params![pubkey, now, idle_deadline],
-        )?;
-        self.conn.execute(
-            "UPDATE mcp_actor_aliases SET last_seen=?2 WHERE actor_key=?1",
-            params![actor_key, now],
-        )?;
-        self.conn.execute(
-            "UPDATE handle_leases SET live=1, last_active_at=?2 WHERE pubkey=?1",
-            params![pubkey, now],
-        )?;
-        Ok(())
+        self.write_mem(|mem, ops| {
+            let session = mem
+                .sessions
+                .get_mut(pubkey)
+                .ok_or_else(|| anyhow::anyhow!("MCP actor session {pubkey} not found"))?;
+            anyhow::ensure!(
+                session.runtime_state != RuntimeState::Stopping,
+                "MCP actor is currently stopping; retry the call"
+            );
+            anyhow::ensure!(
+                session.recovery_state != RecoveryState::Revoked,
+                "MCP actor recovery is revoked"
+            );
+            if session.runtime_state == RuntimeState::Stopped {
+                session.runtime_generation = session.runtime_generation.saturating_add(1);
+                session.lifecycle_epoch = session.lifecycle_epoch.saturating_add(1);
+            }
+            session.runtime_state = RuntimeState::Running;
+            session.presentation_state = PresentationState::Headless;
+            session.work_state = WorkState::Idle;
+            session.idle_since = now;
+            session.idle_deadline = idle_deadline;
+            session.stopped_at = 0;
+            session.stop_reason = None;
+            session.last_seen = now;
+            session.state_changed_at = now;
+            let updated_session = session.clone();
+            mem.dirty_last_seen.remove(pubkey);
+            ops.push(PersistOp::UpsertSession(updated_session));
+
+            if let Some(alias) = mem.mcp_actor_aliases.get_mut(actor_key) {
+                alias.last_seen = now;
+                ops.push(PersistOp::UpsertMcpActorAlias(alias.clone()));
+            }
+            if let Some(handle) = mem.handle_by_pubkey.get(pubkey).cloned() {
+                if let Some(lease) = mem.handle_leases.get_mut(&handle) {
+                    lease.live = true;
+                    lease.last_active_at = now;
+                    ops.push(PersistOp::UpsertHandleLease(lease.clone()));
+                }
+            }
+            Ok(())
+        })
     }
 }
 

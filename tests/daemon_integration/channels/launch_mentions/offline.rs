@@ -149,10 +149,14 @@ fn operator_kind9_to_zero_turn_session_without_native_resume_relaunches_exact_pu
     let (_, original) = launch_target(&home, agent, &channel, &work_dir);
     start_keeper(&home, &channel, &work_dir);
     end_target(&home, &original.pubkey);
+    stop_daemon_for_restart(&home);
     Store::open(&home.store_path())
         .unwrap()
         .clear_locator_kind(&original.pubkey, "native_resume")
         .unwrap();
+    rt().block_on(async {
+        let _ = Client::connect_or_spawn().await.expect("restart daemon");
+    });
 
     let body = format!("stay with exact session {}", unique_session("body"));
     let event_id = rt().block_on(publish_user_kind9(&channel, &body, &original.pubkey));
@@ -209,6 +213,7 @@ fn operator_kind9_to_used_session_without_native_resume_relaunches_exact_pubkey(
     let (_, original) = launch_target(&home, agent, &channel, &work_dir);
     start_keeper(&home, &channel, &work_dir);
     end_target(&home, &original.pubkey);
+    stop_daemon_for_restart(&home);
     let store = Store::open(&home.store_path()).unwrap();
     store
         .clear_locator_kind(&original.pubkey, "native_resume")
@@ -221,6 +226,9 @@ fn operator_kind9_to_used_session_without_native_resume_relaunches_exact_pubkey(
             [&original.pubkey],
         )
         .unwrap();
+    rt().block_on(async {
+        let _ = Client::connect_or_spawn().await.expect("restart daemon");
+    });
 
     let body = format!("recover used exact session {}", unique_session("body"));
     let event_id = rt().block_on(publish_user_kind9(&channel, &body, &original.pubkey));

@@ -3,9 +3,10 @@
 //! Nostr runtime's delivered group state remains the source of channel truth. These rows
 //! only explain local attempts to make that truth exist or become usable.
 
+use super::persist::ops::PersistOp;
 use super::*;
 
-const MAX_RETAINED_ATTEMPTS: i64 = 500;
+const MAX_RETAINED_ATTEMPTS: usize = 500;
 const RETAIN_FOR_SECS: u64 = 60 * 60;
 
 /// Durable record of a host/provider channel readiness attempt. These are not
@@ -36,55 +37,54 @@ pub struct NewChannelReadinessAttempt {
     pub created_at: u64,
 }
 
-const COLS: &str = "id, channel_h, expect_member, parent_hint, name, source, outcome, reason, \
-                   created_at";
-
-fn row_to_attempt(row: &rusqlite::Row) -> rusqlite::Result<ChannelReadinessAttempt> {
-    Ok(ChannelReadinessAttempt {
-        id: row.get(0)?,
-        channel_h: row.get(1)?,
-        expect_member: row.get(2)?,
-        parent_hint: row.get(3)?,
-        name: row.get(4)?,
-        source: row.get(5)?,
-        outcome: row.get(6)?,
-        reason: row.get(7)?,
-        created_at: row.get(8)?,
-    })
-}
-
 impl Store {
     pub fn record_channel_readiness_attempt(
         &self,
         row: &NewChannelReadinessAttempt,
     ) -> Result<i64> {
-        self.conn.execute(
-            "INSERT INTO channel_readiness_attempts
-                 (channel_h, expect_member, parent_hint, name, source, outcome, reason, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                row.channel_h,
-                row.expect_member,
-                row.parent_hint,
-                row.name,
-                row.source,
-                row.outcome,
-                row.reason,
-                row.created_at,
-            ],
-        )?;
-        let inserted = self.conn.last_insert_rowid();
-        let oldest = row.created_at.saturating_sub(RETAIN_FOR_SECS);
-        self.conn.execute(
-            "DELETE FROM channel_readiness_attempts
-             WHERE created_at < ?1
-                OR id NOT IN (
-                    SELECT id FROM channel_readiness_attempts
-                    ORDER BY created_at DESC, id DESC LIMIT ?2
-                )",
-            params![oldest, MAX_RETAINED_ATTEMPTS],
-        )?;
-        Ok(inserted)
+        self.write_mem(|mem, ops| {
+            let id = mem.next_readiness_attempt_id;
+            mem.next_readiness_attempt_id += 1;
+            let entry = ChannelReadinessAttempt {
+                id,
+                channel_h: row.channel_h.clone(),
+                expect_member: row.expect_member.clone(),
+                parent_hint: row.parent_hint.clone(),
+                name: row.name.clone(),
+                source: row.source.clone(),
+                outcome: row.outcome.clone(),
+                reason: row.reason.clone(),
+                created_at: row.created_at,
+            };
+            mem.channel_readiness_attempts.insert(id, entry.clone());
+            ops.push(PersistOp::InsertChannelReadinessAttempt(entry));
+
+            let oldest = row.created_at.saturating_sub(RETAIN_FOR_SECS);
+            let mut ordered: Vec<(u64, i64)> = mem
+                .channel_readiness_attempts
+                .values()
+                .map(|item| (item.created_at, item.id))
+                .collect();
+            ordered.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+            let keep: std::collections::HashSet<i64> = ordered
+                .into_iter()
+                .take(MAX_RETAINED_ATTEMPTS)
+                .map(|(_, keep_id)| keep_id)
+                .collect();
+            let to_delete: Vec<i64> = mem
+                .channel_readiness_attempts
+                .values()
+                .filter(|item| item.created_at < oldest || !keep.contains(&item.id))
+                .map(|item| item.id)
+                .collect();
+            if !to_delete.is_empty() {
+                for del_id in &to_delete {
+                    mem.channel_readiness_attempts.remove(del_id);
+                }
+                ops.push(PersistOp::DeleteChannelReadinessAttempts(to_delete));
+            }
+            Ok(id)
+        })
     }
 
     pub fn channel_readiness_attempts(
@@ -92,25 +92,25 @@ impl Store {
         channel_h: &str,
         limit: u32,
     ) -> Result<Vec<ChannelReadinessAttempt>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLS} FROM channel_readiness_attempts
-             WHERE channel_h=?1
-             ORDER BY created_at DESC, id DESC
-             LIMIT ?2"
-        ))?;
-        let rows = stmt.query_map(params![channel_h, limit], row_to_attempt)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<ChannelReadinessAttempt> = mem
+                .channel_readiness_attempts
+                .values()
+                .filter(|item| item.channel_h == channel_h)
+                .cloned()
+                .collect();
+            rows.sort_by(|a, b| {
+                b.created_at
+                    .cmp(&a.created_at)
+                    .then_with(|| b.id.cmp(&a.id))
+            });
+            rows.truncate(limit as usize);
+            rows
+        }))
     }
 
     pub fn channel_readiness_attempt(&self, id: i64) -> Result<Option<ChannelReadinessAttempt>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!("SELECT {COLS} FROM channel_readiness_attempts WHERE id=?1"),
-                params![id],
-                row_to_attempt,
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| mem.channel_readiness_attempts.get(&id).cloned()))
     }
 }
 
@@ -142,7 +142,7 @@ mod tests {
         }
 
         let retained = store.channel_readiness_attempts("room", 1_000).unwrap();
-        assert_eq!(retained.len(), MAX_RETAINED_ATTEMPTS as usize);
+        assert_eq!(retained.len(), MAX_RETAINED_ATTEMPTS);
         assert_eq!(retained.first().unwrap().created_at, 10_509);
         assert_eq!(retained.last().unwrap().created_at, 10_010);
         assert!(store.channel_readiness_attempt(1).unwrap().is_none());

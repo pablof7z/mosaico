@@ -1,7 +1,7 @@
 //! Transactional reducer for persisted runtime lifecycle edges and deadlines.
 
+use super::persist::ops::PersistOp;
 use super::*;
-use rusqlite::{Transaction, TransactionBehavior};
 
 pub const HEADLESS_IDLE_TIMEOUT_SECS: u64 = 10 * 60;
 
@@ -30,24 +30,32 @@ impl Store {
             0
         };
         let idle_deadline = idle_since.saturating_add(HEADLESS_IDLE_TIMEOUT_SECS);
-        Ok(self.conn.execute(
-            "UPDATE sessions
-             SET presentation_state=?4, attachment_epoch=?3,
-                 idle_since=CASE WHEN ?4='headless' AND work_state='idle' THEN ?5 ELSE 0 END,
-                 idle_deadline=CASE WHEN ?4='headless' AND work_state='idle' THEN ?6 ELSE 0 END
-             WHERE pubkey=?1 AND runtime_generation=?2 AND runtime_state='running'
-               AND (attachment_epoch<?3 OR (
-                   attachment_epoch=?3 AND presentation_state='unavailable'
-               ))",
-            params![
-                pubkey,
-                generation,
-                attachment_epoch,
-                presentation.as_str(),
-                idle_since,
-                idle_deadline
-            ],
-        )? == 1)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(false);
+            };
+            let epoch_ok = session.attachment_epoch < attachment_epoch
+                || (session.attachment_epoch == attachment_epoch
+                    && session.presentation_state == PresentationState::Unavailable);
+            if session.runtime_generation != generation
+                || session.runtime_state != RuntimeState::Running
+                || !epoch_ok
+            {
+                return Ok(false);
+            }
+            session.presentation_state = presentation;
+            session.attachment_epoch = attachment_epoch;
+            if presentation == PresentationState::Headless && session.work_state == WorkState::Idle
+            {
+                session.idle_since = idle_since;
+                session.idle_deadline = idle_deadline;
+            } else {
+                session.idle_since = 0;
+                session.idle_deadline = 0;
+            }
+            ops.push(PersistOp::UpsertSession(session.clone()));
+            Ok(true)
+        })
     }
 
     /// Persist loss of presentation observability without inventing an
@@ -60,14 +68,23 @@ impl Store {
         attachment_epoch: u64,
         at: u64,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE sessions
-             SET presentation_state='unavailable', idle_since=0, idle_deadline=0,
-                 state_changed_at=?4
-             WHERE pubkey=?1 AND runtime_generation=?2 AND runtime_state='running'
-               AND attachment_epoch=?3",
-            params![pubkey, generation, attachment_epoch, at],
-        )? == 1)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(false);
+            };
+            if session.runtime_generation != generation
+                || session.runtime_state != RuntimeState::Running
+                || session.attachment_epoch != attachment_epoch
+            {
+                return Ok(false);
+            }
+            session.presentation_state = PresentationState::Unavailable;
+            session.idle_since = 0;
+            session.idle_deadline = 0;
+            session.state_changed_at = at;
+            ops.push(PersistOp::UpsertSession(session.clone()));
+            Ok(true)
+        })
     }
 
     pub fn apply_session_turn_started(
@@ -76,66 +93,73 @@ impl Store {
         generation: u64,
         at: u64,
     ) -> Result<bool> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let was_idle: Option<bool> = tx
-            .query_row(
-                "SELECT work_state='idle' FROM sessions
-                 WHERE pubkey=?1 AND runtime_generation=?2 AND runtime_state='running'",
-                params![pubkey, generation],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(was_idle) = was_idle else {
-            tx.rollback()?;
-            return Ok(false);
-        };
-        let changed = tx.execute(
-            "UPDATE sessions
-             SET turn_started_at=CASE WHEN work_state='idle' THEN ?3 ELSE turn_started_at END,
-                 work_state='working',
-                 turn_count=turn_count + CASE WHEN work_state='idle' THEN 1 ELSE 0 END,
-                 state_changed_at=CASE WHEN work_state='idle' THEN ?3 ELSE state_changed_at END,
-                 sleep_armed=CASE WHEN work_state='idle' THEN 0 ELSE sleep_armed END,
-                 idle_since=0, idle_deadline=0
-             WHERE pubkey=?1 AND runtime_generation=?2 AND runtime_state='running'
-            ",
-            params![pubkey, generation, at],
-        )?;
-        if changed == 1 && was_idle {
-            tx.execute("DELETE FROM session_wakeups WHERE pubkey=?1", [pubkey])?;
-        }
-        tx.commit()?;
-        Ok(changed == 1)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(false);
+            };
+            if session.runtime_generation != generation
+                || session.runtime_state != RuntimeState::Running
+            {
+                return Ok(false);
+            }
+            let was_idle = session.work_state == WorkState::Idle;
+            if was_idle {
+                session.turn_started_at = at;
+                session.turn_count = session.turn_count.saturating_add(1);
+                session.state_changed_at = at;
+                session.sleep_armed = false;
+            }
+            session.work_state = WorkState::Working;
+            session.idle_since = 0;
+            session.idle_deadline = 0;
+            ops.push(PersistOp::UpsertSession(session.clone()));
+            if was_idle && mem.session_wakeups.remove(pubkey).is_some() {
+                ops.push(PersistOp::DeleteSessionWakeup(pubkey.to_string()));
+            }
+            Ok(true)
+        })
     }
 
     pub fn apply_session_turn_ended(&self, pubkey: &str, generation: u64, at: u64) -> Result<bool> {
-        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let changed = transaction.execute(
-            "UPDATE sessions
-             SET busy_seconds=busy_seconds + CASE
-                     WHEN turn_started_at>0 THEN MAX(0, ?3-turn_started_at) ELSE 0 END,
-                 work_state='idle', turn_started_at=0,
-                 state_changed_at=?3,
-                 idle_since=CASE WHEN presentation_state='headless' THEN ?3 ELSE 0 END,
-                 idle_deadline=CASE WHEN presentation_state='headless' THEN ?4 ELSE 0 END
-             WHERE pubkey=?1 AND runtime_generation=?2 AND runtime_state='running'
-               AND work_state='working'",
-            params![
-                pubkey,
-                generation,
-                at,
-                at.saturating_add(HEADLESS_IDLE_TIMEOUT_SECS)
-            ],
-        )?;
-        if changed == 1 {
-            transaction.execute(
-                "UPDATE inbox SET state='echo_consumed'
-                 WHERE target_pubkey=?1 AND state='injected'",
-                [pubkey],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(changed == 1)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(false);
+            };
+            if session.runtime_generation != generation
+                || session.runtime_state != RuntimeState::Running
+                || session.work_state != WorkState::Working
+            {
+                return Ok(false);
+            }
+            if session.turn_started_at > 0 {
+                session.busy_seconds = session
+                    .busy_seconds
+                    .saturating_add(at.saturating_sub(session.turn_started_at));
+            }
+            session.work_state = WorkState::Idle;
+            session.turn_started_at = 0;
+            session.state_changed_at = at;
+            if session.presentation_state == PresentationState::Headless {
+                session.idle_since = at;
+                session.idle_deadline = at.saturating_add(HEADLESS_IDLE_TIMEOUT_SECS);
+            } else {
+                session.idle_since = 0;
+                session.idle_deadline = 0;
+            }
+            ops.push(PersistOp::UpsertSession(session.clone()));
+
+            if let Some(event_ids) = mem.inbox_by_target.get(pubkey).cloned() {
+                for event_id in event_ids {
+                    if let Some(entry) = mem.inbox.get_mut(&(event_id, pubkey.to_string())) {
+                        if entry.state == "injected" {
+                            entry.state = "echo_consumed".to_string();
+                            ops.push(PersistOp::UpsertInbox(entry.clone()));
+                        }
+                    }
+                }
+            }
+            Ok(true)
+        })
     }
 
     pub fn cancel_session_idle_deadline_for_delivery(
@@ -143,27 +167,44 @@ impl Store {
         pubkey: &str,
         generation: u64,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE sessions SET idle_since=0, idle_deadline=0
-             WHERE pubkey=?1 AND runtime_generation=?2 AND runtime_state='running'",
-            params![pubkey, generation],
-        )? == 1)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(false);
+            };
+            if session.runtime_generation != generation
+                || session.runtime_state != RuntimeState::Running
+            {
+                return Ok(false);
+            }
+            session.idle_since = 0;
+            session.idle_deadline = 0;
+            ops.push(PersistOp::UpsertSession(session.clone()));
+            Ok(true)
+        })
     }
 
     pub fn list_due_idle_evictions(&self, now: u64) -> Result<Vec<Session>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT {} FROM sessions session
-             WHERE runtime_state='running' AND presentation_state='headless'
-               AND work_state='idle' AND idle_deadline>0 AND idle_deadline<=?1
-               AND NOT EXISTS (
-                   SELECT 1 FROM inbox item WHERE item.target_pubkey=session.pubkey
-                     AND item.state IN ('pending', 'submitted', 'injected')
-               )
-             ORDER BY idle_deadline, pubkey",
-            super::sessions::COLS
-        ))?;
-        let rows = statement.query_map([now], super::sessions::row_to_session)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<Session> = mem
+                .sessions
+                .values()
+                .filter(|s| {
+                    s.runtime_state == RuntimeState::Running
+                        && s.presentation_state == PresentationState::Headless
+                        && s.work_state == WorkState::Idle
+                        && s.idle_deadline > 0
+                        && s.idle_deadline <= now
+                        && !mem.has_active_inbox_for(&s.pubkey)
+                })
+                .cloned()
+                .collect();
+            rows.sort_by(|a, b| {
+                a.idle_deadline
+                    .cmp(&b.idle_deadline)
+                    .then_with(|| a.pubkey.cmp(&b.pubkey))
+            });
+            rows
+        }))
     }
 
     pub fn reserve_due_idle_eviction(
@@ -174,25 +215,35 @@ impl Store {
         attachment_epoch: u64,
         now: u64,
     ) -> Result<Option<Session>> {
-        let changed = self.conn.execute(
-            "UPDATE sessions
-             SET runtime_state='stopping', lifecycle_epoch=lifecycle_epoch+1,
-                 idle_since=0, idle_deadline=0, stopped_at=?5,
-                 stop_reason='idle_evicted', state_changed_at=?5
-             WHERE pubkey=?1 AND runtime_generation=?2 AND lifecycle_epoch=?3
-               AND attachment_epoch=?4 AND runtime_state='running'
-               AND presentation_state='headless' AND work_state='idle'
-               AND idle_deadline>0 AND idle_deadline<=?5
-               AND NOT EXISTS (
-                   SELECT 1 FROM inbox item WHERE item.target_pubkey=sessions.pubkey
-                     AND item.state IN ('pending', 'submitted', 'injected')
-               )",
-            params![pubkey, generation, lifecycle_epoch, attachment_epoch, now],
-        )?;
-        if changed == 0 {
-            return Ok(None);
-        }
-        self.get_session(pubkey)
+        self.write_mem(|mem, ops| {
+            if mem.has_active_inbox_for(pubkey) {
+                return Ok(None);
+            }
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(None);
+            };
+            if session.runtime_generation != generation
+                || session.lifecycle_epoch != lifecycle_epoch
+                || session.attachment_epoch != attachment_epoch
+                || session.runtime_state != RuntimeState::Running
+                || session.presentation_state != PresentationState::Headless
+                || session.work_state != WorkState::Idle
+                || session.idle_deadline == 0
+                || session.idle_deadline > now
+            {
+                return Ok(None);
+            }
+            session.runtime_state = RuntimeState::Stopping;
+            session.lifecycle_epoch = session.lifecycle_epoch.saturating_add(1);
+            session.idle_since = 0;
+            session.idle_deadline = 0;
+            session.stopped_at = now;
+            session.stop_reason = Some(StopReason::IdleEvicted);
+            session.state_changed_at = now;
+            let updated = session.clone();
+            ops.push(PersistOp::UpsertSession(updated.clone()));
+            Ok(Some(updated))
+        })
     }
 
     pub fn cancel_idle_eviction_on_presentation_change(
@@ -204,27 +255,37 @@ impl Store {
         presentation: PresentationState,
         at: u64,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE sessions
-             SET runtime_state='running', presentation_state=?5, stop_reason=NULL,
-                 attachment_epoch=?4, lifecycle_epoch=lifecycle_epoch+1,
-                 stopped_at=0, state_changed_at=?6,
-                 idle_since=CASE WHEN ?5='headless' THEN ?6 ELSE 0 END,
-                 idle_deadline=CASE WHEN ?5='headless' THEN ?7 ELSE 0 END
-             WHERE pubkey=?1 AND runtime_generation=?2 AND runtime_state='stopping'
-               AND lifecycle_epoch=?3 AND (
-                   attachment_epoch<?4 OR (?5='unavailable' AND attachment_epoch=?4)
-               )",
-            params![
-                pubkey,
-                generation,
-                stopping_lifecycle_epoch,
-                attachment_epoch,
-                presentation.as_str(),
-                at,
-                at.saturating_add(HEADLESS_IDLE_TIMEOUT_SECS)
-            ],
-        )? == 1)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(false);
+            };
+            let epoch_ok = session.attachment_epoch < attachment_epoch
+                || (presentation == PresentationState::Unavailable
+                    && session.attachment_epoch == attachment_epoch);
+            if session.runtime_generation != generation
+                || session.runtime_state != RuntimeState::Stopping
+                || session.lifecycle_epoch != stopping_lifecycle_epoch
+                || !epoch_ok
+            {
+                return Ok(false);
+            }
+            session.runtime_state = RuntimeState::Running;
+            session.presentation_state = presentation;
+            session.stop_reason = None;
+            session.attachment_epoch = attachment_epoch;
+            session.lifecycle_epoch = session.lifecycle_epoch.saturating_add(1);
+            session.stopped_at = 0;
+            session.state_changed_at = at;
+            if presentation == PresentationState::Headless {
+                session.idle_since = at;
+                session.idle_deadline = at.saturating_add(HEADLESS_IDLE_TIMEOUT_SECS);
+            } else {
+                session.idle_since = 0;
+                session.idle_deadline = 0;
+            }
+            ops.push(PersistOp::UpsertSession(session.clone()));
+            Ok(true)
+        })
     }
 
     pub fn finalize_runtime_stopped_if_epoch(
@@ -235,36 +296,47 @@ impl Store {
         reason: StopReason,
         stopped_at: u64,
     ) -> Result<Option<Session>> {
-        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let changed = transaction.execute(
-            "UPDATE sessions
-             SET runtime_state='stopped', presentation_state='unavailable', work_state='idle',
-                 lifecycle_epoch=lifecycle_epoch+1, stopped_at=?5, stop_reason=?4,
-                 busy_seconds=busy_seconds + CASE
-                     WHEN work_state='working' AND turn_started_at>0
-                     THEN MAX(0, ?5-turn_started_at) ELSE 0 END,
-                 idle_since=0, idle_deadline=0, sleep_armed=0, turn_started_at=0, state_changed_at=?5
-             WHERE pubkey=?1 AND runtime_generation=?2 AND runtime_state='stopping'
-               AND lifecycle_epoch=?3",
-            params![
-                pubkey,
-                generation,
-                stopping_lifecycle_epoch,
-                reason.as_str(),
-                stopped_at
-            ],
-        )?;
-        if changed == 0 {
-            transaction.rollback()?;
-            return Ok(None);
-        }
-        transaction.execute(
-            "UPDATE handle_leases SET live=0,
-                 last_active_at=MAX(last_active_at, ?2) WHERE pubkey=?1",
-            params![pubkey, stopped_at],
-        )?;
-        transaction.commit()?;
-        self.get_session(pubkey)
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(None);
+            };
+            if session.runtime_generation != generation
+                || session.runtime_state != RuntimeState::Stopping
+                || session.lifecycle_epoch != stopping_lifecycle_epoch
+            {
+                return Ok(None);
+            }
+            if session.work_state == WorkState::Working && session.turn_started_at > 0 {
+                session.busy_seconds = session
+                    .busy_seconds
+                    .saturating_add(stopped_at.saturating_sub(session.turn_started_at));
+            }
+            session.runtime_state = RuntimeState::Stopped;
+            session.presentation_state = PresentationState::Unavailable;
+            session.work_state = WorkState::Idle;
+            session.lifecycle_epoch = session.lifecycle_epoch.saturating_add(1);
+            session.stopped_at = stopped_at;
+            session.stop_reason = Some(reason);
+            session.idle_since = 0;
+            session.idle_deadline = 0;
+            session.sleep_armed = false;
+            session.turn_started_at = 0;
+            session.state_changed_at = stopped_at;
+            let final_last_seen = session.last_seen;
+            let updated = session.clone();
+            mem.dirty_last_seen.remove(pubkey);
+            ops.push(PersistOp::UpsertSession(updated.clone()));
+
+            if let Some(handle) = mem.handle_by_pubkey.get(pubkey).cloned() {
+                if let Some(lease) = mem.handle_leases.get_mut(&handle) {
+                    lease.live = false;
+                    lease.last_active_at =
+                        lease.last_active_at.max(stopped_at).max(final_last_seen);
+                    ops.push(PersistOp::UpsertHandleLease(lease.clone()));
+                }
+            }
+            Ok(Some(updated))
+        })
     }
 
     /// Arm voluntary turn-end sleep for one running generation, optionally
@@ -277,53 +349,70 @@ impl Store {
         wake_message: &str,
         now: u64,
     ) -> Result<bool> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let changed = tx.execute(
-            "UPDATE sessions SET sleep_armed=1
-             WHERE pubkey=?1 AND runtime_generation=?2 AND runtime_state='running'",
-            params![pubkey, generation],
-        )?;
-        if changed == 0 {
-            tx.rollback()?;
-            return Ok(false);
+        if let Some(wake_at) = wake_at {
+            anyhow::ensure!(
+                generation > 0,
+                "session wakeup armed_generation must be > 0"
+            );
+            anyhow::ensure!(wake_at > 0, "session wakeup wake_at must be > 0");
+            anyhow::ensure!(now > 0, "session wakeup created_at must be > 0");
         }
-        match wake_at {
-            Some(wake_at) => {
-                tx.execute(
-                    "INSERT INTO session_wakeups
-                         (pubkey, armed_generation, wake_at, message, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5)
-                     ON CONFLICT(pubkey) DO UPDATE SET
-                         armed_generation=excluded.armed_generation,
-                         wake_at=excluded.wake_at,
-                         message=excluded.message,
-                         created_at=excluded.created_at",
-                    params![pubkey, generation, wake_at, wake_message, now],
-                )?;
+        self.write_mem(|mem, ops| {
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(false);
+            };
+            if session.runtime_generation != generation
+                || session.runtime_state != RuntimeState::Running
+            {
+                return Ok(false);
             }
-            None => {
-                tx.execute("DELETE FROM session_wakeups WHERE pubkey=?1", [pubkey])?;
+            session.sleep_armed = true;
+            ops.push(PersistOp::UpsertSession(session.clone()));
+            match wake_at {
+                Some(wake_at) => {
+                    let wakeup = SessionWakeup {
+                        pubkey: pubkey.to_string(),
+                        armed_generation: generation,
+                        wake_at,
+                        message: wake_message.to_string(),
+                        created_at: now,
+                    };
+                    mem.session_wakeups
+                        .insert(pubkey.to_string(), wakeup.clone());
+                    ops.push(PersistOp::UpsertSessionWakeup(wakeup));
+                }
+                None => {
+                    if mem.session_wakeups.remove(pubkey).is_some() {
+                        ops.push(PersistOp::DeleteSessionWakeup(pubkey.to_string()));
+                    }
+                }
             }
-        }
-        tx.commit()?;
-        Ok(true)
+            Ok(true)
+        })
     }
 
     /// Running sessions whose current turn has settled (`idle`) with voluntary
     /// sleep armed and no pending/in-flight inbox work.
     pub fn list_due_sleep_sessions(&self) -> Result<Vec<Session>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT {} FROM sessions session
-             WHERE runtime_state='running' AND work_state='idle' AND sleep_armed=1
-               AND NOT EXISTS (
-                   SELECT 1 FROM inbox item WHERE item.target_pubkey=session.pubkey
-                     AND item.state IN ('pending', 'submitted', 'injected')
-               )
-             ORDER BY state_changed_at, pubkey",
-            super::sessions::COLS
-        ))?;
-        let rows = statement.query_map([], super::sessions::row_to_session)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<Session> = mem
+                .sessions
+                .values()
+                .filter(|s| {
+                    s.runtime_state == RuntimeState::Running
+                        && s.work_state == WorkState::Idle
+                        && s.sleep_armed
+                        && !mem.has_active_inbox_for(&s.pubkey)
+                })
+                .cloned()
+                .collect();
+            rows.sort_by(|a, b| {
+                a.state_changed_at
+                    .cmp(&b.state_changed_at)
+                    .then_with(|| a.pubkey.cmp(&b.pubkey))
+            });
+            rows
+        }))
     }
 
     /// Atomically transition a settled sleep-armed session to `stopping` so
@@ -336,62 +425,77 @@ impl Store {
         lifecycle_epoch: u64,
         now: u64,
     ) -> Result<Option<Session>> {
-        let changed = self.conn.execute(
-            "UPDATE sessions
-             SET runtime_state='stopping', lifecycle_epoch=lifecycle_epoch+1,
-                 sleep_armed=0, idle_since=0, idle_deadline=0, stopped_at=?4,
-                 stop_reason='self_sleep', state_changed_at=?4
-             WHERE pubkey=?1 AND runtime_generation=?2 AND lifecycle_epoch=?3
-               AND runtime_state='running' AND work_state='idle' AND sleep_armed=1
-               AND NOT EXISTS (
-                   SELECT 1 FROM inbox item WHERE item.target_pubkey=sessions.pubkey
-                     AND item.state IN ('pending', 'submitted', 'injected')
-               )",
-            params![pubkey, generation, lifecycle_epoch, now],
-        )?;
-        if changed == 0 {
-            return Ok(None);
-        }
-        self.get_session(pubkey)
+        self.write_mem(|mem, ops| {
+            if mem.has_active_inbox_for(pubkey) {
+                return Ok(None);
+            }
+            let Some(session) = mem.sessions.get_mut(pubkey) else {
+                return Ok(None);
+            };
+            if session.runtime_generation != generation
+                || session.lifecycle_epoch != lifecycle_epoch
+                || session.runtime_state != RuntimeState::Running
+                || session.work_state != WorkState::Idle
+                || !session.sleep_armed
+            {
+                return Ok(None);
+            }
+            session.runtime_state = RuntimeState::Stopping;
+            session.lifecycle_epoch = session.lifecycle_epoch.saturating_add(1);
+            session.sleep_armed = false;
+            session.idle_since = 0;
+            session.idle_deadline = 0;
+            session.stopped_at = now;
+            session.stop_reason = Some(StopReason::SelfSleep);
+            session.state_changed_at = now;
+            let updated = session.clone();
+            ops.push(PersistOp::UpsertSession(updated.clone()));
+            Ok(Some(updated))
+        })
     }
 
     /// Stopped, non-revoked sessions whose generation-fenced wake-up timer is due.
     pub fn list_due_session_wakeups(&self, now: u64) -> Result<Vec<(SessionWakeup, Session)>> {
-        let session_cols = super::sessions::COLS
-            .split(',')
-            .map(|col| format!("s.{}", col.trim()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT {session_cols}, w.armed_generation, w.wake_at, w.message, w.created_at
-             FROM session_wakeups w
-             JOIN sessions s ON s.pubkey = w.pubkey
-             WHERE w.wake_at <= ?1
-               AND s.runtime_state = 'stopped'
-               AND s.runtime_generation = w.armed_generation
-               AND s.recovery_state <> 'revoked'
-             ORDER BY w.wake_at, w.pubkey"
-        ))?;
-        let rows = statement.query_map([now], |row| {
-            let session = super::sessions::row_to_session(row)?;
-            let wakeup = SessionWakeup {
-                pubkey: session.pubkey.clone(),
-                armed_generation: row.get(30)?,
-                wake_at: row.get(31)?,
-                message: row.get(32)?,
-                created_at: row.get(33)?,
-            };
-            Ok((wakeup, session))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<(SessionWakeup, Session)> = mem
+                .session_wakeups
+                .values()
+                .filter(|w| w.wake_at <= now)
+                .filter_map(|w| {
+                    let s = mem.sessions.get(&w.pubkey)?;
+                    if s.runtime_state == RuntimeState::Stopped
+                        && s.runtime_generation == w.armed_generation
+                        && s.recovery_state != RecoveryState::Revoked
+                    {
+                        Some((w.clone(), s.clone()))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            rows.sort_by(|a, b| {
+                a.0.wake_at
+                    .cmp(&b.0.wake_at)
+                    .then_with(|| a.0.pubkey.cmp(&b.0.pubkey))
+            });
+            rows
+        }))
     }
 
     /// Delete one wake-up row if it still belongs to the given armed generation.
     pub fn clear_session_wakeup(&self, pubkey: &str, armed_generation: u64) -> Result<bool> {
-        Ok(self.conn.execute(
-            "DELETE FROM session_wakeups WHERE pubkey=?1 AND armed_generation=?2",
-            params![pubkey, armed_generation],
-        )? == 1)
+        self.write_mem(|mem, ops| {
+            let matches = mem
+                .session_wakeups
+                .get(pubkey)
+                .is_some_and(|w| w.armed_generation == armed_generation);
+            if !matches {
+                return Ok(false);
+            }
+            mem.session_wakeups.remove(pubkey);
+            ops.push(PersistOp::DeleteSessionWakeup(pubkey.to_string()));
+            Ok(true)
+        })
     }
 }
 

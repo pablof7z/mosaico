@@ -142,6 +142,7 @@ impl Home {
         std::fs::write(&cfg, serde_json::to_string(&body).unwrap()).unwrap();
         std::env::set_var("MOSAICO_CONFIG", &cfg);
         std::env::set_var("MOSAICO_DAEMON_GRACE_S", "30");
+        std::env::set_var("MOSAICO_STATE_SYNC_COMMIT", "1");
         unsafe {
             std::env::set_var("MOSAICO_BIN", bin());
         }

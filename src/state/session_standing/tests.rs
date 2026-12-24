@@ -41,11 +41,14 @@ fn stopped_session_standing_does_not_expire_before_explicit_leave() {
     assert_eq!(store.list_cleanup_due_member_standing().unwrap(), []);
 
     store
-        .conn
-        .execute(
-            "DELETE FROM session_channels WHERE pubkey='pk' AND channel_h='room'",
-            [],
-        )
+        .write_mem(|mem, ops| {
+            mem.remove_session_channel("pk", "room");
+            ops.push(PersistOp::DeleteSessionChannel {
+                pubkey: "pk".into(),
+                channel_h: "room".into(),
+            });
+            Ok(())
+        })
         .unwrap();
     assert_eq!(
         store.list_cleanup_due_member_standing().unwrap(),
@@ -57,11 +60,20 @@ fn stopped_session_standing_does_not_expire_before_explicit_leave() {
 fn cleanup_due_member_can_be_marked_absent_for_the_same_lifecycle_epoch() {
     let store = Store::open_memory().unwrap();
     store
-        .conn
-        .execute(
-            "INSERT INTO session_standing VALUES ('pk','room','member',1,7,10)",
-            [],
-        )
+        .write_mem(|mem, ops| {
+            let row = SessionStanding {
+                pubkey: "pk".into(),
+                channel_h: "room".into(),
+                state: StandingState::Member,
+                standing_epoch: 1,
+                session_lifecycle_epoch: 7,
+                updated_at: 10,
+            };
+            mem.session_standing
+                .insert(("pk".into(), "room".into()), row.clone());
+            ops.push(PersistOp::UpsertSessionStanding(row));
+            Ok(())
+        })
         .unwrap();
     let epoch = 1;
     assert!(store

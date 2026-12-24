@@ -15,27 +15,26 @@
 //! identity and is independent of that identity's ambient channel membership.
 //! Runtime ids are locators and never enter this ledger; orchestration and
 //! Work-start replay guards live in `event_claims`.
+use super::memory::{InboxEntry, MemoryState};
+use super::persist::ops::PersistOp;
 use super::*;
 
-const COLS: &str = "inbox.event_id, inbox.target_pubkey, inbox.state, inbox.from_pubkey, \
-     inbox.channel_h, inbox.body, inbox.created_at, inbox.delivered_at, \
-     COALESCE(message_attachments.directory, '')";
 mod delivery;
 mod extension_delivery;
 mod prefix_lookup;
 
-fn row_to_inbox(row: &rusqlite::Row) -> rusqlite::Result<InboxRow> {
-    Ok(InboxRow {
-        event_id: row.get(0)?,
-        target_pubkey: row.get(1)?,
-        state: row.get(2)?,
-        from_pubkey: row.get(3)?,
-        channel_h: row.get(4)?,
-        body: row.get(5)?,
-        created_at: row.get(6)?,
-        delivered_at: row.get(7)?,
-        attachment_dir: row.get(8)?,
-    })
+pub(super) fn entry_to_inbox(mem: &MemoryState, entry: &InboxEntry) -> InboxRow {
+    InboxRow {
+        event_id: entry.event_id.clone(),
+        target_pubkey: entry.target_pubkey.clone(),
+        state: entry.state.clone(),
+        from_pubkey: entry.from_pubkey.clone(),
+        channel_h: entry.channel_h.clone(),
+        body: entry.body.clone(),
+        created_at: entry.created_at,
+        delivered_at: entry.delivered_at,
+        attachment_dir: mem.attachment_dir_for(&entry.event_id),
+    }
 }
 
 impl Store {
@@ -51,32 +50,14 @@ impl Store {
         body: &str,
         created_at: u64,
     ) -> Result<bool> {
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let inserted = transaction.execute(
-            "INSERT OR IGNORE INTO inbox
-                 (event_id, target_pubkey, state, from_pubkey, channel_h, body, created_at)
-             VALUES (?1, ?2, 'pending', ?3, ?4, ?5, ?6)",
-            params![
-                event_id,
-                target_pubkey,
-                from_pubkey,
-                channel_h,
-                body,
-                created_at
-            ],
-        )? > 0;
-        if inserted {
-            transaction.execute(
-                "UPDATE sessions SET idle_since=0, idle_deadline=0
-                 WHERE pubkey=?1 AND runtime_state='running'",
-                [target_pubkey],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(inserted)
+        self.enqueue_inbox(
+            event_id,
+            target_pubkey,
+            from_pubkey,
+            channel_h,
+            body,
+            created_at,
+        )
     }
 
     /// Record an inbound event addressed to a local agent pubkey. Idempotent: a
@@ -91,32 +72,33 @@ impl Store {
         body: &str,
         created_at: u64,
     ) -> Result<bool> {
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let n = transaction.execute(
-            "INSERT OR IGNORE INTO inbox
-                 (event_id, target_pubkey, state, from_pubkey, channel_h, body, created_at)
-             VALUES (?1, ?2, 'pending', ?3, ?4, ?5, ?6)",
-            params![
-                event_id,
-                target_pubkey,
-                from_pubkey,
-                channel_h,
-                body,
-                created_at
-            ],
-        )?;
-        if n > 0 {
-            transaction.execute(
-                "UPDATE sessions SET idle_since=0, idle_deadline=0
-                 WHERE pubkey=?1 AND runtime_state='running'",
-                [target_pubkey],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(n > 0)
+        self.write_mem(|mem, ops| {
+            let key = (event_id.to_string(), target_pubkey.to_string());
+            if mem.inbox.contains_key(&key) {
+                return Ok(false);
+            }
+            let entry = InboxEntry {
+                event_id: event_id.to_string(),
+                target_pubkey: target_pubkey.to_string(),
+                state: "pending".to_string(),
+                from_pubkey: from_pubkey.to_string(),
+                channel_h: channel_h.to_string(),
+                body: body.to_string(),
+                created_at,
+                delivered_at: 0,
+            };
+            mem.insert_inbox(entry.clone());
+            ops.push(PersistOp::UpsertInbox(entry));
+
+            if let Some(session) = mem.sessions.get_mut(target_pubkey) {
+                if session.runtime_state == RuntimeState::Running {
+                    session.idle_since = 0;
+                    session.idle_deadline = 0;
+                    ops.push(PersistOp::UpsertSession(session.clone()));
+                }
+            }
+            Ok(true)
+        })
     }
 
     /// Mark a parked inbound event as delivered to its agent identity.
@@ -126,42 +108,45 @@ impl Store {
         target_pubkey: &str,
         delivered_at: u64,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE inbox SET state='delivered', delivered_at=?3
-             WHERE event_id=?1 AND target_pubkey=?2",
-            params![event_id, target_pubkey, delivered_at],
-        )?;
-        Ok(())
+        self.write_mem(|mem, ops| {
+            let key = (event_id.to_string(), target_pubkey.to_string());
+            if let Some(entry) = mem.inbox.get_mut(&key) {
+                entry.state = "delivered".to_string();
+                entry.delivered_at = delivered_at;
+                ops.push(PersistOp::UpsertInbox(entry.clone()));
+            }
+            Ok(())
+        })
     }
 
     /// All pending inbound rows for an agent, oldest-first, WITHOUT consuming
-    /// them — a read-only peek for callers that only display or warm caches
-    /// (`who`, profile warm-up, the doorbell's "has pending?"
-    /// filter). Delivery paths must use [`Store::claim_pending_for_pubkey`]
-    /// instead, so the rows are claimed atomically.
+    /// them.
     pub fn peek_pending_for_pubkey(&self, target_pubkey: &str) -> Result<Vec<InboxRow>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLS} FROM inbox
-             LEFT JOIN message_attachments ON message_attachments.event_id=inbox.event_id
-             WHERE inbox.target_pubkey=?1 AND inbox.state='pending'
-             ORDER BY inbox.created_at ASC"
-        ))?;
-        let rows = stmt.query_map(params![target_pubkey], row_to_inbox)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut rows: Vec<InboxRow> = mem
+                .inbox_by_target
+                .get(target_pubkey)
+                .into_iter()
+                .flat_map(|ids| ids.iter())
+                .filter_map(|event_id| {
+                    let entry = mem
+                        .inbox
+                        .get(&(event_id.clone(), target_pubkey.to_string()))?;
+                    (entry.state == "pending").then(|| entry_to_inbox(mem, entry))
+                })
+                .collect();
+            rows.sort_by_key(|r| r.created_at);
+            rows
+        }))
     }
 
     /// True if this (event, target) pair has already been recorded — the
     /// idempotency check.
     pub fn is_event_handled(&self, event_id: &str, target_pubkey: &str) -> Result<bool> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT 1 FROM inbox WHERE event_id=?1 AND target_pubkey=?2",
-                params![event_id, target_pubkey],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some())
+        Ok(self.read_mem(|mem| {
+            mem.inbox
+                .contains_key(&(event_id.to_string(), target_pubkey.to_string()))
+        }))
     }
 }
 

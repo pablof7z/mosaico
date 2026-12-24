@@ -1,10 +1,16 @@
 use super::*;
+use crate::domain::{DomainEvent, Profile};
+use crate::presence_publisher::{drive, DriveMeta};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 mod params;
 mod reconcile_context;
 #[cfg(test)]
 mod tests;
 mod unreachable_pty;
+
+const HEARTBEAT_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 
 pub(in crate::daemon::server) use params::engine_params_for;
 
@@ -18,12 +24,27 @@ pub(in crate::daemon::server) async fn spawn_session(
         agent = %params.identity.slug,
         runtime_generation,
         pubkey,
-        "spawning session engine"
+        "registering session in SessionMonitor"
     );
 
-    let cancel = Arc::new(Notify::new());
+    let now = now_secs();
+    let now_inst = Instant::now();
+    let signing_keys = params.keys.clone();
+    let aref = params.identity.agent_ref();
+    let profile = Profile::agent(
+        aref.clone(),
+        params.identity.slug.clone(),
+        params.host.clone(),
+        params.owners.clone(),
+    )
+    .with_workspace(params.workspace.clone());
+
     {
-        let mut sessions = state.runtime.engines.lock().unwrap();
+        let mut sessions = state
+            .runtime
+            .engines
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         if let Some(previous) = sessions.get(&pubkey) {
             if previous.runtime_generation == runtime_generation {
                 tracing::debug!(
@@ -36,26 +57,82 @@ pub(in crate::daemon::server) async fn spawn_session(
             if previous.runtime_generation > runtime_generation {
                 anyhow::bail!("pubkey {pubkey} already has an active runtime");
             }
-            // The store has already admitted a newer generation. Retain a
-            // cancellation permit for the old engine even if it is still in
-            // startup I/O and has not reached its select loop yet.
-            previous.cancel.notify_one();
+            let prev_gen = previous.runtime_generation;
+            let prev_keys = previous.signing_keys.clone();
+            drive_status_close(state, &pubkey, prev_gen, &prev_keys, now);
         }
         sessions.insert(
             pubkey.clone(),
-            SessionHandle {
-                cancel: cancel.clone(),
+            MonitoredSession {
                 runtime_generation,
+                signing_keys: signing_keys.clone(),
+                watch_pid: params.watch_pid,
+                presence_lease_interval: params.presence_lease_interval,
+                process_probe_interval: params.process_probe_interval,
+                next_lease_at: now_inst + params.presence_lease_interval,
+                next_probe_at: now_inst + params.process_probe_interval,
             },
         );
+        // Touch & open presence synchronously under the monitor lock so a
+        // concurrent `cancel_session` can never outrun `StatusReconciler::open`.
+        if let Err(e) = state.store.touch_session(&pubkey, now) {
+            tracing::error!(session = %pubkey, error = %e, "touch_session failed — liveness not bumped at startup");
+        }
+        if let Ok(Some(session)) = state.store.get_session(&pubkey) {
+            let ext_live = super::session_delivery::extension_delivery_live(state, &session);
+            let view = state.provider().current_view();
+            let projection = crate::session_presence::publication_with_extension(
+                &state.store,
+                &view,
+                &session,
+                ext_live,
+                state.rpc_registry(),
+            );
+            drive(
+                &state.reconcilers.status,
+                &state.reconcilers.presence_publisher,
+                &signing_keys,
+                DriveMeta {
+                    trigger: "session_started",
+                    confirmed_scope: None,
+                },
+                |r| {
+                    r.open(
+                        &pubkey,
+                        runtime_generation,
+                        crate::reconcile::PresenceSnapshot {
+                            host: params.host.clone(),
+                            workspace: params.workspace.clone(),
+                            slug: aref.slug.clone(),
+                            rel_cwd: params.rel_cwd.clone(),
+                            dispatch_event: params.dispatch_event.clone(),
+                            projection,
+                        },
+                        now,
+                    )
+                },
+            );
+        }
     }
-    state.runtime.hosted.lock().unwrap().insert(
-        pubkey.clone(),
-        HostedAgent {
-            keys: params.keys.clone(),
-        },
-    );
+
+    state
+        .runtime
+        .hosted
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(
+            pubkey.clone(),
+            HostedAgent {
+                keys: signing_keys.clone(),
+            },
+        );
+
+    ensure_session_monitor(state);
+    state.runtime.monitor_notify.notify_one();
+
+    // One-shot startup network work: sync subscriptions and publish identity card.
     let st = state.clone();
+    let provider = state.provider().clone();
     tokio::spawn(async move {
         if let Err(e) = sync_subscriptions(&st).await {
             tracing::warn!(
@@ -63,83 +140,15 @@ pub(in crate::daemon::server) async fn spawn_session(
                 "session subscription setup failed"
             );
         }
-    });
-
-    let st = state.clone();
-    let task_pubkey = pubkey.clone();
-    let provider = state.provider().clone();
-    let store = state.store.clone();
-    let status = state.reconcilers.status.clone();
-    let presence_publisher = state.reconcilers.presence_publisher.clone();
-    let ext_state = state.clone();
-    let extension_delivery_live: Arc<dyn Fn(&crate::state::Session) -> bool + Send + Sync> =
-        Arc::new(move |session| {
-            super::session_delivery::extension_delivery_live(&ext_state, session)
-        });
-    let liveness = state.rpc_registry().clone();
-    tokio::spawn(async move {
-        let res = runtime::run_session_in_daemon(
-            params,
-            provider,
-            store,
-            cancel,
-            status,
-            presence_publisher,
-            extension_delivery_live,
-            liveness,
-        )
-        .await;
-        if let Err(e) = res {
-            tracing::warn!(pubkey = %task_pubkey, runtime_generation, error = %e, "session task exited with error");
+        if let Err(e) = provider
+            .enqueue(&DomainEvent::Profile(profile), &signing_keys)
+            .await
+        {
+            tracing::error!(
+                error = %format!("{e:#}"),
+                "spawn_session: profile publish failed"
+            );
         }
-        let owns_generation = {
-            let mut sessions = st.runtime.engines.lock().unwrap();
-            if sessions
-                .get(&task_pubkey)
-                .is_some_and(|handle| handle.runtime_generation == runtime_generation)
-            {
-                sessions.remove(&task_pubkey);
-                true
-            } else {
-                false
-            }
-        };
-        if !owns_generation {
-            tracing::debug!(pubkey = %task_pubkey, runtime_generation, "ignoring stale runtime teardown");
-            return;
-        }
-        let teardown = match st.with_store(|store| store.get_session(&task_pubkey)) {
-            Ok(Some(session))
-                if session.runtime_generation == runtime_generation
-                    && session.runtime_state == crate::state::RuntimeState::Running =>
-            {
-                super::managed_lifecycle::stop_generation(
-                    &st,
-                    &session,
-                    crate::state::StopReason::Crash,
-                    now_secs(),
-                )
-                .await
-            }
-            Ok(_) => Ok(false),
-            Err(error) => Err(error),
-        };
-        match teardown {
-            Ok(true) => {}
-            Ok(false) => tracing::debug!(
-                pubkey = %task_pubkey,
-                runtime_generation,
-                "engine exit ignored stale runtime generation"
-            ),
-            Err(e) => tracing::error!(
-                pubkey = %task_pubkey,
-                runtime_generation,
-                error = %e,
-                "engine exit: conditional teardown failed"
-            ),
-        }
-        prune_hosted(&st);
-        tracing::info!(pubkey = %task_pubkey, runtime_generation, "session engine exited");
     });
     Ok(())
 }
@@ -154,7 +163,7 @@ pub(in crate::daemon::server) fn prune_hosted(state: &Arc<DaemonState>) {
         .runtime
         .hosted
         .lock()
-        .unwrap()
+        .unwrap_or_else(|poison| poison.into_inner())
         .retain(|pk, _| live.contains(pk));
 }
 
@@ -163,22 +172,209 @@ pub(in crate::daemon::server) fn cancel_session(
     pubkey: &str,
     runtime_generation: u64,
 ) -> bool {
-    if let Some(h) = state
-        .runtime
-        .engines
-        .lock()
-        .unwrap()
-        .get(pubkey)
-        .filter(|handle| handle.runtime_generation == runtime_generation)
-    {
-        // `notify_one` retains a permit when the engine is still doing startup
-        // I/O; `notify_waiters` would lose cancellation before `notified()` is
-        // first polled and leave a stopped generation occupying the runtime map.
-        h.cancel.notify_one();
+    let removed = {
+        let mut sessions = state
+            .runtime
+            .engines
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let matches = sessions
+            .get(pubkey)
+            .is_some_and(|entry| entry.runtime_generation == runtime_generation);
+        if !matches {
+            return false;
+        }
+        let entry = sessions.remove(pubkey).expect("checked above");
+        let end_now = now_secs();
+        drive_status_close(
+            state,
+            pubkey,
+            runtime_generation,
+            &entry.signing_keys,
+            end_now,
+        );
+        if let Err(e) = state.store.touch_session(pubkey, end_now) {
+            tracing::error!(pubkey = %pubkey, error = %e, "final liveness touch failed");
+        }
         true
-    } else {
-        false
+    };
+    if removed {
+        prune_hosted(state);
+        state.runtime.monitor_notify.notify_one();
     }
+    removed
+}
+
+fn drive_status_close(
+    state: &Arc<DaemonState>,
+    pubkey: &str,
+    runtime_generation: u64,
+    signing_keys: &Keys,
+    end_now: u64,
+) {
+    drive(
+        &state.reconcilers.status,
+        &state.reconcilers.presence_publisher,
+        signing_keys,
+        DriveMeta {
+            trigger: "session_ended",
+            confirmed_scope: None,
+        },
+        |r| r.close(pubkey, runtime_generation, end_now),
+    );
+}
+
+fn ensure_session_monitor(state: &Arc<DaemonState>) {
+    if state
+        .runtime
+        .monitor_started
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let weak = Arc::downgrade(state);
+    let notify = Arc::clone(&state.runtime.monitor_notify);
+    tokio::spawn(async move {
+        let mut next_heartbeat_flush_at = Instant::now() + HEARTBEAT_FLUSH_INTERVAL;
+        loop {
+            let Some(st) = weak.upgrade() else {
+                break;
+            };
+
+            let now_inst = Instant::now();
+            if now_inst >= next_heartbeat_flush_at {
+                if let Err(e) = st.store.flush_dirty_last_seen() {
+                    tracing::error!(error = %e, "periodic dirty last_seen flush failed");
+                }
+                next_heartbeat_flush_at = now_inst + HEARTBEAT_FLUSH_INTERVAL;
+            }
+            let mut due_leases: Vec<(String, u64, Keys)> = Vec::new();
+            let mut due_probes: Vec<(String, u64, Option<i32>)> = Vec::new();
+            let mut next_wakeup = next_heartbeat_flush_at;
+
+            {
+                let mut sessions = st
+                    .runtime
+                    .engines
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                for (pubkey, entry) in sessions.iter_mut() {
+                    if now_inst >= entry.next_lease_at {
+                        due_leases.push((
+                            pubkey.clone(),
+                            entry.runtime_generation,
+                            entry.signing_keys.clone(),
+                        ));
+                        entry.next_lease_at = now_inst + entry.presence_lease_interval;
+                    }
+                    if now_inst >= entry.next_probe_at {
+                        due_probes.push((
+                            pubkey.clone(),
+                            entry.runtime_generation,
+                            entry.watch_pid,
+                        ));
+                        entry.next_probe_at = now_inst + entry.process_probe_interval;
+                    }
+                    next_wakeup = next_wakeup
+                        .min(entry.next_lease_at)
+                        .min(entry.next_probe_at);
+                }
+            }
+
+            if !due_leases.is_empty() {
+                let now = now_secs();
+                for (pubkey, gen, keys) in due_leases {
+                    drive(
+                        &st.reconcilers.status,
+                        &st.reconcilers.presence_publisher,
+                        &keys,
+                        DriveMeta {
+                            trigger: "presence_lease_renewal",
+                            confirmed_scope: None,
+                        },
+                        |r| r.renew(&pubkey, gen, now),
+                    );
+                }
+            }
+
+            if !due_probes.is_empty() {
+                let now = now_secs();
+                let mut dead_sessions: Vec<(String, u64)> = Vec::new();
+                for (pubkey, gen, watch_pid) in due_probes {
+                    if watch_pid.is_some_and(|pid| !crate::liveness::pid_alive(pid)) {
+                        dead_sessions.push((pubkey, gen));
+                    } else if let Err(e) = st.store.touch_session(&pubkey, now) {
+                        tracing::error!(
+                            session = %pubkey,
+                            error = %e,
+                            "process observation could not be recorded"
+                        );
+                    }
+                }
+                for (pubkey, gen) in dead_sessions {
+                    let removed = {
+                        let mut sessions = st
+                            .runtime
+                            .engines
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner());
+                        if sessions
+                            .get(&pubkey)
+                            .is_some_and(|entry| entry.runtime_generation == gen)
+                        {
+                            let entry = sessions.remove(&pubkey).expect("checked above");
+                            drive_status_close(&st, &pubkey, gen, &entry.signing_keys, now);
+                            let _ = st.store.touch_session(&pubkey, now);
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if !removed {
+                        continue;
+                    }
+                    let teardown = match st.store.get_session(&pubkey) {
+                        Ok(Some(session))
+                            if session.runtime_generation == gen
+                                && session.runtime_state == crate::state::RuntimeState::Running =>
+                        {
+                            super::managed_lifecycle::stop_generation(
+                                &st,
+                                &session,
+                                crate::state::StopReason::Crash,
+                                now_secs(),
+                            )
+                            .await
+                        }
+                        Ok(_) => Ok(false),
+                        Err(error) => Err(error),
+                    };
+                    if let Err(e) = teardown {
+                        tracing::error!(
+                            pubkey = %pubkey,
+                            runtime_generation = gen,
+                            error = %e,
+                            "SessionMonitor: dead-pid teardown failed"
+                        );
+                    }
+                    prune_hosted(&st);
+                    tracing::info!(
+                        pubkey = %pubkey,
+                        runtime_generation = gen,
+                        "session monitor reaped dead watched pid"
+                    );
+                }
+            }
+
+            drop(st);
+            let sleep_until = tokio::time::Instant::from_std(next_wakeup);
+            tokio::select! {
+                _ = tokio::time::sleep_until(sleep_until) => {}
+                _ = notify.notified() => {}
+            }
+        }
+    });
 }
 
 /// Revive sessions a previous daemon left behind (skew re-exec / crash),

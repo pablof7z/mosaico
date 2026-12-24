@@ -7,28 +7,26 @@ impl Store {
     /// workspace root binding or a child name-resolution intent. The relay's
     /// group records determine the roster and administrator authority.
     pub fn is_managed_channel(&self, channel_h: &str) -> Result<bool> {
-        let managed: i64 = self.conn.query_row(
-            "SELECT EXISTS(
-                 SELECT 1 FROM workspace_roots WHERE channel_h=?1
-                 UNION ALL
-                 SELECT 1 FROM channel_resolution_intents WHERE channel_h=?1
-             )",
-            [channel_h],
-            |row| row.get(0),
-        )?;
-        Ok(managed != 0)
+        Ok(self.read_mem(|mem| {
+            mem.workspace_roots.contains_key(channel_h)
+                || mem
+                    .channel_resolution_intents
+                    .values()
+                    .any(|row| row.channel_h == channel_h)
+        }))
     }
 
     /// All channel ids tracked by a local root binding or child-resolution intent.
     pub fn managed_channel_ids(&self) -> Result<BTreeSet<String>> {
-        let mut statement = self.conn.prepare(
-            "SELECT channel_h FROM workspace_roots
-             UNION
-             SELECT channel_h FROM channel_resolution_intents",
-        )?;
-        let managed = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-        Ok(managed)
+        Ok(self.read_mem(|mem| {
+            let mut managed = BTreeSet::new();
+            for ch in mem.workspace_roots.keys() {
+                managed.insert(ch.clone());
+            }
+            for row in mem.channel_resolution_intents.values() {
+                managed.insert(row.channel_h.clone());
+            }
+            managed
+        }))
     }
 }

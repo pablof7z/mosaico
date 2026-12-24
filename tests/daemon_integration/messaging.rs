@@ -155,6 +155,7 @@ fn observed_send_and_reply_park_direct_inbox_for_owned_recipients() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
+    stop_daemon_for_restart(&home);
     Store::open(&home.store_path())
         .unwrap()
         .revoke_route_and_mark_absent(&sender_pubkey, original_channel, now + 1)

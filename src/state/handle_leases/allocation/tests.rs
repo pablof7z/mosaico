@@ -70,8 +70,15 @@ fn hint_respects_a_stopped_sessions_grace_window() {
         .allocate_custom_handle("stopped", "codex", "research", 100)
         .unwrap();
     store
-        .conn
-        .execute("UPDATE handle_leases SET live=0 WHERE pubkey='stopped'", [])
+        .write_mem(|mem, ops| {
+            if let Some(handle) = mem.handle_by_pubkey.get("stopped").cloned() {
+                if let Some(lease) = mem.handle_leases.get_mut(&handle) {
+                    lease.live = false;
+                    ops.push(PersistOp::UpsertHandleLease(lease.clone()));
+                }
+            }
+            Ok(())
+        })
         .unwrap();
 
     let inside = reserve_with_hint(

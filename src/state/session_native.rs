@@ -1,5 +1,5 @@
+use super::persist::ops::PersistOp;
 use super::*;
-use rusqlite::{Transaction, TransactionBehavior};
 
 impl Store {
     /// Bind or rotate the one harness-native resume locator for a pubkey.
@@ -18,8 +18,7 @@ impl Store {
 
     /// Claim an unowned native locator without ever stealing an existing
     /// mapping. Returns the authoritative owner, which is `pubkey` when this
-    /// call won the claim. The immediate transaction makes concurrent adoption
-    /// attempts converge on one session identity.
+    /// call won the claim.
     pub fn claim_native_resume_locator(
         &self,
         pubkey: &str,
@@ -27,53 +26,46 @@ impl Store {
         native_resume: &str,
         now: u64,
     ) -> Result<String> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let recovery = tx
-            .query_row(
-                "SELECT recovery_state FROM sessions WHERE pubkey=?1",
-                [pubkey],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .with_context(|| format!("cannot claim native locator for unknown pubkey {pubkey}"))?;
-        if recovery == RecoveryState::Revoked.as_str() {
-            anyhow::bail!("pubkey {pubkey} recovery authority is revoked");
-        }
-        if let Some(owner) = tx
-            .query_row(
-                "SELECT pubkey FROM session_locators
-                 WHERE harness=?1 AND locator_kind=?2 AND locator_value=?3",
-                params![harness, LOCATOR_NATIVE_RESUME, native_resume],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        {
-            tx.commit()?;
-            return Ok(owner);
-        }
-        anyhow::ensure!(
-            tx.query_row(
-                "SELECT 1 FROM session_locators
-                 WHERE pubkey=?1 AND locator_kind=?2 LIMIT 1",
-                params![pubkey, LOCATOR_NATIVE_RESUME],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_none(),
-            "pubkey {pubkey} already owns a native resume locator"
-        );
-        tx.execute(
-            "INSERT INTO session_locators
-                 (harness, locator_kind, locator_value, pubkey, runtime_generation, created_at)
-             VALUES (?1, ?2, ?3, ?4, 0, ?5)",
-            params![harness, LOCATOR_NATIVE_RESUME, native_resume, pubkey, now],
-        )?;
-        tx.execute(
-            "UPDATE sessions SET recovery_state='ready' WHERE pubkey=?1",
-            [pubkey],
-        )?;
-        tx.commit()?;
-        Ok(pubkey.to_string())
+        self.write_mem(|mem, ops| {
+            let session = mem.sessions.get(pubkey).with_context(|| {
+                format!("cannot claim native locator for unknown pubkey {pubkey}")
+            })?;
+            if session.recovery_state == RecoveryState::Revoked {
+                anyhow::bail!("pubkey {pubkey} recovery authority is revoked");
+            }
+            let key = (
+                harness.to_string(),
+                LOCATOR_NATIVE_RESUME.to_string(),
+                native_resume.to_string(),
+            );
+            if let Some(existing) = mem.session_locators.get(&key) {
+                return Ok(existing.pubkey.clone());
+            }
+            let already_owns_native = mem.locators_by_pubkey.get(pubkey).is_some_and(|keys| {
+                keys.iter()
+                    .any(|(_, kind, _)| kind == LOCATOR_NATIVE_RESUME)
+            });
+            anyhow::ensure!(
+                !already_owns_native,
+                "pubkey {pubkey} already owns a native resume locator"
+            );
+            let locator = SessionLocator {
+                harness: harness.to_string(),
+                locator_kind: LOCATOR_NATIVE_RESUME.to_string(),
+                locator_value: native_resume.to_string(),
+                pubkey: pubkey.to_string(),
+                runtime_generation: 0,
+                created_at: now,
+            };
+            mem.insert_locator(locator.clone());
+            ops.push(PersistOp::UpsertSessionLocator(locator));
+
+            if let Some(session) = mem.sessions.get_mut(pubkey) {
+                session.recovery_state = RecoveryState::Ready;
+                ops.push(PersistOp::UpsertSession(session.clone()));
+            }
+            Ok(pubkey.to_string())
+        })
     }
 }
 

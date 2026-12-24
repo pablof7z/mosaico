@@ -20,7 +20,9 @@
 use super::observation::report_observation;
 use super::prompt::extract_user_prompt;
 use super::HostDef;
-use crate::cli::turn::{turn_check, turn_end, turn_start, EmitFormat};
+use crate::cli::turn::{
+    turn_check, turn_check_with_outcome, turn_end, turn_start, EmitFormat, TurnCheckOutcome,
+};
 use anyhow::Result;
 use std::path::Path;
 
@@ -141,40 +143,97 @@ pub(super) async fn run_pre_invocation(
 
     let inv = invocation_num(obj);
     let managed = is_managed_transport(|k| std::env::var(k).ok());
-    let mut degraded_notice: Option<String> = None;
-    // Only reassert session identity on turn start (`inv == 0`). Mid-turn tool
-    // loops (`inv > 0`) already have an active session and only need the delta
-    // check, avoiding a redundant serial `session_start` RPC inside the 5s cap.
-    if inv == 0 && !managed && !sid.is_empty() {
-        if let Some(observed_harness) = observed_harness {
-            if let Err(e) = report_observation(
-                budget,
-                super::observation::SessionObservation {
-                    host,
-                    observed_harness,
-                    agent_slug,
-                    cwd,
-                    harness_session_id: Some(sid.to_string()),
-                    resume_id,
-                    watch_pid,
-                    profile,
-                },
-            )
-            .await
-            {
-                let detail = format!("{e:#}");
-                eprintln!("[mosaico] agy pre-invocation reassert skipped: {detail}");
-                degraded_notice = Some(super::observation::FABRIC_UNAVAILABLE_NOTICE.to_string());
+    if inv == 0 {
+        let mut degraded_notice: Option<String> = None;
+        if !managed && !sid.is_empty() {
+            if let Some(observed_harness) = observed_harness {
+                if let Err(e) = report_observation(
+                    budget,
+                    super::observation::SessionObservation {
+                        host,
+                        observed_harness,
+                        agent_slug,
+                        cwd,
+                        harness_session_id: Some(sid.to_string()),
+                        resume_id,
+                        watch_pid,
+                        profile,
+                    },
+                )
+                .await
+                {
+                    let detail = format!("{e:#}");
+                    eprintln!("[mosaico] agy pre-invocation reassert skipped: {detail}");
+                    degraded_notice =
+                        Some(super::observation::FABRIC_UNAVAILABLE_NOTICE.to_string());
+                }
             }
         }
-    }
-
-    if inv == 0 {
         let user_prompt = extract_user_prompt(obj);
         let _ = turn_start(budget, sid.to_string(), emit, degraded_notice, user_prompt).await?;
     } else {
         let explicit = (!sid.is_empty()).then(|| sid.to_string());
-        let _ = turn_check(budget, explicit, emit).await?;
+        match turn_check_with_outcome(budget, explicit.clone(), emit).await {
+            TurnCheckOutcome::Ok(_) => {}
+            TurnCheckOutcome::SessionNotFound => {
+                if !managed && !sid.is_empty() {
+                    if let Some(observed_harness) = observed_harness {
+                        match report_observation(
+                            budget,
+                            super::observation::SessionObservation {
+                                host,
+                                observed_harness,
+                                agent_slug,
+                                cwd,
+                                harness_session_id: Some(sid.to_string()),
+                                resume_id,
+                                watch_pid,
+                                profile,
+                            },
+                        )
+                        .await
+                        {
+                            Ok(_) => {
+                                let _ = turn_check(budget, explicit, emit).await?;
+                            }
+                            Err(e) => {
+                                eprintln!("[mosaico] agy mid-turn reassert skipped: {e:#}");
+                            }
+                        }
+                    }
+                }
+            }
+            TurnCheckOutcome::DaemonUnavailable(detail) => {
+                if !managed && !sid.is_empty() {
+                    if let Some(observed_harness) = observed_harness {
+                        match report_observation(
+                            budget,
+                            super::observation::SessionObservation {
+                                host,
+                                observed_harness,
+                                agent_slug,
+                                cwd,
+                                harness_session_id: Some(sid.to_string()),
+                                resume_id,
+                                watch_pid,
+                                profile,
+                            },
+                        )
+                        .await
+                        {
+                            Ok(_) => {
+                                let _ = turn_check(budget, explicit, emit).await?;
+                            }
+                            Err(e) => {
+                                eprintln!("[mosaico] agy mid-turn reassert skipped: {e:#}");
+                            }
+                        }
+                    }
+                } else {
+                    eprintln!("[mosaico] post-tool-use hook skipped: {detail}");
+                }
+            }
+        }
     }
     Ok(())
 }

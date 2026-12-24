@@ -5,6 +5,8 @@
 //! recorded before any publication is attempted and cleared only once the
 //! relay acknowledges it, so relay failures and daemon restarts retry it.
 
+use super::memory::ProfileRetirementRow;
+use super::persist::ops::PersistOp;
 use super::*;
 
 /// First retry after a failure, doubling per failure up to the cap.
@@ -19,68 +21,85 @@ pub(crate) fn retry_delay_secs(failures: u32) -> u64 {
 
 impl Store {
     pub(crate) fn schedule_profile_retirement(&self, pubkey: &str, now: u64) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO profile_retirements (pubkey, due_at, attempts) VALUES (?1, ?2, 0)
-             ON CONFLICT(pubkey) DO NOTHING",
-            params![pubkey, now],
-        )?;
-        Ok(())
+        anyhow::ensure!(
+            !pubkey.is_empty(),
+            "profile retirement pubkey cannot be empty"
+        );
+        self.write_mem(|mem, ops| {
+            if mem.profile_retirements.contains_key(pubkey) {
+                return Ok(());
+            }
+            let row = ProfileRetirementRow {
+                pubkey: pubkey.to_string(),
+                due_at: now,
+                attempts: 0,
+            };
+            mem.profile_retirements
+                .insert(pubkey.to_string(), row.clone());
+            ops.push(PersistOp::UpsertProfileRetirement(row));
+            Ok(())
+        })
     }
 
     /// Retirements whose next attempt is due at `now`.
     pub(crate) fn list_due_profile_retirements(&self, now: u64) -> Result<Vec<String>> {
-        let mut statement = self.conn.prepare(
-            "SELECT pubkey FROM profile_retirements WHERE due_at <= ?1 ORDER BY due_at, pubkey",
-        )?;
-        let rows = statement.query_map([now], |row| row.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(self.read_mem(|mem| {
+            let mut due: Vec<(u64, String)> = mem
+                .profile_retirements
+                .values()
+                .filter(|row| row.due_at <= now)
+                .map(|row| (row.due_at, row.pubkey.clone()))
+                .collect();
+            due.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            due.into_iter().map(|(_, pk)| pk).collect()
+        }))
     }
 
     /// Record a failed attempt and back the next one off. Returns how many
     /// attempts have now failed.
     pub(crate) fn record_profile_retirement_failure(&self, pubkey: &str, now: u64) -> Result<u32> {
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let failures: u32 = transaction.query_row(
-            "UPDATE profile_retirements SET attempts=attempts+1 WHERE pubkey=?1
-             RETURNING attempts",
-            [pubkey],
-            |row| row.get(0),
-        )?;
-        transaction.execute(
-            "UPDATE profile_retirements SET due_at=?2 WHERE pubkey=?1",
-            params![pubkey, now.saturating_add(retry_delay_secs(failures))],
-        )?;
-        transaction.commit()?;
-        Ok(failures)
+        self.write_mem(|mem, ops| {
+            let row = mem
+                .profile_retirements
+                .get_mut(pubkey)
+                .ok_or_else(|| anyhow::anyhow!("no pending profile retirement for {pubkey}"))?;
+            row.attempts = row.attempts.saturating_add(1);
+            let failures = row.attempts as u32;
+            row.due_at = now.saturating_add(retry_delay_secs(failures));
+            ops.push(PersistOp::UpsertProfileRetirement(row.clone()));
+            Ok(failures)
+        })
     }
 
     /// Make every retirement due now with a fresh backoff: the relay changed,
     /// so earlier failures say nothing about the next attempt.
     pub(crate) fn reset_profile_retirement_backoff(&self) -> Result<()> {
-        self.conn
-            .execute("UPDATE profile_retirements SET due_at=0, attempts=0", [])?;
-        Ok(())
+        self.write_mem(|mem, ops| {
+            for row in mem.profile_retirements.values_mut() {
+                row.due_at = 0;
+                row.attempts = 0;
+            }
+            ops.push(PersistOp::ResetProfileRetirementBackoff);
+            Ok(())
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn profile_retirement_attempts(&self, pubkey: &str) -> Result<Option<u32>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT attempts FROM profile_retirements WHERE pubkey=?1",
-                [pubkey],
-                |row| row.get(0),
-            )
-            .optional()?)
+        Ok(self.read_mem(|mem| {
+            mem.profile_retirements
+                .get(pubkey)
+                .map(|row| row.attempts as u32)
+        }))
     }
 
     pub(crate) fn complete_profile_retirement(&self, pubkey: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM profile_retirements WHERE pubkey=?1", [pubkey])?;
-        Ok(())
+        self.write_mem(|mem, ops| {
+            if mem.profile_retirements.remove(pubkey).is_some() {
+                ops.push(PersistOp::DeleteProfileRetirement(pubkey.to_string()));
+            }
+            Ok(())
+        })
     }
 }
 

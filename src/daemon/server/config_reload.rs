@@ -140,7 +140,7 @@ fn provider_for(
     runtime: Arc<crate::nostr_runtime::NostrRuntime>,
     view: Arc<crate::fabric::nip29::view::Nip29ViewStore>,
     config: &Config,
-    store: &Arc<StoreLock>,
+    store: &Store,
     management_pubkey: nostr::key::PublicKey,
 ) -> Arc<Nip29Provider> {
     Arc::new(Nip29Provider::new(

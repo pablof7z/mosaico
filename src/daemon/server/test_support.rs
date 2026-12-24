@@ -48,7 +48,7 @@ impl DaemonState {
         let view = Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default());
         let store = Store::open_memory().expect("in-memory store");
         let telemetry = telemetry::TelemetryState::for_tests();
-        let store = Arc::new(StoreLock::with_observer(store, telemetry.clone()));
+        store.set_lock_observer(telemetry.clone());
         let provider = Arc::new(Nip29Provider::new(
             nostr.clone(),
             view.clone(),

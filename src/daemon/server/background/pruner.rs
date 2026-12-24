@@ -43,12 +43,8 @@ pub fn spawn_pruner(state: Arc<DaemonState>) {
                 continue;
             }
 
-            let store = state.store.clone();
-            let prune_result =
-                tokio::task::spawn_blocking(move || store.lock().prune_retained_state(now)).await;
-
-            match prune_result {
-                Ok(Ok(report)) if report.total() > 0 => tracing::debug!(
+            match state.store.prune_retained_state(now) {
+                Ok(report) if report.total() > 0 => tracing::debug!(
                     delivered_inbox = report.delivered_inbox,
                     completed_event_claims = report.completed_event_claims,
                     native_turn_attempts = report.native_turn_attempts,
@@ -56,14 +52,10 @@ pub fn spawn_pruner(state: Arc<DaemonState>) {
                     event_arrivals = report.event_arrivals,
                     "pruned retained state"
                 ),
-                Ok(Ok(_)) => {}
-                Ok(Err(e)) => tracing::error!(
+                Ok(_) => {}
+                Err(e) => tracing::error!(
                     error = %format!("{e:#}"),
                     "state retention prune failed"
-                ),
-                Err(e) => tracing::error!(
-                    error = %e,
-                    "state retention prune task failed"
                 ),
             }
         }
