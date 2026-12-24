@@ -1,12 +1,12 @@
 use super::SELF_PK;
+use crate::state::StoreLock;
 use crate::state::{RegisterSession, Store};
-use std::sync::Mutex;
 
 #[test]
 fn first_turn_explains_unscoped_state_without_fake_channel_warnings() {
-    let store = Mutex::new(Store::open_memory().unwrap());
+    let store = StoreLock::new(Store::open_memory().unwrap());
     let session = {
-        let store = store.lock().unwrap();
+        let store = store.lock();
         store
             .reserve_hook_session_for_test(&RegisterSession {
                 pubkey: SELF_PK.into(),

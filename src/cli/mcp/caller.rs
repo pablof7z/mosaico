@@ -31,7 +31,10 @@ pub(super) async fn resolve(
     let channel = crate::workspace::channel_for_path_or_bail(
         &std::env::current_dir().context("resolving MCP working directory")?,
     )?;
-    let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
+    let mut client = crate::daemon::client::Client::connect_or_spawn_as(
+        crate::daemon::protocol::CallerKind::Mcp,
+    )
+    .await?;
     let value = client
         .call(
             "mcp_actor_resolve",

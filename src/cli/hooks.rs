@@ -4,11 +4,14 @@ use std::path::PathBuf;
 
 mod agy;
 mod applicability;
+mod budget;
 mod kimi_stop;
 mod observation;
 mod pre_tool;
 mod prompt;
 mod registry;
+
+pub(crate) use budget::HookBudget;
 
 pub(super) use observation::ObservedHarnessProcess;
 use observation::{
@@ -109,6 +112,8 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
 
     note_empty_session_id(host, &hook_type, &sid, obj);
 
+    let budget = HookBudget::new(host.name(), &hook_type);
+
     match hook_type.as_str() {
         "session-start" => {
             if host.name() == "agy" && !agy::check_session_start(obj) {
@@ -137,16 +142,19 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
                 return Ok(());
             }
 
-            if let Err(e) = report_observation(observation::SessionObservation {
-                host,
-                observed_harness,
-                agent_slug: &agent_slug,
-                cwd: &cwd,
-                harness_session_id,
-                resume_id,
-                watch_pid,
-                profile: profile.clone(),
-            })
+            if let Err(e) = report_observation(
+                &budget,
+                observation::SessionObservation {
+                    host,
+                    observed_harness,
+                    agent_slug: &agent_slug,
+                    cwd: &cwd,
+                    harness_session_id,
+                    resume_id,
+                    watch_pid,
+                    profile: profile.clone(),
+                },
+            )
             .await
             {
                 let detail = format!("{e:#}");
@@ -156,7 +164,7 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
         }
         "session-end" => {
             if !sid.is_empty() {
-                session_end_hook(sid, host.name())?;
+                session_end_hook(&budget, sid, host.name()).await?;
             }
         }
         "user-prompt-submit" => {
@@ -164,16 +172,19 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
             if !sid.is_empty() {
                 let (watch_pid, observed_harness) = observed_process_info(obj);
                 if let Some(observed_harness) = observed_harness {
-                    if let Err(e) = report_observation(observation::SessionObservation {
-                        host,
-                        observed_harness,
-                        agent_slug: &agent_slug,
-                        cwd: &cwd,
-                        harness_session_id: Some(sid.clone()),
-                        resume_id: resume_id.clone(),
-                        watch_pid,
-                        profile,
-                    })
+                    if let Err(e) = report_observation(
+                        &budget,
+                        observation::SessionObservation {
+                            host,
+                            observed_harness,
+                            agent_slug: &agent_slug,
+                            cwd: &cwd,
+                            harness_session_id: Some(sid.clone()),
+                            resume_id: resume_id.clone(),
+                            watch_pid,
+                            profile,
+                        },
+                    )
                     .await
                     {
                         let detail = format!("{e:#}");
@@ -188,25 +199,27 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
                 }
             }
             let user_prompt = extract_user_prompt(obj);
-            let result = turn_start(sid.clone(), emit, degraded_notice, user_prompt).await?;
+            let result =
+                turn_start(&budget, sid.clone(), emit, degraded_notice, user_prompt).await?;
             if host.name() == "goose" {
                 crate::goose_integration::sync_hook_context(&hook_type, result.context.as_deref())?;
             }
         }
         "post-tool-use" => {
             let explicit = if sid.is_empty() { None } else { Some(sid) };
-            let result = turn_check(explicit.clone(), emit).await?;
+            let result = turn_check(&budget, explicit.clone(), emit).await?;
             if host.name() == "goose" {
                 crate::goose_integration::sync_hook_context(&hook_type, result.context.as_deref())?;
             }
         }
         "pre-tool-use" => {
-            if let Some(output) = pre_tool::check(host, &sid, &cwd, &raw).await {
+            if let Some(output) = pre_tool::check(&budget, host, &sid, &cwd, &raw).await {
                 println!("{output}");
             }
         }
         "pre-invocation" | "stop" if host.name() == "agy" => {
             let args = agy::DispatchArgs {
+                budget: &budget,
                 hook_type: &hook_type,
                 host,
                 sid: &sid,
@@ -219,7 +232,7 @@ async fn hook_dispatch(host_name: String, hook_type: String, raw: serde_json::Va
             };
             agy::dispatch(args).await?;
         }
-        "stop" => kimi_stop::run(host, &sid, emit).await?,
+        "stop" => kimi_stop::run(&budget, host, &sid, emit).await?,
         other => {
             // Fail open: unknown hook types are ignored so future harness
             // versions can add hooks without breaking this binary.

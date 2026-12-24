@@ -45,7 +45,8 @@ async fn run_with_lock(
     reconcile::leftover_startup_state(&store)?;
     let nostr = Arc::new(nostr_open::open(&cfg)?);
     let view = Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default());
-    let store = Arc::new(Mutex::new(store));
+    let telemetry = telemetry::TelemetryState::spawn(storage.incidents_dir.clone());
+    let store = Arc::new(StoreLock::with_observer(store, telemetry.clone()));
     let provider = Arc::new(Nip29Provider::new(
         nostr.clone(),
         view.clone(),
@@ -59,6 +60,7 @@ async fn run_with_lock(
     let presence_publisher = crate::presence_publisher::PresencePublisher::spawn(provider.clone());
     let state = Arc::new(DaemonState {
         store,
+        telemetry,
         provider,
         nostr,
         nip29_view: Arc::new(std::sync::RwLock::new(view)),
@@ -271,11 +273,10 @@ pub(in crate::daemon::server) async fn serve_connection(
                 break;
             }
             "session_start" => {
-                handle_session_start(&state, req.id, &req.params, &mut writer).await?;
+                execute_observed_rpc(&state, &req, &mut writer).await?;
             }
             _ => {
-                let resp = dispatch(&state, &req).await;
-                write_json(&mut writer, &resp).await?;
+                execute_observed_rpc(&state, &req, &mut writer).await?;
             }
         }
     }
@@ -322,7 +323,7 @@ pub(in crate::daemon::server) async fn handle_session_start<W: AsyncWriteExt + U
     id: u64,
     params: &serde_json::Value,
     writer: &mut W,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let progress = InitProgress::new(tx);
     let fut = rpc_session_start(state, params, Some(progress));
@@ -341,11 +342,114 @@ pub(in crate::daemon::server) async fn handle_session_start<W: AsyncWriteExt + U
         write_json(writer, &Response::item(id, item)).await?;
     }
 
-    let resp = match result {
-        Ok(v) => Response::ok(id, v),
-        Err(e) => Response::err(id, "rpc_error", format!("{e:#}")),
+    let (resp, err_msg) = match result {
+        Ok(v) => (Response::ok(id, v), None),
+        Err(e) => {
+            let msg = format!("{e:#}");
+            (Response::err(id, "rpc_error", msg.clone()), Some(msg))
+        }
     };
-    write_json(writer, &resp).await
+    write_json(writer, &resp).await?;
+    Ok(err_msg)
+}
+
+async fn execute_observed_rpc<W: AsyncWriteExt + Unpin>(
+    state: &Arc<DaemonState>,
+    req: &Request,
+    writer: &mut W,
+) -> Result<()> {
+    use crate::daemon::protocol::ERR_DEADLINE_EXCEEDED;
+    use crate::daemon::telemetry_types::{RpcOutcome, RpcRecord};
+
+    let started = Instant::now();
+    state.telemetry.rpc_started();
+    let acc = Arc::new(telemetry::RpcSpanAccumulator::default());
+
+    let deadline_ms = req.context.deadline_ms;
+    let exec_result: Result<Option<String>> = if deadline_ms == Some(0) {
+        let msg = format!("request deadline already expired for {}", req.method);
+        let resp = Response::err(req.id, ERR_DEADLINE_EXCEEDED, msg.clone());
+        match write_json(writer, &resp).await {
+            Ok(()) => Ok(Some(msg)),
+            Err(err) => Err(err),
+        }
+    } else if req.method == "health" {
+        let snapshot = state.telemetry.health_snapshot();
+        let resp = match serde_json::to_value(&snapshot) {
+            Ok(val) => Response::ok(req.id, val),
+            Err(err) => Response::err(req.id, "rpc_error", format!("{err:#}")),
+        };
+        match write_json(writer, &resp).await {
+            Ok(()) => Ok(None),
+            Err(err) => Err(err),
+        }
+    } else {
+        telemetry::ACTIVE_RPC_SPAN
+            .scope(acc.clone(), async {
+                if req.method == "session_start" {
+                    handle_session_start(state, req.id, &req.params, writer).await
+                } else {
+                    let resp = dispatch(state, req).await;
+                    let err_msg = match &resp.payload {
+                        crate::daemon::protocol::ResponsePayload::Error(err) => {
+                            Some(err.message.clone())
+                        }
+                        _ => None,
+                    };
+                    write_json(writer, &resp).await?;
+                    Ok(err_msg)
+                }
+            })
+            .await
+    };
+
+    state.telemetry.rpc_finished();
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let (store_wait_ms, store_hold_ms) = acc.snapshot();
+    let (outcome, error) = match &exec_result {
+        Err(io_err) if is_caller_disconnect(io_err) => {
+            (RpcOutcome::CallerDisconnected, Some(format!("{io_err:#}")))
+        }
+        Err(io_err) => (RpcOutcome::Error, Some(format!("{io_err:#}"))),
+        Ok(_) if deadline_ms == Some(0) => (
+            RpcOutcome::DeadlineExceeded,
+            Some("request deadline already expired".to_string()),
+        ),
+        Ok(Some(msg)) => (RpcOutcome::Error, Some(msg.clone())),
+        Ok(None) if deadline_ms.is_some_and(|d| elapsed_ms > d) => (
+            RpcOutcome::DeadlineExceeded,
+            Some(format!(
+                "elapsed {elapsed_ms}ms exceeded deadline {deadline_ms:?}ms"
+            )),
+        ),
+        Ok(None) => (RpcOutcome::Ok, None),
+    };
+
+    state.telemetry.record_rpc(RpcRecord {
+        ts_ms: telemetry::now_millis(),
+        method: req.method.clone(),
+        caller: req.context.caller,
+        trace_id: req.context.trace_id.clone(),
+        elapsed_ms,
+        deadline_ms,
+        store_wait_ms,
+        store_hold_ms,
+        outcome,
+        error,
+    });
+
+    exec_result.map(|_| ())
+}
+
+fn is_caller_disconnect(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            )
+        })
+    })
 }
 
 fn is_transient_accept_error(err: &std::io::Error) -> bool {

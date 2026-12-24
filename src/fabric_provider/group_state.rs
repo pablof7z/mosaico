@@ -120,7 +120,7 @@ mod tests {
     use crate::fabric::nip29::view::Nip29ViewStore;
     use crate::nostr_runtime::tests::relay::{AckMode, TestRelay};
     use nostr::prelude::{Event, EventBuilder, FinalizeEvent, Keys, Kind, Tag};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     fn group_records(relay_keys: &Keys, group: &str, admin: &Keys) -> Vec<Event> {
         let pk = admin.public_key().to_hex();
@@ -155,7 +155,9 @@ mod tests {
         let provider = Nip29Provider::new(
             Arc::clone(&runtime),
             Arc::clone(&view),
-            Arc::new(Mutex::new(crate::state::Store::open_memory().unwrap())),
+            Arc::new(crate::state::StoreLock::new(
+                crate::state::Store::open_memory().unwrap(),
+            )),
             admin.public_key(),
             None,
             Vec::new(),
@@ -190,7 +192,9 @@ mod tests {
         let provider = Nip29Provider::new(
             Arc::clone(&runtime),
             Arc::clone(&view),
-            Arc::new(Mutex::new(crate::state::Store::open_memory().unwrap())),
+            Arc::new(crate::state::StoreLock::new(
+                crate::state::Store::open_memory().unwrap(),
+            )),
             admin.public_key(),
             None,
             Vec::new(),

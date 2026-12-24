@@ -97,7 +97,7 @@ fn rpc(
     writeln!(
         writer,
         "{}",
-        serde_json::json!({"id": 1, "method": method, "params": params})
+        serde_json::json!({"id": 1, "method": method, "params": params, "context": {"caller": "probe"}})
     )?;
     let mut line = String::new();
     reader.read_line(&mut line)?;

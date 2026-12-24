@@ -259,7 +259,7 @@ fn rpc(socket: &Path, method: &str) -> Result<serde_json::Value, String> {
     writeln!(
         writer,
         "{}",
-        serde_json::json!({"id": 1, "method": method, "params": {}})
+        serde_json::json!({"id": 1, "method": method, "params": {}, "context": {"caller": "probe"}})
     )
     .map_err(|error| error.to_string())?;
     let mut response = String::new();

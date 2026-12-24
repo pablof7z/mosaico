@@ -5,7 +5,7 @@
 use crate::domain::{DomainEvent, Profile};
 use crate::fabric_provider::Nip29Provider;
 use crate::presence_publisher::{drive, DriveMeta};
-use crate::state::{Session, Store};
+use crate::state::{Session, Store, StoreLock};
 use crate::util::now_secs;
 use anyhow::Result;
 use nostr::key::Keys;
@@ -53,10 +53,11 @@ impl EngineParams {
 ///
 /// Store access goes through the shared `Arc<Mutex<Store>>`; the guard is held
 /// only across the synchronous rusqlite calls, NEVER across `.await`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_session_in_daemon(
     p: EngineParams,
     provider: std::sync::Arc<Nip29Provider>,
-    store: std::sync::Arc<Mutex<Store>>,
+    store: std::sync::Arc<StoreLock>,
     cancel: std::sync::Arc<tokio::sync::Notify>,
     status: std::sync::Arc<Mutex<crate::reconcile::StatusReconciler>>,
     presence_publisher: crate::presence_publisher::PresencePublisher,
@@ -69,7 +70,7 @@ pub(crate) async fn run_session_in_daemon(
 
     macro_rules! st {
         ($f:expr) => {{
-            let g = store.lock().expect("store mutex poisoned");
+            let g = store.lock();
             #[allow(clippy::redundant_closure_call)]
             ($f)(&*g)
         }};

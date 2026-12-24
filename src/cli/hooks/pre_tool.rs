@@ -18,6 +18,7 @@ impl Access {
 }
 
 pub(super) async fn check(
+    budget: &super::HookBudget,
     host: &HostDef,
     session_id: &str,
     cwd: &Path,
@@ -37,7 +38,8 @@ pub(super) async fn check(
         "access": access.as_str(),
         "path": path,
     }));
-    let result = super::super::daemon_call_hook_async("cross_project_path_classify", params)
+    let result = budget
+        .call("cross_project_path_classify", params)
         .await
         .ok()?;
     render(host.name(), &result)

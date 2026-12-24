@@ -69,37 +69,14 @@ where
     bail!("could not complete daemon call {method}")
 }
 
-/// One-shot call that NEVER spawns the daemon. For high-frequency fail-open
-/// surfaces that must render nothing when no daemon is running rather than
-/// booting one just to draw a line.
-pub fn call_no_spawn(method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
-    call_no_spawn_with_attempt(method, &params, |m, p| try_call(m, p, false))
-}
-
-/// Ask a running daemon to exit without spawning one. Unlike [`call_no_spawn`],
-/// this also sends `please_exit` to an older-protocol daemon so `daemon stop`,
-/// `restart`, and `reset-state` can cleanly stop an older running binary.
+/// Ask a running daemon to exit without spawning one. Sends `please_exit` to
+/// an older-protocol daemon so `daemon stop`, `restart`, and `reset-state` can
+/// cleanly stop an older running binary.
 pub fn request_shutdown_if_running() -> Result<bool> {
     match try_call("shutdown", &serde_json::json!({}), true) {
         Ok(Outcome::Ok(_) | Outcome::SkewExit) => Ok(true),
         Ok(Outcome::Err(_, msg) | Outcome::DaemonTooNew(msg)) => bail!("{msg}"),
         Err(_) => Ok(false),
-    }
-}
-
-fn call_no_spawn_with_attempt<F>(
-    method: &str,
-    params: &serde_json::Value,
-    mut attempt: F,
-) -> Result<serde_json::Value>
-where
-    F: FnMut(&str, &serde_json::Value) -> std::result::Result<Outcome, TryCallFailure>,
-{
-    match attempt(method, params).map_err(TryCallFailure::into_error)? {
-        Outcome::Ok(v) => Ok(v),
-        Outcome::Err(_code, msg) => bail!("{msg}"),
-        Outcome::DaemonTooNew(msg) => bail!("{msg}"),
-        Outcome::SkewExit => bail!("daemon protocol skew; awaiting respawn"),
     }
 }
 
@@ -135,10 +112,6 @@ impl TryCallFailure {
             phase: FailurePhase::RequestMayHaveBeenDelivered,
             error,
         }
-    }
-
-    fn into_error(self) -> anyhow::Error {
-        self.error
     }
 }
 
@@ -213,6 +186,7 @@ fn try_call(
         id: 1,
         method: method.to_string(),
         params: params.clone(),
+        context: super::protocol::CallContext::new(super::protocol::CallerKind::Cli),
     };
     let request = serde_json::to_string(&req).map_err(|e| TryCallFailure::before(e.into()))?;
     writeln!(w, "{request}").map_err(|e| TryCallFailure::after_request(e.into()))?;

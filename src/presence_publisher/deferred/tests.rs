@@ -130,7 +130,7 @@ async fn a_group_change_requeues_a_parked_status() {
     let provider = Arc::new(Nip29Provider::new(
         Arc::new(crate::nostr_runtime::NostrRuntime::new("wss://relay.invalid").unwrap()),
         view.clone(),
-        Arc::new(Mutex::new(Store::open_memory().unwrap())),
+        Arc::new(crate::state::StoreLock::new(Store::open_memory().unwrap())),
         Keys::generate().public_key(),
         None,
         Vec::new(),
@@ -179,7 +179,7 @@ async fn a_parked_status_is_retried_without_a_group_change() {
     let provider = Arc::new(Nip29Provider::new(
         Arc::new(crate::nostr_runtime::NostrRuntime::new("wss://relay.invalid").unwrap()),
         Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default()),
-        Arc::new(Mutex::new(Store::open_memory().unwrap())),
+        Arc::new(crate::state::StoreLock::new(Store::open_memory().unwrap())),
         Keys::generate().public_key(),
         None,
         Vec::new(),

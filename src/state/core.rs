@@ -193,6 +193,7 @@ fn acquire_open_lock(path: &Path) -> Result<nix::fcntl::Flock<std::fs::File>> {
     let lock_path = PathBuf::from(lock_os);
     let mut file = std::fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(&lock_path)

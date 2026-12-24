@@ -4,7 +4,6 @@ use crate::turn_context::{
     assemble_turn_check_context, render_turn_start_text_for_test,
     render_turn_start_text_with_extension_for_test,
 };
-use std::sync::Mutex;
 
 #[path = "turn_context/delivery.rs"]
 mod delivery;
@@ -25,7 +24,7 @@ fn quiet_non_first_headed_turn_emits_no_context() {
     seed_channel(&store, &view);
     let mut rec = test_session("sess-freeze-2");
     rec.seen_cursor = crate::util::now_secs();
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let ctx = render_turn_start_text_for_test(
         &m,
@@ -44,7 +43,7 @@ fn first_turn_renders_awareness_snapshot_not_session_code() {
     let view = Nip29ViewStore::default();
     seed_channel(&store, &view);
     let rec = test_session("sess-intro");
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
     let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
     assert!(
@@ -104,7 +103,7 @@ fn first_turn_snapshot_uses_bound_instance_identity() {
         [],
     );
     let rec = store.get_session("pk-coder1").unwrap().unwrap();
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
@@ -140,7 +139,7 @@ fn ended_turn_with_cursor_uses_delta_not_snapshot() {
     );
     let mut rec = test_session("sess-ended-turn");
     rec.seen_cursor = 150;
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let text = render_turn_start_text_for_test(
         &m,
@@ -173,7 +172,7 @@ fn first_turn_explains_unhosted_delivery_boundary() {
     let view = Nip29ViewStore::default();
     seed_channel(&store, &view);
     let rec = test_session("sess-unhosted");
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
@@ -195,7 +194,7 @@ fn first_turn_with_live_extension_is_not_unhosted() {
     let view = Nip29ViewStore::default();
     seed_channel(&store, &view);
     let rec = test_session("sess-extension");
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let text = render_turn_start_text_with_extension_for_test(
         &m,
@@ -221,7 +220,7 @@ fn first_turn_does_not_call_an_unavailable_hosted_session_unhosted() {
     seed_channel(&store, &view);
     let mut rec = test_session("sess-with-pty");
     rec.admitted_transport = "pty".into();
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let text = render_turn_start_text_for_test(&m, &view.current(), &rec, BACKEND, "laptop", 0)
         .expect("first-turn intro expected");
@@ -235,7 +234,7 @@ fn turn_check_context_returns_none_when_nothing_due() {
     let store = Store::open_memory().unwrap();
     let view = Nip29ViewStore::default();
     seed_channel(&store, &view);
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
     let ctx = assemble_turn_check_context(
         &m,
         &view.current(),
@@ -271,7 +270,7 @@ fn turn_check_delta_shows_siblings_with_activity_excludes_self() {
     // The viewer's own status also changed — must NOT echo back.
     let own = observed_status("pk-coder", "coder", "My own work", "typing", true, 180, 200);
     install_relay_delivery(&store, &view, [sibling, own], []);
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let text = assemble_turn_check_context(
         &m,
@@ -317,7 +316,7 @@ fn turn_check_delta_suppressed_when_not_due() {
         )],
         [],
     );
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let ctx = assemble_turn_check_context(
         &m,

@@ -23,13 +23,17 @@ pub(super) struct SessionObservation<'a> {
 
 /// Report a normalized session observation to the daemon and return its
 /// authoritative public key.
-pub(super) async fn report_observation(obs: SessionObservation<'_>) -> Result<String> {
+pub(super) async fn report_observation(
+    budget: &super::HookBudget,
+    obs: SessionObservation<'_>,
+) -> Result<String> {
     let pid_is_shared = obs.watch_pid.is_some_and(process_is_shared_host);
     let params = session_start_params(|key| std::env::var(key).ok(), &obs, pid_is_shared);
-    let v = super::super::daemon_call_hook_async_with_items("session_start", params, |item| {
-        render_init_progress(&item);
-    })
-    .await?;
+    let v = budget
+        .call_with_items("session_start", params, |item| {
+            render_init_progress(&item);
+        })
+        .await?;
     let pubkey = v["pubkey"]
         .as_str()
         .context("daemon returned no pubkey")?

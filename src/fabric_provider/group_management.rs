@@ -121,7 +121,7 @@ impl Nip29Provider {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use super::*;
     use crate::fabric::nip29::view::Nip29ViewStore;
@@ -136,7 +136,7 @@ mod tests {
         let provider = Nip29Provider::new(
             runtime,
             view,
-            Arc::new(Mutex::new(Store::open_memory().unwrap())),
+            Arc::new(crate::state::StoreLock::new(Store::open_memory().unwrap())),
             backend.public_key(),
             None,
             Vec::new(),

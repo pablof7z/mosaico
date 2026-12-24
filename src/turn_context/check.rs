@@ -1,6 +1,6 @@
 use crate::fabric::nip29::view::Nip29View;
 use crate::fabric_context::{capture_inputs, inbox_seed, FabricContextInput};
-use crate::state::{Session, Store};
+use crate::state::{Session, StoreLock};
 use anyhow::Result;
 
 use super::reads::{ambient_by_joined_channel, context_instance, joined_channels, take_inbox};
@@ -10,7 +10,7 @@ use super::TurnContext;
 /// hook-parity tests; the daemon calls [`assemble_turn_check`] for the receipt.
 #[cfg(test)]
 pub(crate) fn assemble_turn_check_context(
-    store: &std::sync::Mutex<Store>,
+    store: &StoreLock,
     view: &Nip29View,
     rec: &Session,
     self_host: &str,
@@ -36,7 +36,7 @@ pub(crate) fn assemble_turn_check_context(
 /// Mid-turn context for the PostToolUse `turn_check` hook.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_check(
-    store: &std::sync::Mutex<Store>,
+    store: &StoreLock,
     view: &Nip29View,
     rec: &Session,
     self_host: &str,
@@ -53,13 +53,13 @@ pub(crate) fn assemble_turn_check(
     let self_slug = self_instance.display_slug();
     let self_pubkey = self_instance.pubkey;
     let (joined, joined_read_failed) = {
-        let s = store.lock().expect("store mutex poisoned");
+        let s = store.lock();
         joined_channels(&s, view, rec)
     };
 
     let mut read_failed = joined_read_failed;
     let direct_mentions = {
-        let s = store.lock().expect("store mutex poisoned");
+        let s = store.lock();
         match take_inbox(&s, view, &rec.pubkey, now) {
             Ok(rows) => rows,
             Err(e) => {
@@ -74,7 +74,7 @@ pub(crate) fn assemble_turn_check(
         }
     };
     if let Some(since) = delta_since {
-        let s = store.lock().expect("store mutex poisoned");
+        let s = store.lock();
         let (_ambient, ambient_failed) =
             ambient_by_joined_channel(&s, view, &joined, since, &self_pubkey);
         read_failed |= ambient_failed;
@@ -94,7 +94,7 @@ pub(crate) fn assemble_turn_check(
     // snapshot is empty; the empty-view gate suppresses the injected text exactly
     // as the old early-return did (no delta, no mentions, no warnings → None).
     let inputs = {
-        let s = store.lock().expect("store mutex poisoned");
+        let s = store.lock();
         let headless = crate::session_host::session_is_headless(&s, rec);
         capture_inputs(
             &s,

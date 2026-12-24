@@ -308,7 +308,10 @@ async fn run_subscription(
     let params = json!({ "channel": channel, "backfill": 0, "session": actor });
     let note_uri = uri.clone();
     let stream_result = async {
-        let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
+        let mut client = crate::daemon::client::Client::connect_or_spawn_as(
+            crate::daemon::protocol::CallerKind::Mcp,
+        )
+        .await?;
         client
             .stream("tail", params, move |item| {
                 if super::resources::event_updates_status_resource(&item) {

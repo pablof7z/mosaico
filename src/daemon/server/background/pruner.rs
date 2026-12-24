@@ -44,13 +44,8 @@ pub fn spawn_pruner(state: Arc<DaemonState>) {
             }
 
             let store = state.store.clone();
-            let prune_result = tokio::task::spawn_blocking(move || {
-                store
-                    .lock()
-                    .expect("store mutex poisoned")
-                    .prune_retained_state(now)
-            })
-            .await;
+            let prune_result =
+                tokio::task::spawn_blocking(move || store.lock().prune_retained_state(now)).await;
 
             match prune_result {
                 Ok(Ok(report)) if report.total() > 0 => tracing::debug!(

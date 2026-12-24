@@ -180,9 +180,49 @@ pub(super) enum DaemonAction {
     Restart,
     /// Stop the daemon and prevent hooks from restarting it.
     Stop,
+    /// Probe the running daemon's lock-free readiness and telemetry snapshot.
+    Health(DaemonHealthArgs),
     /// Permanently wipe runtime state for the selected instance while keeping
     /// its configuration, harness definitions, and agent profile declarations.
     ResetState(ResetStateArgs),
+}
+
+#[derive(Args)]
+pub(super) struct DaemonHealthArgs {
+    /// Output the full HealthSnapshot as JSON.
+    #[arg(long)]
+    pub(super) json: bool,
+}
+
+impl Cmd {
+    /// Whether invoking this command signals operator intent to resume using
+    /// Mosaico and should therefore clear the `daemon.inhibit` sentinel.
+    /// Exhaustive match so new read-only/probe subcommands must decide explicitly.
+    pub(super) fn clears_daemon_inhibit(&self) -> bool {
+        match self {
+            Cmd::Harness { action } => !action.is_hook(),
+            Cmd::PtySupervisor(_) => false,
+            Cmd::Daemon(args) => match args.action.as_ref() {
+                Some(
+                    DaemonAction::Stop | DaemonAction::ResetState(_) | DaemonAction::Health(_),
+                ) => false,
+                Some(DaemonAction::Restart) | None => true,
+            },
+            Cmd::Who(_)
+            | Cmd::Resume(_)
+            | Cmd::Session { .. }
+            | Cmd::Channel { .. }
+            | Cmd::Wait(_)
+            | Cmd::Agents(_)
+            | Cmd::Dispatch(_)
+            | Cmd::Mcp(_)
+            | Cmd::My { .. }
+            | Cmd::Setup(_)
+            | Cmd::Uninstall(_)
+            | Cmd::AcpSmoke(_)
+            | Cmd::Fallback(_) => true,
+        }
+    }
 }
 
 #[derive(Args)]

@@ -47,7 +47,8 @@ impl DaemonState {
         let nostr = Arc::new(crate::nostr_runtime::NostrRuntime::new(&relay).unwrap());
         let view = Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default());
         let store = Store::open_memory().expect("in-memory store");
-        let store = Arc::new(Mutex::new(store));
+        let telemetry = telemetry::TelemetryState::for_tests();
+        let store = Arc::new(StoreLock::with_observer(store, telemetry.clone()));
         let provider = Arc::new(Nip29Provider::new(
             nostr.clone(),
             view.clone(),
@@ -65,6 +66,7 @@ impl DaemonState {
         catalog.set_harnesses_for_test(installed_harnesses);
         Arc::new(DaemonState {
             store,
+            telemetry,
             provider,
             nostr,
             nip29_view,

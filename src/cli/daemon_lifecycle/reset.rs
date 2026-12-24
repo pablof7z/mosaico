@@ -21,6 +21,7 @@ const RUNTIME_DIRS: &[&str] = &[
     "harness-profiles",
     "harness-context",
     "logs",
+    "incidents",
 ];
 const CONTROL_FILES: &[&str] = &["daemon.inhibit", "daemon.lock"];
 

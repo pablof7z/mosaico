@@ -92,6 +92,8 @@ pub struct InboxRow {
 
 mod agent_usage;
 mod arrival_cursors;
+mod lock;
+pub use lock::{StoreLock, StoreLockGuard, StoreLockObserver};
 mod locators;
 pub(crate) use locators::{
     LOCATOR_ACP, LOCATOR_APP_SERVER, LOCATOR_NATIVE_RESUME, LOCATOR_PID, LOCATOR_PI_RPC,

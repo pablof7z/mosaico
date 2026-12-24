@@ -11,12 +11,12 @@ use crate::fabric_provider::Nip29Provider;
 use crate::identity;
 use crate::runtime::{self, EngineParams};
 use crate::session::Harness;
-use crate::state::Store;
+use crate::state::{Store, StoreLock};
 use crate::util::{now_secs, pubkey_short};
 use anyhow::{Context, Result};
 use nostr::key::Keys;
 use nostr::prelude::Event;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -47,6 +47,7 @@ mod session_dispatch_handler;
 pub(crate) mod session_ops;
 mod session_records;
 mod state;
+mod telemetry;
 use background::spawn_pruner;
 use demux::spawn_demux;
 use management_command::{handle_management_command, is_management_command_for_backend};
@@ -61,7 +62,8 @@ use state::{
 };
 /// Shared daemon state. Store guards span synchronous rusqlite calls, never `.await`.
 pub struct DaemonState {
-    store: Arc<Mutex<Store>>,
+    store: Arc<StoreLock>,
+    telemetry: Arc<telemetry::TelemetryState>,
     provider: Arc<RwLock<Arc<Nip29Provider>>>,
     nostr: Arc<RwLock<Arc<crate::nostr_runtime::NostrRuntime>>>,
     nip29_view: Arc<RwLock<Arc<crate::fabric::nip29::view::Nip29ViewStore>>>,
@@ -105,9 +107,9 @@ impl DaemonState {
             .unwrap_or_else(|poison| poison.into_inner())
             .clone()
     }
+    #[track_caller]
     pub(crate) fn with_store<R>(&self, f: impl FnOnce(&Store) -> R) -> R {
-        let g = self.store.lock().expect("store mutex poisoned");
-        f(&g)
+        self.store.with(f)
     }
     pub(crate) fn mutate_agent_config<R>(&self, operation: impl FnOnce() -> R) -> R {
         self.agent_config.mutate(operation)

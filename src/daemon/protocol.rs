@@ -12,9 +12,9 @@ use std::time::Duration;
 
 /// The compiled-in protocol version, bumped when client and daemon RPC
 /// contracts must agree.
-// Durable-key launch preflight and repair are daemon-owned. Older daemons do
-// not expose these RPCs, so a mixed client must force a re-exec.
-pub(crate) const PROTOCOL_VERSION_BASE: u32 = 73;
+// Request envelopes now carry required `CallContext` (`caller`, optional
+// `trace_id` and `deadline_ms`) and the daemon exposes the lock-free `health` RPC.
+pub(crate) const PROTOCOL_VERSION_BASE: u32 = 74;
 
 /// Effective protocol version. A client refuses to talk to a daemon whose
 /// protocol differs (older daemon → ask it to exit & respawn; newer daemon →
@@ -112,7 +112,38 @@ where
     })
 }
 
-/// A single RPC request line: `{"id":1,"method":"who","params":{…}}`.
+/// Opaque caller class attached to every daemon RPC request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallerKind {
+    Hook,
+    Cli,
+    Mcp,
+    Pi,
+    Probe,
+}
+
+/// Execution context propagated across the UDS RPC boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallContext {
+    pub caller: CallerKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u64>,
+}
+
+impl CallContext {
+    pub fn new(caller: CallerKind) -> Self {
+        Self {
+            caller,
+            trace_id: None,
+            deadline_ms: None,
+        }
+    }
+}
+
+/// A single RPC request line: `{"id":1,"method":"who","params":{…},"context":{"caller":"cli"}}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
     pub id: u64,
@@ -122,6 +153,7 @@ pub struct Request {
         deserialize_with = "deserialize_params_object"
     )]
     pub params: serde_json::Value,
+    pub context: CallContext,
 }
 
 /// Control frame: a newer client asking an older daemon to exit so it can be
@@ -195,6 +227,9 @@ impl Response {
 /// Error code used when the daemon's protocol is older than the client's; the
 /// client treats this as "exit-and-respawn", not a hard failure.
 pub const ERR_PROTOCOL_SKEW: &str = "protocol_skew";
+
+/// Error code returned when a request arrives with an already-expired deadline.
+pub const ERR_DEADLINE_EXCEEDED: &str = "deadline_exceeded";
 
 // The `who` snapshot DTO is `crate::who_snapshot::WhoSnapshot` (Serialize/
 // Deserialize): the daemon serializes the exact struct the CLI renderers
@@ -277,10 +312,16 @@ mod tests {
 
     #[test]
     fn omitted_or_null_request_params_default_to_empty_object() {
-        let omitted: Request = serde_json::from_str(r#"{"id":7,"method":"who"}"#).unwrap();
+        let omitted: Request =
+            serde_json::from_str(r#"{"id":7,"method":"who","context":{"caller":"cli"}}"#).unwrap();
         assert_eq!(omitted.params, serde_json::json!({}));
-        let explicit_null: Request =
-            serde_json::from_str(r#"{"id":8,"method":"who","params":null}"#).unwrap();
+        assert_eq!(omitted.context.caller, CallerKind::Cli);
+        let explicit_null: Request = serde_json::from_str(
+            r#"{"id":8,"method":"who","params":null,"context":{"caller":"hook","deadline_ms":4500}}"#,
+        )
+        .unwrap();
         assert_eq!(explicit_null.params, serde_json::json!({}));
+        assert_eq!(explicit_null.context.caller, CallerKind::Hook);
+        assert_eq!(explicit_null.context.deadline_ms, Some(4500));
     }
 }

@@ -49,7 +49,7 @@ mod tests {
     use crate::fabric::nip29::view::Nip29ViewStore;
     use crate::nostr_runtime::tests::relay::{AckMode, TestRelay};
     use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::time::Duration;
 
     #[tokio::test]
@@ -73,7 +73,9 @@ mod tests {
         let provider = Nip29Provider::new(
             runtime,
             Arc::new(Nip29ViewStore::default()),
-            Arc::new(Mutex::new(crate::state::Store::open_memory().unwrap())),
+            Arc::new(crate::state::StoreLock::new(
+                crate::state::Store::open_memory().unwrap(),
+            )),
             backend_keys.public_key(),
             None,
             Vec::new(),

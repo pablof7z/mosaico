@@ -136,7 +136,7 @@ fn ping(socket: &Path) -> anyhow::Result<()> {
     writeln!(
         writer,
         "{}",
-        json!({"id": 1, "method": "ping", "params": {}})
+        json!({"id": 1, "method": "ping", "params": {}, "context": {"caller": "probe"}})
     )?;
     let mut line = String::new();
     reader.read_line(&mut line)?;

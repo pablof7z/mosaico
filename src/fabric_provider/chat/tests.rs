@@ -1,13 +1,13 @@
 use super::*;
 use crate::domain::AgentRef;
-use crate::state::Store;
-use std::sync::{Arc, Mutex};
+use crate::state::{Store, StoreLock};
+use std::sync::Arc;
 
 async fn offline_provider() -> Nip29Provider {
     let runtime =
         Arc::new(crate::nostr_runtime::NostrRuntime::new("wss://relay.example.com").unwrap());
     let view = Arc::new(crate::fabric::nip29::view::Nip29ViewStore::default());
-    let store = Arc::new(Mutex::new(Store::open_memory().unwrap()));
+    let store = Arc::new(StoreLock::new(Store::open_memory().unwrap()));
     Nip29Provider::new(
         runtime,
         view,

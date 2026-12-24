@@ -164,7 +164,10 @@ async fn run_subscription(uri: String, channel: Option<String>, writer: SharedWr
         "backfill": 0,
     });
     let stream_result = async {
-        let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
+        let mut client = crate::daemon::client::Client::connect_or_spawn_as(
+            crate::daemon::protocol::CallerKind::Mcp,
+        )
+        .await?;
         client
             .stream("tail", params, move |item| {
                 if event_updates_status_resource(&item) {
@@ -233,7 +236,10 @@ fn operator_params(extra: Value) -> Value {
 }
 
 async fn daemon_call(method: &str, params: Value) -> Result<Value> {
-    let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
+    let mut client = crate::daemon::client::Client::connect_or_spawn_as(
+        crate::daemon::protocol::CallerKind::Mcp,
+    )
+    .await?;
     client.call(method, params).await
 }
 

@@ -2,17 +2,17 @@
 //! this module only remembers which mode the agent has already been told.
 
 use super::HookContextStates;
-use crate::state::Session;
+use crate::state::{Session, StoreLock};
 
 pub(super) fn push_mode_notice(
-    store: &std::sync::Mutex<crate::state::Store>,
+    store: &StoreLock,
     states: &HookContextStates,
     rec: &Session,
     announce_initial: bool,
     warnings: &mut Vec<String>,
 ) {
     let headless = {
-        let store = store.lock().expect("store mutex poisoned");
+        let store = store.lock();
         crate::session_host::session_is_headless(&store, rec)
     };
     let changed = states

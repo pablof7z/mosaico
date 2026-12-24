@@ -100,6 +100,32 @@ fn daemon_reset_state_requires_and_parses_destructive_confirmation() {
 }
 
 #[test]
+fn daemon_health_parses_and_does_not_clear_inhibit() {
+    let cli = Cli::try_parse_from(["mosaico", "daemon", "health", "--json"]).unwrap();
+    let cmd = cli.cmd.expect("expected daemon command");
+    assert!(!cmd.clears_daemon_inhibit());
+    match cmd {
+        Cmd::Daemon(args) => match args.action {
+            Some(DaemonAction::Health(h)) => assert!(h.json),
+            _ => panic!("expected daemon health action"),
+        },
+        _ => panic!("expected daemon command"),
+    }
+
+    let stop_cmd = Cli::try_parse_from(["mosaico", "daemon", "stop"])
+        .unwrap()
+        .cmd
+        .unwrap();
+    assert!(!stop_cmd.clears_daemon_inhibit());
+
+    let restart_cmd = Cli::try_parse_from(["mosaico", "daemon", "restart"])
+        .unwrap()
+        .cmd
+        .unwrap();
+    assert!(restart_cmd.clears_daemon_inhibit());
+}
+
+#[test]
 fn session_end_self_parses() {
     let cli = Cli::try_parse_from(["mosaico", "my", "session", "end", "--self"]).unwrap();
     match cli.cmd.expect("expected my command") {

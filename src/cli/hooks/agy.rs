@@ -89,6 +89,7 @@ pub(super) fn check_session_start(
 }
 
 pub(super) struct DispatchArgs<'a> {
+    pub(super) budget: &'a super::HookBudget,
     pub(super) hook_type: &'a str,
     pub(super) host: &'a HostDef,
     pub(super) sid: &'a str,
@@ -104,6 +105,7 @@ pub(super) async fn dispatch(args: DispatchArgs<'_>) -> Result<()> {
     match args.hook_type {
         "pre-invocation" => {
             run_pre_invocation(
+                args.budget,
                 args.host,
                 args.sid,
                 args.agent_slug,
@@ -115,13 +117,14 @@ pub(super) async fn dispatch(args: DispatchArgs<'_>) -> Result<()> {
             )
             .await
         }
-        "stop" => run_stop(args.sid, args.obj, args.emit).await,
+        "stop" => run_stop(args.budget, args.sid, args.obj, args.emit).await,
         _ => Ok(()),
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_pre_invocation(
+    budget: &super::HookBudget,
     host: &HostDef,
     sid: &str,
     agent_slug: &str,
@@ -136,20 +139,27 @@ pub(super) async fn run_pre_invocation(
         return Ok(());
     }
 
+    let inv = invocation_num(obj);
     let managed = is_managed_transport(|k| std::env::var(k).ok());
     let mut degraded_notice: Option<String> = None;
-    if !managed && !sid.is_empty() {
+    // Only reassert session identity on turn start (`inv == 0`). Mid-turn tool
+    // loops (`inv > 0`) already have an active session and only need the delta
+    // check, avoiding a redundant serial `session_start` RPC inside the 5s cap.
+    if inv == 0 && !managed && !sid.is_empty() {
         if let Some(observed_harness) = observed_harness {
-            if let Err(e) = report_observation(super::observation::SessionObservation {
-                host,
-                observed_harness,
-                agent_slug,
-                cwd,
-                harness_session_id: Some(sid.to_string()),
-                resume_id,
-                watch_pid,
-                profile,
-            })
+            if let Err(e) = report_observation(
+                budget,
+                super::observation::SessionObservation {
+                    host,
+                    observed_harness,
+                    agent_slug,
+                    cwd,
+                    harness_session_id: Some(sid.to_string()),
+                    resume_id,
+                    watch_pid,
+                    profile,
+                },
+            )
             .await
             {
                 let detail = format!("{e:#}");
@@ -159,18 +169,18 @@ pub(super) async fn run_pre_invocation(
         }
     }
 
-    let inv = invocation_num(obj);
     if inv == 0 {
         let user_prompt = extract_user_prompt(obj);
-        let _ = turn_start(sid.to_string(), emit, degraded_notice, user_prompt).await?;
+        let _ = turn_start(budget, sid.to_string(), emit, degraded_notice, user_prompt).await?;
     } else {
         let explicit = (!sid.is_empty()).then(|| sid.to_string());
-        let _ = turn_check(explicit, emit).await?;
+        let _ = turn_check(budget, explicit, emit).await?;
     }
     Ok(())
 }
 
 pub(super) async fn run_stop(
+    budget: &super::HookBudget,
     sid: &str,
     obj: Option<&serde_json::Map<String, serde_json::Value>>,
     emit: EmitFormat,
@@ -188,15 +198,15 @@ pub(super) async fn run_stop(
         StopAction::CheckContinueOrSettle => {
             // Only block Stop for an actual unread direct mention in inbox;
             // never force extra turns for ambient presence deltas or notices.
-            let result = turn_check(Some(sid.to_string()), emit).await?;
+            let result = turn_check(budget, Some(sid.to_string()), emit).await?;
             if result.emitted {
                 // Bounded single continuation: leave the turn active until the
                 // follow-up Stop fires with continuationActive = true.
                 return Ok(());
             }
-            turn_end(sid.to_string()).await
+            turn_end(budget, sid.to_string()).await
         }
-        StopAction::SettleOnly => turn_end(sid.to_string()).await,
+        StopAction::SettleOnly => turn_end(budget, sid.to_string()).await,
     }
 }
 

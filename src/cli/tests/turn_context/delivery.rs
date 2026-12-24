@@ -23,7 +23,7 @@ fn turn_check_chat_shown_once_not_per_tool_call() {
             tags_json: "[]".to_string(),
         }],
     );
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let text = assemble_turn_check_context(
         &m,
@@ -90,7 +90,7 @@ fn turn_check_direct_mentions_surface_from_inbox() {
         )
         .unwrap();
     assert!(newly, "first enqueue is newly parked");
-    let m = Mutex::new(store);
+    let m = crate::state::StoreLock::new(store);
 
     let ctx = assemble_turn_check_context(
         &m,
@@ -104,7 +104,7 @@ fn turn_check_direct_mentions_surface_from_inbox() {
     assert!(ctx.contains("please review this now"), "got: {ctx:?}");
 
     // Drained → marked delivered → not handled-as-pending again.
-    let s = m.lock().unwrap();
+    let s = m.lock();
     assert!(
         s.peek_pending_for_pubkey("pk-coder").unwrap().is_empty(),
         "delivered mention must not remain pending"

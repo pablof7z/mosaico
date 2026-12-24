@@ -48,6 +48,65 @@ pub(super) fn reset_state(args: super::args::ResetStateArgs) -> Result<()> {
     reset::run()
 }
 
+pub(super) async fn health(args: super::args::DaemonHealthArgs) -> Result<()> {
+    use crate::daemon::protocol::{CallContext, CallerKind};
+    use crate::daemon::telemetry_types::{HealthSnapshot, ReadinessState};
+
+    const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+    let result = tokio::time::timeout(PROBE_TIMEOUT, async {
+        let mut client =
+            crate::daemon::client::Client::connect_running_as(CallerKind::Probe).await?;
+        let ctx = CallContext {
+            caller: CallerKind::Probe,
+            trace_id: None,
+            deadline_ms: Some(PROBE_TIMEOUT.as_millis() as u64),
+        };
+        client
+            .call_with_context("health", serde_json::json!({}), ctx)
+            .await
+    })
+    .await;
+
+    let value = match result {
+        Ok(Ok(v)) => v,
+        Ok(Err(err)) => bail!("daemon health probe failed: {err:#}"),
+        Err(_) => bail!(
+            "daemon health probe timed out after {}ms",
+            PROBE_TIMEOUT.as_millis()
+        ),
+    };
+
+    let snapshot: HealthSnapshot = serde_json::from_value(value)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&snapshot)?);
+    } else {
+        println!(
+            "readiness={:?} pid={} uptime={}s in_flight={} store_max_wait_60s={}ms store_max_hold_60s={}ms worst_site={} rpc_errors_60s={} rpc_deadlines_60s={}",
+            snapshot.readiness,
+            snapshot.pid,
+            snapshot.uptime_secs,
+            snapshot.in_flight_rpcs,
+            snapshot.store_max_wait_ms_60s,
+            snapshot.store_max_hold_ms_60s,
+            snapshot.store_worst_site_60s.as_deref().unwrap_or("none"),
+            snapshot.rpc_errors_60s,
+            snapshot.rpc_deadline_breaches_60s,
+        );
+    }
+
+    if snapshot.readiness != ReadinessState::Ready {
+        bail!(
+            "daemon readiness is degraded (store_max_wait_60s={}ms, store_max_hold_60s={}ms, worst_site={}, rpc_errors_60s={}, rpc_deadlines_60s={})",
+            snapshot.store_max_wait_ms_60s,
+            snapshot.store_max_hold_ms_60s,
+            snapshot.store_worst_site_60s.as_deref().unwrap_or("none"),
+            snapshot.rpc_errors_60s,
+            snapshot.rpc_deadline_breaches_60s,
+        );
+    }
+    Ok(())
+}
+
 /// Ask a running daemon to exit without spawning one. Returns whether it is
 /// safe for a caller to start a replacement daemon.
 fn request_shutdown() -> bool {

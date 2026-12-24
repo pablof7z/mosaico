@@ -7,7 +7,7 @@ use super::reads::{ambient_by_joined_channel, context_instance, joined_channels,
 use super::TurnContext;
 use crate::fabric::nip29::view::Nip29View;
 use crate::fabric_context::{capture_inputs, inbox_seed, FabricContextInput};
-use crate::state::{Session, Store};
+use crate::state::{Session, StoreLock};
 use crate::util::now_secs;
 use anyhow::Result;
 
@@ -24,7 +24,7 @@ use anyhow::Result;
 /// [`assemble_turn_start`] and retain the accompanying receipt.
 #[cfg(test)]
 pub(crate) fn render_turn_start_text_for_test(
-    store: &std::sync::Mutex<Store>,
+    store: &StoreLock,
     view: &Nip29View,
     rec: &Session,
     backend_pubkey: &str,
@@ -44,7 +44,7 @@ pub(crate) fn render_turn_start_text_for_test(
 
 #[cfg(test)]
 pub(crate) fn render_turn_start_text_with_extension_for_test(
-    store: &std::sync::Mutex<Store>,
+    store: &StoreLock,
     view: &Nip29View,
     rec: &Session,
     backend_pubkey: &str,
@@ -70,7 +70,7 @@ pub(crate) fn render_turn_start_text_with_extension_for_test(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_start(
-    store: &std::sync::Mutex<Store>,
+    store: &StoreLock,
     view: &Nip29View,
     rec: &Session,
     backend_pubkey: &str,
@@ -96,7 +96,7 @@ pub(crate) fn assemble_turn_start(
     super::headless::push_mode_notice(store, hook_contexts, rec, true, &mut warnings);
 
     let (joined, joined_read_failed) = {
-        let s = store.lock().expect("store mutex poisoned");
+        let s = store.lock();
         joined_channels(&s, view, rec)
     };
 
@@ -129,7 +129,7 @@ pub(crate) fn assemble_turn_start(
 
     if first_turn {
         let history_notices = {
-            let s = store.lock().expect("store mutex poisoned");
+            let s = store.lock();
             match super::history::prejoin_notices(&s, view, rec, &joined, now) {
                 Ok(notices) => notices,
                 Err(error) => {
@@ -181,7 +181,7 @@ pub(crate) fn assemble_turn_start(
     // passive channels, so the marker must fire even if every other read succeeds.
     let mut read_failed = joined_read_failed;
     let mentions = {
-        let s = store.lock().expect("store mutex poisoned");
+        let s = store.lock();
         // A failed inbox claim must NOT render as an empty inbox: log loudly and
         // flag the turn so a visible marker is injected below.
         let mentions = match take_inbox(&s, view, &rec.pubkey, now) {
@@ -214,7 +214,7 @@ pub(crate) fn assemble_turn_start(
     // stateful renderer is the single authority that both produces the injected
     // text and explains it, so the two cannot drift.
     let inputs = {
-        let s = store.lock().expect("store mutex poisoned");
+        let s = store.lock();
         let headless = crate::session_host::session_is_headless(&s, rec);
         capture_inputs(
             &s,

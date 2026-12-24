@@ -9,10 +9,12 @@
 
 pub mod blocking;
 pub mod client;
+pub(crate) mod incidents;
 pub mod protocol;
 pub mod server;
 pub(crate) mod storage_paths;
 pub mod tail_event;
+pub mod telemetry_types;
 
 mod spawn;
 mod startup;
@@ -35,6 +37,12 @@ pub fn lock_path() -> PathBuf {
 /// `$MOSAICO_HOME/daemon.log` — detached daemon stdout+stderr.
 pub fn log_path() -> PathBuf {
     config::mosaico_home().join("daemon.log")
+}
+
+/// `$MOSAICO_HOME/incidents` — cooldown-gated incident reports emitted by the
+/// daemon and clients for external watchers.
+pub fn incidents_dir() -> PathBuf {
+    config::mosaico_home().join("incidents")
 }
 
 /// Last few lines of `daemon.log`, for surfacing a just-crashed daemon's own

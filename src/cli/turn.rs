@@ -37,6 +37,7 @@ pub(super) struct HookContextResult {
 /// silently-dropped reassert would leave the turn un-aware with no visible sign.
 /// It is prepended to whatever the daemon assembles.
 pub(super) async fn turn_start(
+    budget: &super::hooks::HookBudget,
     session: String,
     emit: EmitFormat,
     degraded_notice: Option<String>,
@@ -63,7 +64,7 @@ pub(super) async fn turn_start(
     // degradation marker exists for. If we have one, don't `?`-return and drop it:
     // log the RPC error loudly and still surface the notice so the agent sees the
     // "⚠ Fabric temporarily unavailable" marker instead of a silent un-aware turn.
-    let v = match super::daemon_call_hook_async("turn_start", params).await {
+    let v = match budget.call("turn_start", params).await {
         Ok(v) => v,
         Err(e) => {
             if let Some(notice) = degraded_notice {
@@ -100,12 +101,9 @@ pub(super) async fn turn_start(
     })
 }
 
-/// Mid-turn check for PostToolUse hooks. Thin client: the daemon peeks the
-/// inbox and computes the rate-limited sibling-session delta. Goes through
-/// the sync `daemon::blocking` client, so the actual RPC runs on a blocking
-/// thread under [`super::run_hook_blocking`]'s deadline rather than the async
-/// hook path's — hooks must never hang regardless of which client an RPC uses.
+/// Mid-turn check for PostToolUse / `PreInvocation` (`inv > 0`) hooks.
 pub(super) async fn turn_check(
+    budget: &super::hooks::HookBudget,
     session: Option<String>,
     emit: EmitFormat,
 ) -> Result<HookContextResult> {
@@ -115,27 +113,24 @@ pub(super) async fn turn_check(
             emitted: false,
         });
     }
-    match super::run_hook_blocking(move || {
-        let params = crate::cli::rpc_params(serde_json::json!({
-            "harness_session": session,
-            "inbox_only": matches!(emit, EmitFormat::AgyStopContinue),
-        }));
-        let v = crate::daemon::blocking::call_no_spawn("turn_check", params)?;
-        if let Some(ctx) = v["context"].as_str() {
-            emit_context(ctx, emit);
-            return Ok(HookContextResult {
-                context: Some(ctx.to_string()),
-                emitted: true,
-            });
+    let params = crate::cli::rpc_params(serde_json::json!({
+        "harness_session": session,
+        "inbox_only": matches!(emit, EmitFormat::AgyStopContinue),
+    }));
+    match budget.call("turn_check", params).await {
+        Ok(v) => {
+            if let Some(ctx) = v["context"].as_str() {
+                emit_context(ctx, emit);
+                return Ok(HookContextResult {
+                    context: Some(ctx.to_string()),
+                    emitted: true,
+                });
+            }
+            Ok(HookContextResult {
+                context: None,
+                emitted: false,
+            })
         }
-        Ok(HookContextResult {
-            context: None,
-            emitted: false,
-        })
-    })
-    .await
-    {
-        Ok(result) => Ok(result),
         Err(e) => {
             eprintln!("[mosaico] post-tool-use hook skipped: {e:#}");
             Ok(HookContextResult {
@@ -187,18 +182,16 @@ pub(super) fn render_context_output(content: &str, emit: EmitFormat) -> String {
     }
 }
 
-pub(super) async fn turn_end(session: String) -> Result<()> {
+pub(super) async fn turn_end(budget: &super::hooks::HookBudget, session: String) -> Result<()> {
     if session.is_empty() || crate::daemon::is_inhibited() {
         return Ok(());
     }
-    if let Err(e) = super::run_hook_blocking(move || {
-        crate::daemon::blocking::call_no_spawn(
+    if let Err(e) = budget
+        .call(
             "turn_end",
             crate::cli::rpc_params(serde_json::json!({"harness_session": session})),
-        )?;
-        Ok(())
-    })
-    .await
+        )
+        .await
     {
         eprintln!("[mosaico] stop hook skipped: {e:#}");
     }

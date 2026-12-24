@@ -96,13 +96,6 @@ pub(super) async fn dispatch(state: &Arc<DaemonState>, req: &Request) -> Respons
     };
     match result {
         Ok(v) => Response::ok(req.id, v),
-        Err(e) => {
-            // RPC failures reach the caller as `Response::err`, but that frame was the only record:
-            // nothing server-side recorded that a call failed
-            // or why, making a hook-path failure (which itself only logs to a
-            // stderr no one durably captures) unrecoverable after the fact.
-            tracing::error!(method = %req.method, error = %format!("{e:#}"), "rpc call failed");
-            Response::err(req.id, "rpc_error", format!("{e:#}"))
-        }
+        Err(e) => Response::err(req.id, "rpc_error", format!("{e:#}")),
     }
 }

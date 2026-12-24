@@ -2,7 +2,7 @@ import { createConnection, type Socket } from "node:net"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-export const PROTOCOL = 73
+export const PROTOCOL = 74
 const CLIENT_VERSION = "pi-mosaico"
 const INSTANCE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/
 
@@ -90,7 +90,7 @@ export class DaemonConnection {
           reject(error)
         },
       }
-      this.write({ id, method, params })
+      this.write({ id, method, params, context: { caller: "pi" } })
     })
   }
 
@@ -102,7 +102,7 @@ export class DaemonConnection {
     if (this.pending || this.subscription) throw new Error("Mosaico daemon connection already has a request")
     const id = this.nextId++
     this.subscription = { id, onItem, onEnd }
-    this.write({ id, method, params })
+    this.write({ id, method, params, context: { caller: "pi" } })
     return () => this.close()
   }
 

@@ -60,19 +60,13 @@ pub(crate) fn rpc_params(extra: serde_json::Value) -> serde_json::Value {
 }
 
 pub async fn run(cli: Cli) -> Result<()> {
-    // Any explicit command (except `harness hook`) signals intent to use mosaico, so
-    // clear the daemon stop-inhibit. Hooks honour the sentinel — they must never
-    // restart a daemon the operator explicitly stopped. Reset owns and audits
-    // the inhibitor itself, so it must reach that command without mutation.
-    let resetting_state = matches!(
-        cli.cmd.as_ref(),
-        Some(Cmd::Daemon(args))
-            if matches!(args.action.as_ref(), Some(DaemonAction::ResetState(_)))
-    );
-    if !matches!(
-        cli.cmd.as_ref(),
-        Some(Cmd::Harness { action }) if action.is_hook()
-    ) && !resetting_state
+    // Any explicit command that signals operator intent to use mosaico clears
+    // the daemon stop-inhibit. Hooks, probes, stop, reset, and supervisors
+    // honour the sentinel.
+    if cli
+        .cmd
+        .as_ref()
+        .is_none_or(|cmd| cmd.clears_daemon_inhibit())
         && crate::daemon::is_inhibited()
     {
         crate::daemon::clear_inhibit();
@@ -102,6 +96,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Daemon(args)) => match args.action {
             Some(DaemonAction::Restart) => daemon_lifecycle::restart().await,
             Some(DaemonAction::Stop) => daemon_lifecycle::stop(),
+            Some(DaemonAction::Health(args)) => daemon_lifecycle::health(args).await,
             Some(DaemonAction::ResetState(args)) => daemon_lifecycle::reset_state(args),
             None => crate::daemon::server::run().await,
         },
@@ -180,22 +175,29 @@ pub(super) fn session_pty_wrap_me(session: String) -> Result<()> {
     bail!("cannot pty-wrap-me: {reason}")
 }
 
-pub(super) fn session_end_hook(session: String, harness: &str) -> Result<()> {
+pub(super) async fn session_end_hook(
+    budget: &hooks::HookBudget,
+    session: String,
+    harness: &str,
+) -> Result<()> {
     if crate::daemon::is_inhibited() {
         return Ok(());
     }
     let pubkey = std::env::var("MOSAICO_PUBKEY")
         .ok()
         .filter(|value| !value.is_empty());
-    if let Err(e) = crate::daemon::blocking::call_no_spawn(
-        "session_end",
-        serde_json::json!({
-            "session": pubkey,
-            "harness_session": session,
-            "harness": harness,
-            "cause": "harness_hook",
-        }),
-    ) {
+    if let Err(e) = budget
+        .call(
+            "session_end",
+            serde_json::json!({
+                "session": pubkey,
+                "harness_session": session,
+                "harness": harness,
+                "cause": "harness_hook",
+            }),
+        )
+        .await
+    {
         eprintln!("[mosaico] session-end hook skipped: {e:#}");
     }
     Ok(())
@@ -208,61 +210,6 @@ pub(super) async fn daemon_call_async(
 ) -> Result<serde_json::Value> {
     let mut client = crate::daemon::client::Client::connect_or_spawn().await?;
     client.call(method, params).await
-}
-
-/// Hard caps for hook daemon calls. Hooks are on the harness critical path and
-/// must fail open quickly; slow relay proof happens outside the hook response.
-const HOOK_DAEMON_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Hook-path daemon call: returns `Ok(Null)` when the daemon is inhibited
-/// (after `mosaico daemon stop`) so hooks fail open rather than spawning it.
-pub(super) async fn daemon_call_hook_async(
-    method: &str,
-    params: serde_json::Value,
-) -> Result<serde_json::Value> {
-    if crate::daemon::is_inhibited() {
-        return Ok(serde_json::Value::Null);
-    }
-    tokio::time::timeout(HOOK_DAEMON_TIMEOUT, async {
-        let mut client = crate::daemon::client::Client::connect_running().await?;
-        client.call(method, params).await
-    })
-    .await
-    .context("hook: timed out talking to daemon")?
-}
-
-pub(super) async fn daemon_call_hook_async_with_items<F>(
-    method: &str,
-    params: serde_json::Value,
-    on_item: F,
-) -> Result<serde_json::Value>
-where
-    F: FnMut(serde_json::Value),
-{
-    if crate::daemon::is_inhibited() {
-        return Ok(serde_json::Value::Null);
-    }
-    tokio::time::timeout(HOOK_DAEMON_TIMEOUT, async {
-        let mut client = crate::daemon::client::Client::connect_running().await?;
-        client.call_with_items(method, params, on_item).await
-    })
-    .await
-    .context("hook: timed out talking to daemon")?
-}
-
-/// Runs a blocking hook-path daemon call (the sync `daemon::blocking` client
-/// used by `turn_check`/`turn_end`) on a blocking thread, under the same
-/// [`HOOK_DAEMON_TIMEOUT`] as the async hook path — hooks must never hang
-/// regardless of which client a given RPC happens to use.
-pub(super) async fn run_hook_blocking<F, T>(f: F) -> Result<T>
-where
-    F: FnOnce() -> Result<T> + Send + 'static,
-    T: Send + 'static,
-{
-    tokio::time::timeout(HOOK_DAEMON_TIMEOUT, tokio::task::spawn_blocking(f))
-        .await
-        .context("hook: timed out talking to daemon")?
-        .context("hook: blocking daemon call panicked")?
 }
 
 #[cfg(test)]

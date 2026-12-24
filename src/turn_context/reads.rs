@@ -1,14 +1,14 @@
 use crate::fabric::nip29::view::Nip29View;
-use crate::state::{InboxRow, RelayEvent, Session, Store};
+use crate::state::{InboxRow, RelayEvent, Session, Store, StoreLock};
 use anyhow::Result;
 
 const AMBIENT_CHAT_LIMIT: u32 = 50;
 
 pub(super) fn context_instance(
-    store: &std::sync::Mutex<Store>,
+    store: &StoreLock,
     rec: &Session,
 ) -> crate::identity::SessionIdentity {
-    let guard = store.lock().expect("store mutex poisoned");
+    let guard = store.lock();
     guard
         .session_identity(&rec.pubkey)
         .expect("session identity lookup")
