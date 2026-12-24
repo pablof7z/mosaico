@@ -92,8 +92,11 @@ The agent-facing CLI is `my session`, `session`, `channel`, `wait`, `dispatch`,
 and the read-only `agents list` discovery command.
 
 - Use `mosaico my session` for a full briefing; use `my session status` and
-  the self-lifecycle commands only as described in [Public Work
-  Status](references/public-work-status.md).
+  the self-lifecycle commands (`sleep`, `end`, `kill`, `pty-wrap-me`) only as
+  described in [Public Work Status](references/public-work-status.md). Prefer
+  `mosaico my session sleep --self [--wake-in <dur>]` when finishing work or
+  waiting on a long-running background job so idle sessions close cleanly at
+  turn end while remaining resumable.
 - Use `mosaico session find <query>` to recover a past or current local
   session from its handle, work title, workspace, or runtime facts. It searches
   all local workspaces unless `--workspace` restricts it. When you do not know

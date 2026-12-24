@@ -65,20 +65,32 @@ mosaico my session
 
 Sessions appear as the typed member rows inside the channels they have joined.
 
-## End Or Re-home Only Yourself
+## Sleep, End, Or Re-home Only Yourself
 
 Use self-lifecycle commands only for the current managed session:
 
 ```bash
+mosaico my session sleep --self [--wake-in 1h] [--message "check queued job"]
 mosaico my session end --self
 mosaico my session kill --self
 mosaico my session pty-wrap-me --self
 ```
 
+`sleep` arms voluntary turn-end passivation for a hosted, resumable session
+(headed or headless). It returns immediately so your current turn finishes
+cleanly; once the turn ends and no inbox work is pending, the daemon stops the
+harness process while preserving your identity, channels, and native resume
+locator so a later `@handle` mention or `mosaico <handle>` attach resumes the
+same conversation. Add `--wake-in <dur>` (`30s`, `15m`, `1h`, `2d`) and an
+optional `--message "<text>"` to schedule a durable headless wake-up fallback
+(for example, when sleeping through a slow queued job whose completion hook
+should wake you earlier). Any early wake-up cancels the timer automatically.
+`sleep` refuses unhosted or unresumable sessions.
+
 `end` explicitly stops the runtime record without killing its hosted process;
 harness exit hooks defer PTY-bound classification to the supervisor. `kill`
-stops the hosted process. Use either only when the user asks to end the session
-or the work is conclusively finished.
+stops the hosted process immediately. Prefer `sleep` over `kill` when you want
+to finish your reply cleanly and remain resumable.
 
 Use `pty-wrap-me` only when a session was started outside a daemon-owned PTY
 and needs durable between-turn mention delivery. It kills the manually started
