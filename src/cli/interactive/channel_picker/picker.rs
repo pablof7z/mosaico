@@ -11,7 +11,7 @@ use dialoguer::{theme::ColorfulTheme, Input};
 use ratatui::{backend::CrosstermBackend, layout::Rect, Terminal, TerminalOptions, Viewport};
 use std::{io, time::Duration};
 
-const CHROME_ROWS: u16 = 2;
+const CHROME_ROWS: u16 = 1 + crate::cli::interactive::status_bar::HEIGHT;
 
 struct RawMode;
 

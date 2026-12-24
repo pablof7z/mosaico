@@ -22,7 +22,7 @@ use std::{io, time::Duration};
 use self::state::PickerState;
 pub(super) use self::state::PickerTab;
 
-const CHROME_ROWS: u16 = 2;
+const CHROME_ROWS: u16 = 1 + crate::cli::interactive::status_bar::HEIGHT;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 

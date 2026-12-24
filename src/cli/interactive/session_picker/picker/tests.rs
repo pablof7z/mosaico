@@ -78,7 +78,7 @@ fn state(choices: Vec<HomeChoice>) -> PickerState {
 fn picker_uses_all_non_chrome_terminal_lines() {
     assert_eq!(viewport_height(50), 50);
     assert_eq!(viewport_height(1), 1);
-    assert_eq!(option_lines(12), 10);
+    assert_eq!(option_lines(12), 9);
 }
 
 #[test]

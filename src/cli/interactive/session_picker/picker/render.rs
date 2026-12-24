@@ -1,5 +1,8 @@
 use super::{delete::PendingDelete, state::PickerTab, PickerState};
-use crate::cli::interactive::session_picker::HomeChoice;
+use crate::cli::interactive::{
+    session_picker::HomeChoice,
+    status_bar::{self, StatusItem},
+};
 use ratatui::{
     layout::{Constraint, Layout},
     style::{Color, Modifier, Style},
@@ -19,7 +22,7 @@ mod agent;
 pub(super) fn draw(frame: &mut Frame<'_>, state: &PickerState) {
     let area = frame.area();
     frame.render_widget(Clear, area);
-    if area.height < 3 {
+    if area.height < 1 + status_bar::HEIGHT + 1 {
         frame.render_widget(Paragraph::new("Mosaico"), area);
         return;
     }
@@ -31,7 +34,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &PickerState) {
     let [title_area, options_area, help_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
-        Constraint::Length(1),
+        Constraint::Length(status_bar::HEIGHT),
     ])
     .areas(area);
     let (sessions, agents) = state.counts();
@@ -68,11 +71,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &PickerState) {
             Span::styled(state.project_label(), Style::default().fg(ACCENT)),
         ]);
     } else {
-        title.extend(agent::header_spans(
-            state.harness_label(),
-            state.harness_filter,
-            state.selected_agents.len(),
-        ));
+        title.extend(agent::header_spans(state.selected_agents.len()));
     }
     frame.render_widget(Paragraph::new(Line::from(title)), title_area);
 
@@ -119,36 +118,18 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &PickerState) {
         frame.render_widget(List::new(items), options_area);
     }
 
-    let position = if state.visible.is_empty() {
-        "0/0".to_string()
-    } else {
-        format!("{}/{}", state.cursor + 1, state.visible.len())
-    };
     let confirmation = state.confirmation_text();
     let deletion = delete_notice(state);
-    let footer = confirmation
+    if let Some((message, color)) = confirmation
         .as_deref()
         .map(|prompt| (prompt, WARNING))
         .or_else(|| deletion.as_deref().map(|prompt| (prompt, ERROR)))
         .or_else(|| state.notice.as_ref().map(|notice| (notice.as_str(), ERROR)))
-        .unwrap_or_else(|| (help(state), MUTED));
-    let kind = (confirmation.is_none() && deletion.is_none() && state.notice.is_none())
-        .then(|| {
-            state
-                .current_agent_index()
-                .map(|index| agent::kind_label(state.agent(index).kind))
-        })
-        .flatten();
-    let mut footer_spans = Vec::new();
-    if let Some(kind) = kind {
-        footer_spans.push(Span::styled(kind, Style::default().fg(ACCENT)));
-        footer_spans.push(Span::styled(" · ", Style::default().fg(MUTED)));
+    {
+        status_bar::render_message(frame, help_area, message, color);
+    } else {
+        status_bar::render_actions(frame, help_area, status_items(state));
     }
-    footer_spans.push(Span::styled(
-        format!("{} · {position}", footer.0),
-        Style::default().fg(footer.1),
-    ));
-    frame.render_widget(Paragraph::new(Line::from(footer_spans)), help_area);
 }
 
 fn tab(label: &str, count: usize, active: bool) -> Span<'static> {
@@ -198,25 +179,51 @@ fn delete_notice(state: &PickerState) -> Option<String> {
     }
 }
 
-fn help(state: &PickerState) -> &'static str {
-    if !state.query.is_empty() {
-        return "enter open · type search · ↑↓ move · esc clear";
-    }
-    let Some(index) = state.current_choice() else {
-        return "type search · ←/→ panes · ↑↓ · esc";
-    };
-    match state.choices[index] {
-        HomeChoice::Session(_) => {
-            if state.project_filter.is_some() {
-                "enter attach/restart · ctrl-k kill · ctrl-o older · ctrl-u newer · ctrl-p project · tab all projects · ←/→ start · type search · ↑↓ · esc"
-            } else if state.project_toggle.is_some() {
-                "enter attach/restart · ctrl-k kill · ctrl-o older · ctrl-u newer · ctrl-p project · tab project · ←/→ start · type search · ↑↓ · esc"
-            } else {
-                "enter attach/restart · ctrl-k kill · ctrl-o older · ctrl-u newer · ctrl-p project · ←/→ start · type search · ↑↓ · esc"
+fn status_items(state: &PickerState) -> Vec<StatusItem<'static>> {
+    match state.tab {
+        PickerTab::Sessions => {
+            let mut items = Vec::new();
+            if state.current_choice().is_some() {
+                items.push(StatusItem::action("Attach/Restart", "Enter"));
+                items.push(StatusItem::action("Kill", "ctrl-k"));
             }
+            items.push(StatusItem::action("Older", "ctrl-o"));
+            items.push(StatusItem::action("Newer", "ctrl-u"));
+            items.push(StatusItem::action("Project", "ctrl-p"));
+            if state.project_filter.is_some() {
+                items.push(StatusItem::action("All Projects", "Tab"));
+            } else if state.project_toggle.is_some() {
+                items.push(StatusItem::action("Filter Project", "Tab"));
+            }
+            items.push(StatusItem::action("Start", "←/→"));
+            items
         }
-        HomeChoice::Agent(_) => {
-            "enter launch · ctrl-h harness · ctrl-a all · ctrl-x blacklist · ctrl-e edit · ctrl-d delete · ctrl-space select · ←/→ sessions · type search · ↑↓ · esc"
+        PickerTab::Agents => {
+            let harness_color = state
+                .harness_filter
+                .map(crate::console_style::harness_ratatui_color)
+                .unwrap_or(ACCENT);
+            let harness = StatusItem::styled_action(
+                vec![
+                    Span::styled("Harness: ", Style::default().fg(status_bar::ACTION)),
+                    Span::styled(state.harness_label(), Style::default().fg(harness_color)),
+                ],
+                "ctrl-h",
+            );
+            let Some(index) = state.current_agent_index() else {
+                return vec![harness, StatusItem::action("Sessions", "←/→")];
+            };
+            vec![
+                StatusItem::badge(agent::kind_label(state.agent(index).kind), ACCENT),
+                StatusItem::action("Launch", "Enter"),
+                harness,
+                StatusItem::action("Select All", "ctrl-a"),
+                StatusItem::action("Select", "ctrl-space"),
+                StatusItem::action("Blacklist", "ctrl-x"),
+                StatusItem::action("Edit", "ctrl-e"),
+                StatusItem::action("Delete", "ctrl-d"),
+                StatusItem::action("Sessions", "←/→"),
+            ]
         }
     }
 }
@@ -226,7 +233,7 @@ fn draw_projects(frame: &mut Frame<'_>, projects: &super::project::ProjectPicker
     let [title_area, options_area, help_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
-        Constraint::Length(1),
+        Constraint::Length(status_bar::HEIGHT),
     ])
     .areas(area);
     let query = if projects.query.is_empty() {
@@ -274,9 +281,9 @@ fn draw_projects(frame: &mut Frame<'_>, projects: &super::project::ProjectPicker
     } else {
         frame.render_widget(List::new(items), options_area);
     }
-    frame.render_widget(
-        Paragraph::new("enter select · type filter · ↑↓ move · esc back")
-            .style(Style::default().fg(MUTED)),
+    status_bar::render_actions(
+        frame,
         help_area,
+        vec![StatusItem::action("Select", "Enter")],
     );
 }

@@ -220,14 +220,6 @@ impl PickerState {
         &self.query
     }
 
-    pub(super) fn position_label(&self) -> String {
-        if self.visible.is_empty() {
-            "0/0".into()
-        } else {
-            format!("{}/{}", self.cursor + 1, self.visible.len())
-        }
-    }
-
     pub(super) fn row_count(&self) -> usize {
         self.visible.len()
     }
