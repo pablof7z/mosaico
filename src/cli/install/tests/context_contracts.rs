@@ -113,20 +113,26 @@ fn pi_extension_uses_native_lifecycle_and_tool_boundaries() {
         );
     }
 
-    // The installer must ship every module the extension imports, so a Pi load
-    // never fails on a missing sibling file.
-    let shipped: std::collections::HashSet<&str> = config::PI_EXTENSION_FILES
+    // Both install paths must ship the same TypeScript modules.
+    let package: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../integrations/pi/package.json")).unwrap();
+    let packaged: std::collections::BTreeSet<&str> = package["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|name| name.ends_with(".ts"))
+        .map(|name| {
+            if name == "mosaico.ts" {
+                "index.ts"
+            } else {
+                name
+            }
+        })
+        .collect();
+    let embedded: std::collections::BTreeSet<&str> = config::PI_EXTENSION_FILES
         .iter()
         .map(|(name, _)| *name)
         .collect();
-    for name in [
-        "index.ts",
-        "daemon.ts",
-        "delivery.ts",
-        "protocol.ts",
-        "status.ts",
-        "tools.ts",
-    ] {
-        assert!(shipped.contains(name), "Pi install missing {name}");
-    }
+    assert_eq!(embedded, packaged, "Pi install and package modules differ");
 }

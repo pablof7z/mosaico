@@ -8,6 +8,7 @@ pub const PI_EXTENSION_TS: &str = include_str!("../../../integrations/pi/mosaico
 pub const PI_COMMAND_TS: &str = include_str!("../../../integrations/pi/command.ts");
 pub const PI_DAEMON_TS: &str = include_str!("../../../integrations/pi/daemon.ts");
 pub const PI_DELIVERY_TS: &str = include_str!("../../../integrations/pi/delivery.ts");
+pub const PI_DISPLAY_TS: &str = include_str!("../../../integrations/pi/display.ts");
 pub const PI_PANEL_TS: &str = include_str!("../../../integrations/pi/panel.ts");
 pub const PI_PANEL_MODEL_TS: &str = include_str!("../../../integrations/pi/panel-model.ts");
 pub const PI_PANEL_VIEW_TS: &str = include_str!("../../../integrations/pi/panel-view.ts");
@@ -19,6 +20,7 @@ pub const PI_EXTENSION_FILES: &[(&str, &str)] = &[
     ("command.ts", PI_COMMAND_TS),
     ("daemon.ts", PI_DAEMON_TS),
     ("delivery.ts", PI_DELIVERY_TS),
+    ("display.ts", PI_DISPLAY_TS),
     ("panel.ts", PI_PANEL_TS),
     ("panel-model.ts", PI_PANEL_MODEL_TS),
     ("panel-view.ts", PI_PANEL_VIEW_TS),
