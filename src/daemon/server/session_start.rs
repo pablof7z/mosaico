@@ -24,18 +24,36 @@ pub(in crate::daemon::server) async fn rpc_session_start(
         anyhow::bail!("session_start requires an agent slug");
     }
 
-    let mosaico_home = config::mosaico_home();
-    config::ensure_dir(&mosaico_home)?;
     let facts = params::runtime_facts(&p)?;
     let harness = facts.observed_harness;
+    let harness_name = harness.as_str();
+    let located_pubkey = runtime::resolve_existing_pubkey(state, &p, harness_name)?;
+    let persisted = runtime::reconcile_agent_from_pubkey(state, &mut p, located_pubkey.as_deref())?;
+    if let Some(session) = persisted.as_ref().filter(|session| {
+        !session.admitted_transport.is_empty()
+            && facts.endpoint_provenance == "hook"
+            && facts.claimed_harness != session.observed_harness
+    }) {
+        // A nested harness can inherit the parent's public key and launch
+        // environment. Its claim is diagnostic and cannot rebind the parent.
+        state.with_store(|store| {
+            store.record_claimed_harness(&session.pubkey, &facts.claimed_harness)
+        })?;
+        anyhow::bail!(
+            "hook harness {:?} does not match hosted harness {:?} for agent {:?}",
+            facts.claimed_harness,
+            session.observed_harness,
+            session.agent_slug
+        );
+    }
+
+    let mosaico_home = config::mosaico_home();
+    config::ensure_dir(&mosaico_home)?;
     let cwd = p.resolve_cwd()?;
     state.refresh_agent_catalog()?;
     let work_root = crate::workspace::channel_for_path_or_unscoped(&cwd)?;
     let rel_cwd = crate::workspace::rel_cwd(&cwd)?;
     runtime::bind_workspace(state, &cwd, &work_root)?;
-    let harness_name = harness.as_str();
-    let located_pubkey = runtime::resolve_existing_pubkey(state, &p, harness_name)?;
-    let persisted = runtime::reconcile_agent_from_pubkey(state, &mut p, located_pubkey.as_deref())?;
     let agent = if let Some(existing) = persisted.as_ref() {
         if state.with_store(|store| store.is_derived_session_pubkey(&existing.pubkey))? {
             identity::AgentIdentity::per_session(&existing.agent_slug, harness_name)

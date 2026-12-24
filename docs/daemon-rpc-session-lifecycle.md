@@ -27,9 +27,11 @@ Launch admission persists `observed_harness`, preset, transport, and endpoint
 provenance as immutable facts for that runtime. A hook reports its host string
 separately as `claimed_harness`; the adapter derives `observed_harness` from the
 owned launch environment or a recognized ancestor process. Missing or unknown
-observations fail instead of being guessed from locator shape. Claims are kept
-for mismatch diagnostics and never reclassify a launch-owned runtime, including
-when a dead row is reasserted. Endpoint access always uses the session's exact
+observations fail instead of being guessed from locator shape. A hook for a
+different harness can inherit its parent's public key. If the hook's claim
+differs from the hosted session's observed harness, the daemon records the
+claim for diagnostics and rejects the registration before binding process,
+endpoint, or resume locators. Endpoint access always uses the session's exact
 `(observed_harness, locator_kind)` address. An endpoint is accepted only with an
 explicit matching `endpoint_kind`; missing or mismatched kinds fail before
 locator resolution or persistence.

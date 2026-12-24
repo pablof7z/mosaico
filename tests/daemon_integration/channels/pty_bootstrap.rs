@@ -165,7 +165,7 @@ fn late_session_start_hook_reasserts_pty_bootstrap_session() {
             "session_start",
             serde_json::json!({
                 "agent": agent,
-                "claimed_harness": "codex",
+                "claimed_harness": "opencode",
                 "observed_harness": "opencode",
                 "admitted_transport": "pty",
                 "endpoint_provenance": "hook",
@@ -208,10 +208,42 @@ fn late_session_start_hook_reasserts_pty_bootstrap_session() {
     );
     let reasserted = store.get_session(&first.pubkey).unwrap().unwrap();
     assert_eq!(reasserted.observed_harness, "opencode");
-    assert_eq!(reasserted.claimed_harness, "codex");
+    assert_eq!(reasserted.claimed_harness, "opencode");
     assert_eq!(reasserted.admitted_preset, "test-pty");
     assert_eq!(reasserted.admitted_transport, "pty");
     assert_eq!(reasserted.endpoint_provenance, "launch");
+
+    let nested_session = unique_session("nested-codex");
+    let error = rt().block_on(async {
+        let mut c = Client::connect_or_spawn().await.expect("connect");
+        c.call(
+            "session_start",
+            serde_json::json!({
+                "agent": "codex",
+                "pubkey": &first.pubkey,
+                "claimed_harness": "codex",
+                "observed_harness": "opencode",
+                "endpoint_provenance": "hook",
+                "harness_session": &nested_session,
+                "cwd": &work_dir,
+                "watch_pid": 9999,
+            }),
+        )
+        .await
+        .expect_err("nested hook must not reassert its parent's session")
+    });
+    assert!(error.to_string().contains("does not match hosted harness"));
+    let after_nested_hook = store.get_session(&first.pubkey).unwrap().unwrap();
+    assert_eq!(after_nested_hook.claimed_harness, "codex");
+    assert_eq!(after_nested_hook.child_pid, reasserted.child_pid);
+    assert_eq!(
+        store
+            .native_resume_locator(&first.pubkey, "opencode")
+            .unwrap()
+            .unwrap()
+            .locator_value,
+        native_session
+    );
 
     let _ = mosaico::pty::kill(&pty_id);
     stop_daemon(&home);
