@@ -6,6 +6,7 @@ fn count_rows(s: &Store, table: &str) -> i64 {
         "inbox" => mem.inbox.len() as i64,
         "native_turn_attempts" => mem.native_turn_attempts.len() as i64,
         "event_claims" => mem.event_claims.len() as i64,
+        "event_arrivals" => mem.arrival_by_event.len() as i64,
         _ => panic!("unexpected table {table}"),
     })
 }
