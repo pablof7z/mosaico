@@ -43,13 +43,37 @@ pub(in crate::daemon::server) async fn resolve_pubkey_hex(input: &str) -> Result
     // NIP-05: name@domain
     if let Some((name, domain)) = input.split_once('@') {
         if !domain.is_empty() {
-            let url = format!("https://{domain}/.well-known/nostr.json?name={name}");
-            let json: serde_json::Value = reqwest::get(url)
+            if domain
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'?' | b'#' | b'@'))
+            {
+                anyhow::bail!("NIP-05 domain {domain:?} is invalid");
+            }
+            let mut url = url::Url::parse(&format!("https://{domain}/.well-known/nostr.json"))
+                .with_context(|| format!("building NIP-05 URL for {domain:?}"))?;
+            url.query_pairs_mut().append_pair("name", name);
+            crate::attachment_receive::verify_public_target(&url)
                 .await
-                .with_context(|| format!("NIP-05 HTTP request to {domain} failed"))?
-                .json()
+                .with_context(|| format!("NIP-05 target {domain:?} rejected"))?;
+            let response = nip05_client()?
+                .get(url)
+                .send()
                 .await
-                .context("NIP-05 response is not valid JSON")?;
+                .with_context(|| format!("NIP-05 HTTP request to {domain} failed"))?;
+            let status = response.status();
+            if !status.is_success() {
+                anyhow::bail!("NIP-05 HTTP request to {domain} returned {status}");
+            }
+            let bytes = response
+                .bytes()
+                .await
+                .with_context(|| format!("reading NIP-05 response from {domain}"))?;
+            const MAX_NIP05_BYTES: usize = 1024 * 1024;
+            if bytes.len() > MAX_NIP05_BYTES {
+                anyhow::bail!("NIP-05 response from {domain} exceeded 1 MiB");
+            }
+            let json: serde_json::Value =
+                serde_json::from_slice(&bytes).context("NIP-05 response is not valid JSON")?;
             let hex = json["names"][name]
                 .as_str()
                 .ok_or_else(|| anyhow::anyhow!("NIP-05: name {name:?} not found at {domain}"))?;
@@ -60,6 +84,37 @@ pub(in crate::daemon::server) async fn resolve_pubkey_hex(input: &str) -> Result
     }
 
     anyhow::bail!("cannot parse {input:?} as pubkey (hex/npub) or NIP-05 (user@domain)")
+}
+
+fn nip05_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<std::result::Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    match CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(15))
+            .pool_max_idle_per_host(2)
+            .pool_idle_timeout(std::time::Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| error.to_string())
+    }) {
+        Ok(client) => Ok(client),
+        Err(error) => anyhow::bail!("building NIP-05 HTTP client: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn nip05_rejects_path_injection_and_loopback() {
+        assert!(resolve_pubkey_hex("alice@127.0.0.1:8080/admin#")
+            .await
+            .is_err());
+        assert!(resolve_pubkey_hex("alice@127.0.0.1").await.is_err());
+    }
 }
 
 // ── channel read (backfill + optional live stream) ────────────────────────────

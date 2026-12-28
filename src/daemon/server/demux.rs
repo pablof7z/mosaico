@@ -8,7 +8,7 @@ use super::*;
 use std::collections::{BTreeSet, HashSet};
 
 mod arrival;
-mod attachments;
+pub(in crate::daemon::server) mod attachments;
 mod chat_ops;
 mod claim_outcome;
 mod claim_retries;
@@ -92,7 +92,7 @@ async fn apply_current_since(state: &Arc<DaemonState>, observed: &mut HashSet<St
             continue;
         }
         let first_arrival = arrival::record_before_dispatch(state, &event_id).await;
-        dispatch_inbound(state, event, first_arrival);
+        dispatch_inbound(state, event, &hosted, first_arrival);
     }
 
     apply_status_departures(state, &current_statuses);
@@ -166,9 +166,17 @@ fn apply_status_departures(state: &Arc<DaemonState>, current: &BTreeSet<(String,
     }
 }
 
-/// Decode synchronously, then move only attachment network I/O off the
-/// relay's global demux loop. Routing for that event remains after its files.
-fn dispatch_inbound(state: &Arc<DaemonState>, event: &Event, first_arrival: bool) {
+/// Decode synchronously, then move attachment network I/O off the relay's
+/// global demux loop. Only directed mentions targeting a locally hosted pubkey
+/// on first arrival wait for their attachment directory before routing; ambient
+/// and historical messages route immediately while materializing in the
+/// background so broken ambient URLs can never head-of-line block live traffic.
+fn dispatch_inbound(
+    state: &Arc<DaemonState>,
+    event: &Event,
+    hosted: &[String],
+    first_arrival: bool,
+) {
     tracing::debug!(
         kind = event.kind.as_u16(),
         id = %&event.id.to_hex()[..8],
@@ -177,13 +185,31 @@ fn dispatch_inbound(state: &Arc<DaemonState>, event: &Event, first_arrival: bool
     );
     let decoded = state.provider().decode_product_event(event);
     let now = now_secs();
-    if attachments::required(&decoded) {
-        let state = state.clone();
-        let event = event.clone();
-        tokio::spawn(async move {
-            attachments::materialize(&state, &decoded, &event).await;
-            finish_incoming(&state, &event, decoded, now, first_arrival);
-        });
+    if let Some(attachments) = attachments::attachments_for(&decoded) {
+        let attachments = attachments.to_vec();
+        let event_id = event.id.to_hex();
+        let is_directed_local = first_arrival
+            && matches!(
+                decoded.tail.as_ref(),
+                Some(DomainEvent::ChatMessage(chat))
+                    if chat.mentioned_pubkeys.iter().any(|pk| {
+                        hosted.binary_search(pk).is_ok() || pk == &state.backend_pubkey()
+                    })
+            );
+        if is_directed_local {
+            let state = state.clone();
+            let event = event.clone();
+            tokio::spawn(async move {
+                attachments::materialize(&state, &event_id, &attachments, true).await;
+                finish_incoming(&state, &event, decoded, now, first_arrival);
+            });
+        } else {
+            let bg_state = state.clone();
+            finish_incoming(state, event, decoded, now, first_arrival);
+            tokio::spawn(async move {
+                attachments::materialize(&bg_state, &event_id, &attachments, false).await;
+            });
+        }
     } else {
         finish_incoming(state, event, decoded, now, first_arrival);
     }

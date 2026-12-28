@@ -44,6 +44,49 @@ async fn downloads_nested_labels_and_reuses_redelivery_directory() {
 }
 
 #[test]
+fn download_client_reuses_one_shared_instance() {
+    let first = download_client().unwrap() as *const reqwest::Client;
+    let second = download_client().unwrap() as *const reqwest::Client;
+    assert_eq!(first, second);
+}
+
+#[tokio::test]
+async fn failed_download_leaves_zero_directories_and_is_marked_permanent() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, task) = server(b"wrong-content").await;
+    let attachments = vec![ChatAttachment {
+        url,
+        label: "verification.md".into(),
+        sha256: crate::asset_hash::Sha256Hash::of(b"expected-content").to_hex(),
+    }];
+    let origin = url::Url::parse(&attachments[0].url).unwrap();
+    let error = download(root.path(), "abcdef111111", &attachments, Some(&origin))
+        .await
+        .unwrap_err();
+    assert!(is_permanent_failure(&error));
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    task.abort();
+}
+
+#[test]
+fn concurrent_staging_does_not_splinter_event_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let event_id = "000000111122223333444455556666777788889999aaaabbbbccccddddeeee00";
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let root = root.path().to_path_buf();
+            std::thread::spawn(move || {
+                commit_staged_directory(&root, event_id, &[("a.txt", b"hello".to_vec())]).unwrap()
+            })
+        })
+        .collect();
+    let results: std::collections::HashSet<_> =
+        handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(results.len(), 1);
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn extends_short_id_on_collision_and_never_overwrites() {
     let root = tempfile::tempdir().unwrap();
     let first = event_directory(root.path(), "abcdef111111").unwrap();

@@ -21,6 +21,7 @@ pub(super) fn watch(
     storage: crate::daemon::storage_paths::StoragePaths,
 ) -> Result<ConfigWatcher> {
     let path = storage.config_path.clone();
+    let config_file_name = path.file_name().map(std::ffi::OsStr::to_os_string);
     let parent = path
         .parent()
         .context("selected config path has no parent directory")?
@@ -28,8 +29,10 @@ pub(super) fn watch(
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let mut watcher =
         notify::recommended_watcher(move |result: notify::Result<notify::Event>| match result {
-            Ok(_) => {
-                let _ = tx.send(());
+            Ok(event) => {
+                if event_touches_config(&event, config_file_name.as_deref()) {
+                    let _ = tx.send(());
+                }
             }
             Err(error) => tracing::warn!(%error, "config filesystem watch failed"),
         })
@@ -57,6 +60,16 @@ pub(super) fn watch(
     });
 
     Ok(ConfigWatcher { _watcher: watcher })
+}
+
+fn event_touches_config(event: &notify::Event, config_file_name: Option<&std::ffi::OsStr>) -> bool {
+    let Some(expected) = config_file_name else {
+        return true;
+    };
+    event
+        .paths
+        .iter()
+        .any(|candidate| candidate.file_name() == Some(expected))
 }
 
 async fn reload(state: &Arc<DaemonState>) -> Result<bool> {

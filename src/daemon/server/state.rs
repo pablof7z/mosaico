@@ -314,6 +314,9 @@ pub(super) struct DedupState {
     pub(super) claim_retry_scheduled: tokio::sync::Notify,
     /// The running demux task; replaced (and the old one aborted) on respawn.
     pub(super) demux_task: Mutex<Option<tokio::task::AbortHandle>>,
+    /// Single-flight attachment downloader with failure suppression and
+    /// priority-separated concurrency pools.
+    pub(super) attachments: Arc<super::demux::attachments::AttachmentMaterializer>,
 }
 
 impl DedupState {
@@ -324,6 +327,7 @@ impl DedupState {
             last_status: Mutex::new(HashMap::new()),
             claim_retry_scheduled: tokio::sync::Notify::new(),
             demux_task: Mutex::new(None),
+            attachments: Arc::new(super::demux::attachments::AttachmentMaterializer::new()),
         }
     }
 }

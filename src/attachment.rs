@@ -213,12 +213,7 @@ async fn upload(server: &Url, attachment: &Attachment, keys: &Keys) -> Result<Bl
     let upload_url = server
         .join("upload")
         .context("building Blossom upload URL")?;
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .context("building Blossom upload client")?;
+    let client = upload_client()?;
     let mut response = client
         .put(upload_url.as_str())
         .header("Authorization", format!("Nostr {auth_token}"))
@@ -293,6 +288,24 @@ async fn upload(server: &Url, attachment: &Attachment, keys: &Keys) -> Result<Bl
         url,
         sha256: returned_sha256,
     })
+}
+
+fn upload_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<std::result::Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    match CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(60))
+            .pool_max_idle_per_host(4)
+            .pool_idle_timeout(std::time::Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| error.to_string())
+    }) {
+        Ok(client) => Ok(client),
+        Err(error) => bail!("building Blossom upload client: {error}"),
+    }
 }
 
 #[cfg(test)]

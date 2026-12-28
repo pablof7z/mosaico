@@ -67,8 +67,8 @@ pub(crate) fn keystore_entries(mosaico_home: &Path) -> Vec<KeystoreEntry> {
                 }
                 Err(e) => tracing::error!(
                     path = %path.display(),
-                    error = %e,
-                    "keystore_entries: skipping corrupt agent file"
+                    error = %format!("{e:#}"),
+                    "keystore_entries: failed to load agent file"
                 ),
             }
         }
