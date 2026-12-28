@@ -51,6 +51,12 @@ pub(in crate::daemon::server) fn resolve_recipient(
             })
         }
         Ref::Token(tok) => {
+            if let Some(pubkey) = view.resolve_channel_member_handle_pubkey(my_channel, &tok)? {
+                return Ok(ResolvedRecipient {
+                    pubkey,
+                    channel: my_channel.to_string(),
+                });
+            }
             if let Some(pubkey) = store.pubkey_for_handle(&tok)? {
                 if let Some(identity) = store.session_identity(&pubkey)? {
                     return Ok(ResolvedRecipient {

@@ -256,6 +256,36 @@ fn untyped_profile_with_status_is_not_a_session_handle() {
 }
 
 #[test]
+fn cross_host_channel_member_handle_wins_over_unrelated_local_handle() {
+    let store = SendFixture::new();
+    register_session(&store, "local-household-pk", "codex", "household");
+    let local_handle = store
+        .allocate_handle("local-household-pk", "codex", 1)
+        .unwrap()
+        .handle;
+    store.install_test_group_delivery(TestGroupDelivery::new([
+        TestGroup::new("infrastructure").members(["remote-m1-pk".to_string()])
+    ]));
+    store.install_test_relay_delivery(TestRelayDelivery::new().profiles([
+        profile("local-household-pk", &local_handle, "codex", "m3-host"),
+        profile("remote-m1-pk", &local_handle, "codex", "M1-laptop"),
+    ]));
+
+    let resolved = resolve_recipient(&store, "infrastructure", "m3-host", &local_handle).unwrap();
+    assert_eq!(resolved.pubkey, "remote-m1-pk");
+    assert_eq!(resolved.channel, "infrastructure");
+
+    let by_host = resolve_recipient(
+        &store,
+        "infrastructure",
+        "m3-host",
+        &format!("{local_handle}@M1-laptop"),
+    )
+    .unwrap();
+    assert_eq!(by_host.pubkey, "remote-m1-pk");
+}
+
+#[test]
 fn local_chat_cache_scope_matches_signed_event_target() {
     assert_eq!(chat_publish_scope("sender-room", None, None), "sender-room");
     assert_eq!(

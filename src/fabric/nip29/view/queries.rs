@@ -78,7 +78,6 @@ impl Nip29View {
             .iter()
             .filter(|profile| {
                 !profile.kind.is_backend()
-                    && profile.agent_slug.is_empty()
                     && profile.host == host
                     && (profile.slug == slug || profile.name == name)
             })
@@ -86,6 +85,34 @@ impl Nip29View {
             .collect::<Vec<_>>();
         matches.sort();
         matches.into_iter().next()
+    }
+
+    pub(crate) fn resolve_channel_member_handle_pubkey(
+        &self,
+        channel: &str,
+        handle: &str,
+    ) -> Result<Option<String>> {
+        let handle = handle.trim();
+        let mut matches = self
+            .profiles()
+            .iter()
+            .filter(|profile| {
+                !profile.kind.is_backend()
+                    && !profile.agent_slug.is_empty()
+                    && self.is_channel_member(channel, &profile.pubkey)
+                    && (profile.name == handle || profile.slug == handle)
+            })
+            .map(|profile| profile.pubkey.clone())
+            .collect::<Vec<_>>();
+        matches.sort();
+        matches.dedup();
+        match matches.as_slice() {
+            [] => Ok(None),
+            [pubkey] => Ok(Some(pubkey.clone())),
+            _ => anyhow::bail!(
+                "handle {handle:?} is ambiguous in #{channel} (disambiguate with handle@host or pubkey)"
+            ),
+        }
     }
 
     pub(crate) fn resolve_profile_handle_pubkey(&self, handle: &str) -> Result<Option<String>> {
