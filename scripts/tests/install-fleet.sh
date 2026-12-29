@@ -45,7 +45,7 @@ case "${1:-}" in
     chmod +x bazel-bin/mosaico
     ;;
   info)
-    [[ "${2:-}" == 'bazel-bin' ]]
+    [[ "${2:-} ${3:-} ${4:-}" == '-c opt bazel-bin' ]]
     printf '%s/bazel-bin\n' "${PWD}"
     ;;
   *) exit 2 ;;

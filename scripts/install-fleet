@@ -107,7 +107,7 @@ install_host() {
   (cd "${repo}" && tools/bazelw build -c opt //:mosaico)
   mkdir -p "$(dirname "${binary}")"
   rm -f "${binary}"
-  cp "$(cd "${repo}" && tools/bazelw info bazel-bin)/mosaico" "${binary}"
+  cp "$(cd "${repo}" && tools/bazelw info -c opt bazel-bin)/mosaico" "${binary}"
   chmod +x "${binary}"
   if [[ "$(uname -s)" == "Darwin" ]]; then
     xattr -cr "${binary}"

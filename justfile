@@ -4,7 +4,7 @@ build:
 install:
     tools/bazelw build -c opt //:mosaico
     mkdir -p ~/.local/bin
-    cp "$(tools/bazelw info bazel-bin)/mosaico" ~/.local/bin/mosaico
+    cp "$(tools/bazelw info -c opt bazel-bin)/mosaico" ~/.local/bin/mosaico
     xattr -cr ~/.local/bin/mosaico
     codesign --force --sign - ~/.local/bin/mosaico
 
