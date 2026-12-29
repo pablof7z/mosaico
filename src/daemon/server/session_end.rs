@@ -77,22 +77,21 @@ pub(in crate::daemon::server) async fn rpc_session_kill(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let params: SessionKillParams =
+    let parsed: SessionKillParams =
         serde::Deserialize::deserialize(params).context("parsing session_kill params")?;
-    let selector = params
+    let selector = parsed
         .session
         .as_deref()
         .filter(|session| !session.is_empty());
-    let public = selector
-        .map(|session| {
-            state.with_store(|store| super::resolution::resolve_public_session(store, session))
-        })
-        .transpose()?
-        .flatten();
-    let Some(session) = public else {
-        return kill_unbound_endpoint(params.pty_id.as_deref(), params.forget).await;
+    let public = if let Some(session) = selector {
+        state.with_store(|store| super::resolution::resolve_public_session(store, session))?
+    } else {
+        resolve_session(state, &CallerAnchor::from_params(params)).ok()
     };
-    if params.forget {
+    let Some(session) = public else {
+        return kill_unbound_endpoint(parsed.pty_id.as_deref(), parsed.forget).await;
+    };
+    if parsed.forget {
         return forget_session(state, &session).await;
     }
 

@@ -96,8 +96,11 @@ fn status(args: SessionStatusArgs) -> Result<()> {
 
 fn end(args: SessionEndArgs) -> Result<()> {
     let session = match (args.self_session, args.session) {
-        (true, None) => self_session_anchor("end")?,
-        (false, Some(session)) => session,
+        (true, None) => {
+            ensure_managed_session("end")?;
+            None
+        }
+        (false, Some(session)) => Some(session),
         (false, None) => bail!("provide an npub, hex pubkey, or handle, or use `--self`"),
         (true, Some(_)) => unreachable!("clap conflicts_with prevents this"),
     };
@@ -112,8 +115,8 @@ fn kill(args: SessionKillArgs) -> Result<()> {
     if !args.self_session {
         bail!("`mosaico my session kill` requires `--self`");
     }
-    let session = self_session_anchor("kill")?;
-    super::session_kill(session)
+    ensure_managed_session("kill")?;
+    super::session_kill()
 }
 
 fn sleep(args: SessionSleepArgs) -> Result<()> {
@@ -133,8 +136,8 @@ fn sleep(args: SessionSleepArgs) -> Result<()> {
             None
         }
     };
-    let session = self_session_anchor("sleep")?;
-    super::session_sleep(session, wake_in, args.message)
+    ensure_managed_session("sleep")?;
+    super::session_sleep(wake_in, args.message)
 }
 
 fn pty_wrap_me(args: SessionPtyWrapMeArgs) -> Result<()> {
@@ -145,19 +148,22 @@ fn pty_wrap_me(args: SessionPtyWrapMeArgs) -> Result<()> {
     if !args.self_session {
         bail!("`mosaico my session pty-wrap-me` requires `--self`");
     }
-    let session = self_session_anchor("pty-wrap-me")?;
-    super::session_pty_wrap_me(session)
+    ensure_managed_session("pty-wrap-me")?;
+    super::session_pty_wrap_me()
 }
 
-fn self_session_anchor(verb: &str) -> Result<String> {
-    std::env::var("MOSAICO_PUBKEY")
+fn ensure_managed_session(verb: &str) -> Result<()> {
+    let has_anchor = std::env::var("MOSAICO_PUBKEY")
         .ok()
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "`mosaico my session {verb} --self` must run inside a managed mosaico session"
-            )
-        })
+        .is_some_and(|value| !value.is_empty())
+        || std::env::var("MOSAICO_PTY_SESSION")
+            .ok()
+            .is_some_and(|value| !value.is_empty());
+    if has_anchor {
+        Ok(())
+    } else {
+        bail!("`mosaico my session {verb} --self` must run inside a managed mosaico session")
+    }
 }
 
 #[cfg(test)]
@@ -166,7 +172,9 @@ mod tests {
     use crate::test_env::EnvGuard;
 
     fn outside_any_session() -> EnvGuard {
-        EnvGuard::set("MOSAICO_PUBKEY", "")
+        let mut guard = EnvGuard::set("MOSAICO_PUBKEY", "");
+        guard.set_var("MOSAICO_PTY_SESSION", "");
+        guard
     }
 
     #[test]

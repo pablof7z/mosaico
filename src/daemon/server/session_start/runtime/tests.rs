@@ -137,3 +137,74 @@ async fn shared_pid_does_not_bind_or_resolve_pid_locator() {
         None
     );
 }
+
+#[tokio::test]
+async fn stale_hook_pubkey_without_persisted_session_falls_back_to_live_locator_or_reregister() {
+    let state = DaemonState::new_for_test().await;
+    let stale_pubkey = "143747e659bb9908fbca2c2e0efcd13ddc53061f10cb9b14ccb7ee7750ad9b70";
+    let params = SessionStartParams {
+        agent: "agy".into(),
+        pubkey: Some(stale_pubkey.into()),
+        pty_session: Some("agy-live-pty".into()),
+        endpoint_kind: Some(crate::session_host::transport::TransportKind::Pty),
+        endpoint_provenance: Some("hook".into()),
+        ..Default::default()
+    };
+
+    // First hook after state.db wipe: stale pubkey is absent and PTY has not
+    // re-registered yet, so resolve_existing_pubkey yields None (fresh register).
+    assert_eq!(
+        resolve_existing_pubkey(&state, &params, "agy").unwrap(),
+        None
+    );
+
+    // Once the live PTY re-registers under a new pubkey, subsequent hooks
+    // carrying the same stale MOSAICO_PUBKEY resolve to the new pubkey via PTY.
+    state
+        .with_store(|store| -> anyhow::Result<()> {
+            store.reserve_hook_session_for_test(&crate::state::RegisterSession {
+                pubkey: "reregistered-pk".into(),
+                observed_harness: "agy".into(),
+                agent_slug: "agy".into(),
+                launch_channel_h: "household".into(),
+                work_root: "household".into(),
+                child_pid: None,
+                now: 2,
+            })?;
+            store.put_session_locator(
+                "agy",
+                crate::state::LOCATOR_PTY,
+                "agy-live-pty",
+                "reregistered-pk",
+                2,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    assert_eq!(
+        resolve_existing_pubkey(&state, &params, "agy")
+            .unwrap()
+            .as_deref(),
+        Some("reregistered-pk")
+    );
+}
+
+#[tokio::test]
+async fn launch_pubkey_without_persisted_session_still_fails_reconcile() {
+    let state = DaemonState::new_for_test().await;
+    let missing_pubkey = "143747e659bb9908fbca2c2e0efcd13ddc53061f10cb9b14ccb7ee7750ad9b70";
+    let mut params = SessionStartParams {
+        agent: "agy".into(),
+        pubkey: Some(missing_pubkey.into()),
+        endpoint_provenance: Some("launch".into()),
+        ..Default::default()
+    };
+
+    let located = resolve_existing_pubkey(&state, &params, "agy").unwrap();
+    assert_eq!(located.as_deref(), Some(missing_pubkey));
+    let err = reconcile_agent_from_pubkey(&state, &mut params, located.as_deref())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("has no persisted session"));
+}

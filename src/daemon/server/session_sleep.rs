@@ -5,7 +5,8 @@ use crate::session_host::transport::HostedEndpoint;
 
 #[derive(serde::Deserialize)]
 struct SessionSleepParams {
-    session: String,
+    #[serde(default)]
+    session: Option<String>,
     #[serde(default)]
     wake_in_secs: Option<u64>,
     #[serde(default)]
@@ -16,22 +17,28 @@ pub(in crate::daemon::server) async fn rpc_session_sleep(
     state: &Arc<DaemonState>,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let params: SessionSleepParams =
+    let parsed: SessionSleepParams =
         serde::Deserialize::deserialize(params).context("parsing session_sleep params")?;
-    let selector = params.session.trim();
-    anyhow::ensure!(!selector.is_empty(), "session_sleep requires a session");
 
-    let wake_message = params.wake_message.as_deref().map(str::trim).unwrap_or("");
-    if let Some(secs) = params.wake_in_secs {
+    let wake_message = parsed.wake_message.as_deref().map(str::trim).unwrap_or("");
+    if let Some(secs) = parsed.wake_in_secs {
         anyhow::ensure!(secs >= 1, "wake_in_secs must be at least 1 second");
     } else if !wake_message.is_empty() {
         anyhow::bail!("wake_message requires wake_in_secs");
     }
 
-    let Some(session) =
-        state.with_store(|store| super::resolution::resolve_public_session(store, selector))?
-    else {
-        anyhow::bail!("no local session matched {selector:?}");
+    let session = if let Some(selector) = parsed
+        .session
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        state
+            .with_store(|store| super::resolution::resolve_public_session(store, selector))?
+            .with_context(|| format!("no local session matched {selector:?}"))?
+    } else {
+        resolve_session(state, &CallerAnchor::from_params(params))
+            .context("session_sleep requires a session")?
     };
     anyhow::ensure!(
         session.is_running(),
@@ -60,7 +67,7 @@ pub(in crate::daemon::server) async fn rpc_session_sleep(
     );
 
     let now = now_secs();
-    let wake_at = params.wake_in_secs.map(|secs| now.saturating_add(secs));
+    let wake_at = parsed.wake_in_secs.map(|secs| now.saturating_add(secs));
     let armed = state.with_store(|store| {
         store.arm_session_sleep(
             &session.pubkey,

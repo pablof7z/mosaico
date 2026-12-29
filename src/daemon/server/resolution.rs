@@ -17,6 +17,11 @@ pub(super) use public_session::resolve as resolve_public_session;
 pub(in crate::daemon::server) struct CallerAnchor<'a> {
     /// `--session` operator override: npub, hex pubkey, or current handle.
     pub explicit: Option<&'a str>,
+    /// Ambient `MOSAICO_PUBKEY` inherited from process launch environment.
+    /// Resolved first when present in local state, but falls through to live
+    /// runtime locators (`pty_session` / `harness_session` / `watch_pid`) if
+    /// local state was recreated and the live session re-registered.
+    pub env_pubkey: Option<&'a str>,
     /// The hosted PTY session the caller runs in, resolved via its alias.
     pub pty_session: Option<&'a str>,
     /// Harness-native session id reported by a hook, resolved via its
@@ -49,6 +54,7 @@ impl<'a> CallerAnchor<'a> {
         };
         CallerAnchor {
             explicit: s("session").or_else(|| s("pubkey")),
+            env_pubkey: s("env_pubkey"),
             pty_session: s("pty_session"),
             harness_session: s("harness_session"),
             watch_pid: pid("watch_pid"),
@@ -68,23 +74,41 @@ pub(in crate::daemon::server) fn work_root_for(
 }
 
 /// Resolve the caller's session through the single priority order:
-///   1. explicit `--session` (operator/host override; may name a stopped session)
-///   2. PTY session alias  (live only)
-///   3. harness-session alias  (live only)
-///   4. watch pid alias  (live only)
+///   1. explicit `--session` (operator/host override; may name a stopped session; fails closed)
+///   2. ambient `MOSAICO_PUBKEY` (`env_pubkey`; falls through to live locators if missing from local state)
+///   3. PTY session alias  (live only)
+///   4. harness-session alias  (live only)
+///   5. watch pid alias  (live only)
 ///
 /// Typed runtime locators never become public selectors and never cross generations.
 pub(in crate::daemon::server) fn resolve_session(
     state: &Arc<DaemonState>,
     anchor: &CallerAnchor,
 ) -> Result<Session> {
-    // 1. Explicit `--session`: public operator identity only.
+    // 1. Explicit `--session`: public operator identity only (fail closed).
     if let Some(selector) = anchor.explicit.filter(|s| !s.is_empty()) {
         return state
             .with_store(|s| resolve_public_session(s, selector))?
             .with_context(|| {
                 format!("unknown public session {selector:?}; use an npub, hex pubkey, or handle")
             });
+    }
+    // 2. Ambient `MOSAICO_PUBKEY`: use it when persisted; if local state was
+    // recreated while this process stayed alive, fall through to live runtime
+    // locators so the re-registered session resolves transparently.
+    if let Some(env_pubkey) = anchor.env_pubkey.filter(|s| !s.is_empty()) {
+        if let Some(rec) = state.with_store(|s| resolve_public_session(s, env_pubkey))? {
+            return Ok(rec);
+        }
+        let has_live_locator = anchor.pty_session.is_some_and(|s| !s.is_empty())
+            || (anchor.harness_session.is_some_and(|s| !s.is_empty())
+                && anchor.harness.is_some_and(|s| !s.is_empty()))
+            || (anchor.watch_pid.is_some() && anchor.harness.is_some_and(|s| !s.is_empty()));
+        if !has_live_locator {
+            anyhow::bail!(
+                "unknown public session {env_pubkey:?}; use an npub, hex pubkey, or handle"
+            );
+        }
     }
     // 2. Hosted PTY endpoint (fail closed: never fall through to weaker locators).
     if let Some(pty_session) = anchor.pty_session.filter(|s| !s.is_empty()) {
@@ -222,5 +246,86 @@ mod tests {
         let err = resolve_session(&state, &anchor)
             .expect_err("missing pty_session must not fall through to watch_pid");
         assert!(err.to_string().contains("missing-pty"));
+    }
+
+    #[tokio::test]
+    async fn stale_env_pubkey_falls_through_to_live_pty_session() {
+        let state = DaemonState::new_for_test().await;
+        state
+            .with_store(|store| -> anyhow::Result<()> {
+                store.reserve_hook_session_for_test(&RegisterSession {
+                    pubkey: "pk-reregistered".into(),
+                    observed_harness: "agy".into(),
+                    agent_slug: "agy".into(),
+                    launch_channel_h: "household".into(),
+                    work_root: "household".into(),
+                    child_pid: None,
+                    now: 1,
+                })?;
+                store.put_session_locator(
+                    "agy",
+                    crate::state::LOCATOR_PTY,
+                    "pty-live",
+                    "pk-reregistered",
+                    1,
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let anchor = CallerAnchor {
+            env_pubkey: Some("143747e659bb9908fbca2c2e0efcd13ddc53061f10cb9b14ccb7ee7750ad9b70"),
+            pty_session: Some("pty-live"),
+            ..Default::default()
+        };
+        let resolved = resolve_session(&state, &anchor).unwrap();
+        assert_eq!(resolved.pubkey, "pk-reregistered");
+    }
+
+    #[tokio::test]
+    async fn explicit_session_selector_still_fails_closed_with_live_pty_session() {
+        let state = DaemonState::new_for_test().await;
+        state
+            .with_store(|store| -> anyhow::Result<()> {
+                store.reserve_hook_session_for_test(&RegisterSession {
+                    pubkey: "pk-reregistered".into(),
+                    observed_harness: "agy".into(),
+                    agent_slug: "agy".into(),
+                    launch_channel_h: "household".into(),
+                    work_root: "household".into(),
+                    child_pid: None,
+                    now: 1,
+                })?;
+                store.put_session_locator(
+                    "agy",
+                    crate::state::LOCATOR_PTY,
+                    "pty-live",
+                    "pk-reregistered",
+                    1,
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let anchor = CallerAnchor {
+            explicit: Some("143747e659bb9908fbca2c2e0efcd13ddc53061f10cb9b14ccb7ee7750ad9b70"),
+            pty_session: Some("pty-live"),
+            ..Default::default()
+        };
+        let err = resolve_session(&state, &anchor)
+            .expect_err("explicit --session selector must fail closed");
+        assert!(err.to_string().contains("unknown public session"));
+    }
+
+    #[tokio::test]
+    async fn stale_env_pubkey_without_live_locators_errors() {
+        let state = DaemonState::new_for_test().await;
+        let anchor = CallerAnchor {
+            env_pubkey: Some("143747e659bb9908fbca2c2e0efcd13ddc53061f10cb9b14ccb7ee7750ad9b70"),
+            ..Default::default()
+        };
+        let err = resolve_session(&state, &anchor)
+            .expect_err("stale env_pubkey with no live locators must fail");
+        assert!(err.to_string().contains("unknown public session"));
     }
 }

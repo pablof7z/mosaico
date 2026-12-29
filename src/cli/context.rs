@@ -4,7 +4,7 @@ use serde_json::Value;
 /// "which session am I" identically. The daemon-side mirror is
 /// `CallerAnchor::from_params`.
 pub(crate) struct InvocationContext {
-    session: Option<String>,
+    env_pubkey: Option<String>,
     pty_session: Option<String>,
     harness: Option<&'static str>,
     harness_session: Option<String>,
@@ -30,7 +30,7 @@ impl InvocationContext {
         cwd: Option<String>,
     ) -> Self {
         let var = |key: &str| env(key).filter(|value| !value.is_empty());
-        let session = var("MOSAICO_PUBKEY");
+        let env_pubkey = var("MOSAICO_PUBKEY");
         let pty_session = var("MOSAICO_PTY_SESSION");
         let admitted_harness =
             var("MOSAICO_OBSERVED_HARNESS").and_then(
@@ -64,7 +64,7 @@ impl InvocationContext {
                 (admitted_harness, None, None)
             };
         Self {
-            session,
+            env_pubkey,
             pty_session,
             harness,
             harness_session,
@@ -76,7 +76,7 @@ impl InvocationContext {
 
     pub(crate) fn to_rpc_json(&self) -> Value {
         serde_json::json!({
-            "session": self.session,
+            "env_pubkey": self.env_pubkey,
             "pty_session": self.pty_session,
             "harness": self.harness,
             "harness_session": self.harness_session,
@@ -212,5 +212,22 @@ mod tests {
         assert_eq!(json["harness"], "agy");
         assert!(json["harness_session"].is_null());
         assert_eq!(json["watch_pid"], 92701);
+    }
+
+    #[test]
+    fn mosaico_pubkey_maps_to_env_pubkey_not_explicit_session() {
+        let ctx = InvocationContext::from_env_and_anchor(
+            |key| match key {
+                "MOSAICO_PUBKEY" => Some("stale-pubkey".into()),
+                "MOSAICO_PTY_SESSION" => Some("pty-live".into()),
+                _ => None,
+            },
+            || None,
+            Some("/work/household".into()),
+        );
+        let json = ctx.to_rpc_json();
+        assert_eq!(json["env_pubkey"], "stale-pubkey");
+        assert_eq!(json["pty_session"], "pty-live");
+        assert!(json.get("session").is_none());
     }
 }

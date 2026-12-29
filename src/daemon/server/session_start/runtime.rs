@@ -6,9 +6,19 @@ pub(super) fn resolve_existing_pubkey(
     harness: &str,
 ) -> Result<Option<String>> {
     if let Some(pubkey) = params.pubkey.as_deref().filter(|value| !value.is_empty()) {
-        return crate::idref::normalize_pubkey(pubkey)
-            .map(Some)
-            .context("session_start pubkey must be hex or npub");
+        let normalized = crate::idref::normalize_pubkey(pubkey)
+            .context("session_start pubkey must be hex or npub")?;
+        let persisted = state.with_store(|store| store.get_session(&normalized))?;
+        if persisted.is_some() || params.endpoint_provenance.as_deref() == Some("launch") {
+            return Ok(Some(normalized));
+        }
+        tracing::warn!(
+            pubkey = %normalized,
+            agent = %params.agent,
+            pty_session = ?params.pty_session,
+            harness,
+            "hook session_start pubkey has no persisted session; resolving via live locators or re-registering"
+        );
     }
     let endpoint_pubkey = match params.hosted_endpoint()? {
         Some((endpoint, kind)) => state.with_store(|store| {

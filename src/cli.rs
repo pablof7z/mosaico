@@ -114,18 +114,25 @@ pub async fn run(cli: Cli) -> Result<()> {
 
 // ── session-end ──────────────────────────────────────────────────────────────
 
-pub(super) fn session_end(session: String) -> Result<()> {
+pub(super) fn session_end(session: Option<String>) -> Result<()> {
     if crate::daemon::is_inhibited() {
         return Ok(());
     }
-    let v = crate::daemon::blocking::call(
-        "session_end",
-        serde_json::json!({"session": session, "cause": "manual"}),
-    )?;
+    let (label, params) = match session {
+        Some(selector) => (
+            selector.clone(),
+            serde_json::json!({"session": selector, "cause": "manual"}),
+        ),
+        None => (
+            "current".to_string(),
+            rpc_params(serde_json::json!({"cause": "manual"})),
+        ),
+    };
+    let v = crate::daemon::blocking::call("session_end", params)?;
     if v["ended"].as_bool().unwrap_or(false) {
-        eprintln!("session {session} ended");
+        eprintln!("session {label} ended");
     } else {
-        eprintln!("no such session: {session}");
+        eprintln!("no such session: {label}");
     }
     Ok(())
 }
@@ -134,24 +141,23 @@ pub(super) fn session_end(session: String) -> Result<()> {
 /// and mark it offline (the process-termination counterpart to
 /// [`session_end`], which only touches metadata). Exits non-zero when the
 /// daemon reports process termination failed.
-pub(super) fn session_kill(session: String) -> Result<()> {
+pub(super) fn session_kill() -> Result<()> {
     if crate::daemon::is_inhibited() {
         return Ok(());
     }
-    let v = crate::daemon::blocking::call("session_kill", serde_json::json!({"session": session}))?;
+    let v = crate::daemon::blocking::call("session_kill", rpc_params(serde_json::json!({})))?;
     if v["killed"].as_bool().unwrap_or(false) {
-        eprintln!("session {session} killed");
+        eprintln!("session killed");
         return Ok(());
     }
     let reason = v["reason"].as_str().unwrap_or("process termination failed");
-    bail!("could not kill session {session}: {reason}")
+    bail!("could not kill session: {reason}")
 }
 
 /// Arm voluntary turn-end sleep via `session_sleep`. The daemon stops this
 /// session's hosted process once the current turn finishes and optionally
 /// schedules a headless wake-up timer.
 pub(super) fn session_sleep(
-    session: String,
     wake_in: Option<(String, u64)>,
     wake_message: Option<String>,
 ) -> Result<()> {
@@ -161,11 +167,10 @@ pub(super) fn session_sleep(
     let wake_in_secs = wake_in.as_ref().map(|(_, secs)| *secs);
     crate::daemon::blocking::call(
         "session_sleep",
-        serde_json::json!({
-            "session": session,
+        rpc_params(serde_json::json!({
             "wake_in_secs": wake_in_secs,
             "wake_message": wake_message,
-        }),
+        })),
     )?;
     match wake_in {
         Some((label, _)) => {
@@ -181,21 +186,20 @@ pub(super) fn session_sleep(
 /// Re-home the caller's own session into a fresh daemon-owned PTY. Runs
 /// server-side as one RPC (`session_pty_wrap`) — see
 /// `src/daemon/server/session_pty_wrap.rs` for the kill-then-resume sequence.
-pub(super) fn session_pty_wrap_me(session: String) -> Result<()> {
+pub(super) fn session_pty_wrap_me() -> Result<()> {
     if crate::daemon::is_inhibited() {
         return Ok(());
     }
     let v = crate::daemon::blocking::call(
         "session_pty_wrap",
-        serde_json::json!({
-            "session": session,
+        rpc_params(serde_json::json!({
             "interrupt_working": false,
             "turn_count": 0,
-        }),
+        })),
     )?;
     if v["wrapped"].as_bool().unwrap_or(false) {
         let pty_id = v["pty_id"].as_str().unwrap_or("?");
-        eprintln!("session {session} re-homed into daemon PTY {pty_id}");
+        eprintln!("session re-homed into daemon PTY {pty_id}");
         return Ok(());
     }
     let reason = v["reason"].as_str().unwrap_or("re-home refused");
@@ -217,11 +221,15 @@ pub(super) async fn session_end_hook(
     let pubkey = std::env::var("MOSAICO_PUBKEY")
         .ok()
         .filter(|value| !value.is_empty());
+    let pty_session = std::env::var("MOSAICO_PTY_SESSION")
+        .ok()
+        .filter(|value| !value.is_empty());
     if let Err(e) = budget
         .call(
             "session_end",
             serde_json::json!({
-                "session": pubkey,
+                "env_pubkey": pubkey,
+                "pty_session": pty_session,
                 "harness_session": session,
                 "harness": harness,
                 "cause": "harness_hook",

@@ -25,7 +25,8 @@ use super::*;
 
 #[derive(serde::Deserialize)]
 struct SessionPtyWrapParams {
-    session: String,
+    #[serde(default)]
+    session: Option<String>,
     interrupt_working: bool,
     turn_count: u64,
 }
@@ -93,7 +94,12 @@ pub(in crate::daemon::server) async fn rpc_session_pty_wrap(
 ) -> Result<serde_json::Value> {
     let p: SessionPtyWrapParams =
         serde::Deserialize::deserialize(params).context("parsing session_pty_wrap params")?;
-    let Some(rec) = state.with_store(|s| resolution::resolve_public_session(s, &p.session))? else {
+    let resolved = if let Some(selector) = p.session.as_deref().filter(|value| !value.is_empty()) {
+        state.with_store(|s| resolution::resolve_public_session(s, selector))?
+    } else {
+        resolve_session(state, &CallerAnchor::from_params(params)).ok()
+    };
+    let Some(rec) = resolved else {
         return Ok(refusal("not_found", "no local session matched"));
     };
 
