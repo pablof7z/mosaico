@@ -108,7 +108,7 @@ install_host() {
   mkdir -p "$(dirname "${binary}")"
   rm -f "${binary}"
   cp "$(cd "${repo}" && tools/bazelw info -c opt bazel-bin)/mosaico" "${binary}"
-  chmod +x "${binary}"
+  chmod 755 "${binary}"
   if [[ "$(uname -s)" == "Darwin" ]]; then
     xattr -cr "${binary}"
     codesign --force --sign - "${binary}"
