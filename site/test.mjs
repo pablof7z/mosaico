@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
-const expectedVercelIgnore = `# Deploy only the static workshop site's build inputs.
+const expectedVercelIgnore = `# Deploy only the static site's build inputs.
 /*
 !site
 !skills
@@ -14,6 +14,9 @@ site/*
 !site/index.html
 !site/site.js
 !site/styles.css
+!site/favicon.svg
+!site/fonts
+!site/assets
 
 # The site build reads only the canonical setup skill.
 skills/*
@@ -41,12 +44,34 @@ assert.equal(
 assert.match(gitignore, /^\.vercel\/$/m, 'Vercel project links must remain untracked');
 assert.match(
   html,
-  /Tell your agent: "Go to https:\/\/mosaico\.f7z\.io\/SETUP\.md and follow the instructions\."/,
+  /Go to https:\/\/mosaico\.sh\/SETUP\.md and follow the instructions\./,
 );
+for (const tool of [
+  'Claude Code',
+  'Codex',
+  'OpenCode',
+  'Pi',
+  'AGY',
+  'Goose',
+  'Hermes Agent',
+  'Grok Build',
+  'Kimi Code',
+]) {
+  assert.ok(html.includes(tool), `site must list supported agent: ${tool}`);
+}
 assert.match(css, /@media \(max-width: 800px\)/, 'mobile layout is explicit');
 assert.match(css, /prefers-color-scheme: dark/, 'dark theme is explicit');
 assert.match(css, /prefers-reduced-motion: reduce/, 'reduced motion is explicit');
 assert.doesNotMatch(html, /[—–]/, 'visible copy must not contain long dashes');
+
+for (const asset of [
+  './dist/fonts/ibm-plex-sans-latin.woff2',
+  './dist/fonts/ibm-plex-mono-400-latin.woff2',
+  './dist/assets/related-work-awareness.png',
+  './dist/assets/handoff-to-relevant-agent.png',
+]) {
+  await access(new URL(asset, import.meta.url));
+}
 
 async function exerciseCopy(clipboard) {
   let click;
@@ -77,7 +102,7 @@ assert.equal(copied.button.disabled, false);
 
 const fallback = await exerciseCopy(undefined);
 assert.equal(fallback.button.textContent, 'Copy setup prompt');
-assert.match(fallback.status.textContent, /^Copy this: Go to https:\/\//);
+assert.match(fallback.status.textContent, /^Copy this: Go to https:\/\/mosaico\.sh\/SETUP\.md/);
 assert.equal(fallback.button.disabled, false);
 
 console.log('site tests passed');

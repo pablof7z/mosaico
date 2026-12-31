@@ -10,8 +10,12 @@ const skillSource = join(repoRoot, 'skills', 'mosaico-setup', 'SKILL.md');
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 
-for (const file of ['index.html', 'styles.css', 'site.js']) {
+for (const file of ['index.html', 'styles.css', 'site.js', 'favicon.svg']) {
   await cp(join(siteDir, file), join(output, file));
+}
+
+for (const dir of ['fonts', 'assets']) {
+  await cp(join(siteDir, dir), join(output, dir), { recursive: true });
 }
 
 const setup = await readFile(skillSource, 'utf8');

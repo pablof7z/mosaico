@@ -1,4 +1,4 @@
-# Deploy only the static workshop site's build inputs.
+# Deploy only the static site's build inputs.
 /*
 !site
 !skills
@@ -10,6 +10,9 @@ site/*
 !site/index.html
 !site/site.js
 !site/styles.css
+!site/favicon.svg
+!site/fonts
+!site/assets
 
 # The site build reads only the canonical setup skill.
 skills/*
