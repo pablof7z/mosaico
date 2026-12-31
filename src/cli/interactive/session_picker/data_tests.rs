@@ -206,3 +206,72 @@ fn equal_state_sessions_sort_by_identity_not_last_seen() {
     assert_eq!(first[0].handle, "alpha-codex");
     assert_eq!(refreshed[0].handle, "alpha-codex");
 }
+
+#[test]
+fn offline_sessions_sort_most_recent_first_below_online_sessions() {
+    let value = serde_json::json!({
+        "sessions": [
+            {
+                "pubkey": "1111",
+                "npub": "npub1birch",
+                "handle": "birch-agy",
+                "agent": "agy",
+                "state": "offline",
+                "state_since": 100,
+                "last_seen": 100
+            },
+            {
+                "pubkey": "2222",
+                "npub": "npub1mosaico",
+                "handle": "mosaico-perf",
+                "agent": "mosaico-perf",
+                "state": "offline",
+                "state_since": 500,
+                "last_seen": 500
+            },
+            {
+                "pubkey": "3333",
+                "npub": "npub1delta",
+                "handle": "delta-agy",
+                "agent": "agy",
+                "state": "offline",
+                "state_since": 300,
+                "last_seen": 300
+            },
+            {
+                "pubkey": "4444",
+                "npub": "npub1legacy",
+                "handle": "amber-agy",
+                "agent": "agy",
+                "state": "offline",
+                "state_since": 0,
+                "last_seen": 400
+            },
+            {
+                "pubkey": "5555",
+                "npub": "npub1orbit",
+                "handle": "orbit-agy",
+                "agent": "agy",
+                "state": "idle",
+                "state_since": 50,
+                "last_seen": 50
+            }
+        ]
+    });
+
+    let rows = rows_from_value(&value);
+    let handles = rows
+        .iter()
+        .map(|row| row.handle.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        handles,
+        vec![
+            "orbit-agy",
+            "mosaico-perf",
+            "amber-agy",
+            "delta-agy",
+            "birch-agy",
+        ]
+    );
+}

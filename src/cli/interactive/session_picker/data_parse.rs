@@ -13,10 +13,26 @@ pub(in crate::cli) fn rows_from_value(value: &serde_json::Value) -> Vec<SessionR
         state_rank(b.state)
             .cmp(&state_rank(a.state))
             .then_with(|| b.endpoint_live.cmp(&a.endpoint_live))
+            .then_with(|| {
+                if a.state == SessionState::Offline {
+                    offline_recency(b).cmp(&offline_recency(a))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
             .then_with(|| a.handle.to_lowercase().cmp(&b.handle.to_lowercase()))
             .then_with(|| a.pubkey.cmp(&b.pubkey))
     });
     rows
+}
+
+fn offline_recency(row: &SessionRow) -> (u64, u64) {
+    let primary = if row.state_since > 0 {
+        row.state_since
+    } else {
+        row.last_activity()
+    };
+    (primary, row.last_activity())
 }
 
 fn parse_row(value: &serde_json::Value) -> Option<SessionRow> {
