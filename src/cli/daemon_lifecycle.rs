@@ -81,7 +81,7 @@ pub(super) async fn health(args: super::args::DaemonHealthArgs) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&snapshot)?);
     } else {
         println!(
-            "readiness={:?} pid={} uptime={}s in_flight={} store_max_wait_60s={}ms store_max_hold_60s={}ms worst_site={} rpc_errors_60s={} rpc_deadlines_60s={}",
+            "readiness={:?} pid={} uptime={}s in_flight={} store_max_wait_60s={}ms store_max_hold_60s={}ms worst_site={} rpc_errors_60s={} rpc_deadlines_60s={} rpc_slow_successes_60s={}",
             snapshot.readiness,
             snapshot.pid,
             snapshot.uptime_secs,
@@ -91,17 +91,19 @@ pub(super) async fn health(args: super::args::DaemonHealthArgs) -> Result<()> {
             snapshot.store_worst_site_60s.as_deref().unwrap_or("none"),
             snapshot.rpc_errors_60s,
             snapshot.rpc_deadline_breaches_60s,
+            snapshot.rpc_slow_successes_60s,
         );
     }
 
     if snapshot.readiness != ReadinessState::Ready {
         bail!(
-            "daemon readiness is degraded (store_max_wait_60s={}ms, store_max_hold_60s={}ms, worst_site={}, rpc_errors_60s={}, rpc_deadlines_60s={})",
+            "daemon readiness is degraded (store_max_wait_60s={}ms, store_max_hold_60s={}ms, worst_site={}, rpc_errors_60s={}, rpc_deadlines_60s={}, rpc_slow_successes_60s={})",
             snapshot.store_max_wait_ms_60s,
             snapshot.store_max_hold_ms_60s,
             snapshot.store_worst_site_60s.as_deref().unwrap_or("none"),
             snapshot.rpc_errors_60s,
             snapshot.rpc_deadline_breaches_60s,
+            snapshot.rpc_slow_successes_60s,
         );
     }
     Ok(())

@@ -34,6 +34,126 @@ fn endpoint_socket_comes_from_launch_metadata() {
 }
 
 #[test]
+fn old_instance_cleanup_preserves_replacement_metadata() {
+    let home = tempfile::tempdir().unwrap();
+    let _guard = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());
+    let metadata = |instance_token: &str| LaunchMetadata {
+        id: "reused-pty".into(),
+        socket: "/tmp/reused-pty.sock".into(),
+        supervisor_pid: 42,
+        instance_token: instance_token.into(),
+        child_pid: None,
+        agent: "agent".into(),
+        root: "/tmp".into(),
+        cwd: "/tmp".into(),
+        ephemeral: false,
+        command: vec!["codex".into()],
+    };
+    write_metadata(&metadata("old-token")).unwrap();
+    write_metadata(&metadata("new-token")).unwrap();
+
+    assert!(!remove_metadata_if_instance("reused-pty", "old-token").unwrap());
+    assert_eq!(
+        read_metadata("reused-pty").map(|metadata| metadata.instance_token),
+        Some("new-token".into())
+    );
+}
+
+#[test]
+fn tracked_termination_refuses_replacement_supervisor_pid() {
+    let home = tempfile::tempdir().unwrap();
+    let _guard = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());
+    let metadata = LaunchMetadata {
+        id: "reused-pty".into(),
+        socket: "/tmp/reused-pty.sock".into(),
+        supervisor_pid: 84,
+        instance_token: "replacement-token".into(),
+        child_pid: None,
+        agent: "agent".into(),
+        root: "/tmp".into(),
+        cwd: "/tmp".into(),
+        ephemeral: false,
+        command: vec!["codex".into()],
+    };
+    write_metadata(&metadata).unwrap();
+
+    assert!(!terminate_owned_supervisor_instance("reused-pty", 42).unwrap());
+    let retained = read_metadata("reused-pty").unwrap();
+    assert_eq!(retained.supervisor_pid, metadata.supervisor_pid);
+    assert_eq!(retained.instance_token, metadata.instance_token);
+}
+
+#[test]
+fn metadata_readers_never_observe_child_pid_replacement_gap() {
+    let home = tempfile::tempdir().unwrap();
+    let _guard = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());
+    let metadata = LaunchMetadata {
+        id: "atomic-pty".into(),
+        socket: "/tmp/atomic-pty.sock".into(),
+        supervisor_pid: 42,
+        instance_token: "atomic-token".into(),
+        child_pid: None,
+        agent: "agent".into(),
+        root: "/tmp".into(),
+        cwd: "/tmp".into(),
+        ephemeral: false,
+        command: vec!["codex".into()],
+    };
+    write_metadata(&metadata).unwrap();
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for child_pid in 1..=500 {
+                record_child_pid("atomic-pty", "atomic-token", Some(child_pid)).unwrap();
+            }
+        });
+        for _ in 0..2_000 {
+            assert!(read_metadata("atomic-pty").is_some());
+        }
+    });
+}
+
+#[test]
+fn cleanup_racing_replacement_preserves_replacement_identity_and_socket() {
+    let home = tempfile::tempdir().unwrap();
+    let _guard = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());
+    let socket = home.path().join("reused.sock");
+    let metadata = |instance_token: &str| LaunchMetadata {
+        id: "racing-pty".into(),
+        socket: socket.to_string_lossy().to_string(),
+        supervisor_pid: 42,
+        instance_token: instance_token.into(),
+        child_pid: None,
+        agent: "agent".into(),
+        root: "/tmp".into(),
+        cwd: "/tmp".into(),
+        ephemeral: false,
+        command: vec!["codex".into()],
+    };
+
+    for _ in 0..100 {
+        std::fs::write(&socket, b"socket").unwrap();
+        write_metadata(&metadata("old-token")).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                let _ = remove_metadata_if_instance("racing-pty", "old-token").unwrap();
+            });
+            barrier.wait();
+            write_metadata(&metadata("new-token")).unwrap();
+        });
+
+        assert_eq!(
+            read_metadata("racing-pty").map(|metadata| metadata.instance_token),
+            Some("new-token".into())
+        );
+        assert!(!remove_socket_if_instance("racing-pty", "old-token", &socket).unwrap());
+        assert!(socket.exists());
+    }
+}
+
+#[test]
 fn read_metadata_rejects_mismatched_embedded_id() {
     let home = tempfile::tempdir().unwrap();
     let _guard = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());

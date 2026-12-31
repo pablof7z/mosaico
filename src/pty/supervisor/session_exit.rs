@@ -10,6 +10,9 @@ const EXIT_WATCH_FLUSH_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub(super) struct SessionExitGuard {
     pty_id: String,
+    instance_token: String,
+    supervisor_pid: u32,
+    socket: std::path::PathBuf,
     clients: Clients,
     watchers: Arc<Watchers>,
     command: Vec<String>,
@@ -23,17 +26,20 @@ pub(super) struct SessionExitGuard {
 
 impl SessionExitGuard {
     pub(super) fn new(
-        pty_id: String,
+        args: &super::SupervisorArgs,
+        supervisor_pid: u32,
         clients: Clients,
         watchers: Arc<Watchers>,
-        command: Vec<String>,
         backlog: Arc<Mutex<VecDeque<u8>>>,
     ) -> Self {
         Self {
-            pty_id,
+            pty_id: args.id.clone(),
+            instance_token: args.instance_token.clone(),
+            supervisor_pid,
+            socket: args.socket.clone(),
             clients,
             watchers,
-            command,
+            command: args.command.clone(),
             backlog,
             child_success: None,
             child_exit_code: None,
@@ -80,6 +86,8 @@ impl SessionExitGuard {
         });
         let report = crate::pty::SupervisorExitReport {
             pty_id: self.pty_id.clone(),
+            instance_token: self.instance_token.clone(),
+            supervisor_pid: self.supervisor_pid,
             child_success: self.child_success,
             child_exit_code: self.child_exit_code,
             command: self.command.clone(),
@@ -89,6 +97,16 @@ impl SessionExitGuard {
         };
         if let Err(error) = crate::pty::persist_exit_report(&report) {
             eprintln!("[mosaico pty supervisor] could not persist exit report: {error:#}");
+        }
+        if let Err(error) = super::super::meta::remove_socket_if_instance(
+            &self.pty_id,
+            &self.instance_token,
+            &self.socket,
+        ) {
+            eprintln!(
+                "[mosaico pty supervisor] could not remove socket {}: {error:#}",
+                self.socket.display()
+            );
         }
         self.watchers
             .publish_exit_and_flush(&report, EXIT_WATCH_FLUSH_TIMEOUT);
@@ -114,6 +132,8 @@ mod tests {
     fn exit_notification_carries_child_and_presentation_facts() {
         let params = notification_params(&crate::pty::SupervisorExitReport {
             pty_id: "pty-1".into(),
+            instance_token: "instance-1".into(),
+            supervisor_pid: 123,
             child_success: Some(false),
             child_exit_code: Some(17),
             command: vec!["codex".into(), "--bad".into()],
@@ -126,6 +146,8 @@ mod tests {
             recorded_at: 10,
         });
         assert_eq!(params["pty_id"], "pty-1");
+        assert_eq!(params["instance_token"], "instance-1");
+        assert_eq!(params["supervisor_pid"], 123);
         assert_eq!(params["child_success"], false);
         assert_eq!(params["child_exit_code"], 17);
         assert_eq!(params["command"], serde_json::json!(["codex", "--bad"]));

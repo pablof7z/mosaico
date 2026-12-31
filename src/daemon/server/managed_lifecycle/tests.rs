@@ -124,8 +124,25 @@ async fn replay_finalizes_reserved_idle_stop_once() {
             .unwrap()
     });
     let exited_at = stopping.stopped_at + 1;
+    crate::pty::write_metadata(&crate::pty::LaunchMetadata {
+        id: pty_id.into(),
+        socket: crate::pty::session_socket(pty_id)
+            .to_string_lossy()
+            .to_string(),
+        supervisor_pid: 42,
+        instance_token: "replay-instance".into(),
+        child_pid: None,
+        agent: "codex".into(),
+        root: "room".into(),
+        cwd: home.path().to_string_lossy().to_string(),
+        ephemeral: false,
+        command: vec!["codex".into()],
+    })
+    .unwrap();
     crate::pty::persist_exit_report(&crate::pty::SupervisorExitReport {
         pty_id: pty_id.into(),
+        instance_token: "replay-instance".into(),
+        supervisor_pid: 42,
         child_success: None,
         child_exit_code: None,
         command: Vec::new(),
@@ -150,9 +167,9 @@ async fn replay_finalizes_reserved_idle_stop_once() {
     assert_eq!(stopped.stopped_at, exited_at);
     assert!(crate::pty::read_exit_reports().is_empty());
 
-    assert!(!supervisor_exited(
+    assert!(!supervisor_exited_session(
         &state,
-        pty_id,
+        &stopped,
         None,
         crate::pty::PresentationSnapshot::default(),
         exited_at + 1,

@@ -85,10 +85,10 @@ pub(super) async fn terminate_explicit(
         crate::session_host::transport::hosted_endpoint_for(store, session, state.rpc_registry())
     })? {
         HostedEndpoint::Resolved {
-            transport,
+            transport: _,
             endpoint,
         } if endpoint.kind == TransportKind::Pty => {
-            terminate_explicit_pty(&transport, &endpoint, session).await?;
+            terminate_explicit_pty(&endpoint, session).await?;
             clear_runtime_locator(state, session, endpoint.kind.locator_kind())?;
             Ok(format!("endpoint={}", endpoint.endpoint_id))
         }
@@ -167,19 +167,17 @@ pub(super) fn record_control_unavailable(
 }
 
 async fn terminate_explicit_pty(
-    transport: &crate::session_host::transport::TransportImpl,
     endpoint: &crate::session_host::transport::EndpointRef,
     session: &Session,
 ) -> Result<()> {
-    if transport.is_live(endpoint)
-        && transport.kill(endpoint).await.is_ok()
-        && wait_for_process_exit(|| !transport.is_live(endpoint))
-            .await
-            .is_ok()
-    {
-        return Ok(());
-    }
-    match crate::pty::terminate_explicit_owned_supervisor(&endpoint.endpoint_id)? {
+    let terminated = match session.child_pid.and_then(|pid| u32::try_from(pid).ok()) {
+        Some(supervisor_pid) => crate::pty::terminate_explicit_owned_supervisor_instance(
+            &endpoint.endpoint_id,
+            supervisor_pid,
+        )?,
+        None => false,
+    };
+    match terminated {
         true => Ok(()),
         false if tracked_process_alive(session) => anyhow::bail!(
             "PTY endpoint {:?} is unreachable and has no exact owned-supervisor metadata",

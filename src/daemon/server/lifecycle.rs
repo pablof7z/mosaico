@@ -1,4 +1,5 @@
 use super::*;
+use crate::daemon::telemetry_types::RpcOutcome;
 use crate::reconcile::StatusReconciler;
 pub(super) mod backend_identity;
 mod host_profile_bootstrap;
@@ -416,18 +417,9 @@ async fn execute_observed_rpc<W: AsyncWriteExt + Unpin>(
             (RpcOutcome::CallerDisconnected, Some(format!("{io_err:#}")))
         }
         Err(io_err) => (RpcOutcome::Error, Some(format!("{io_err:#}"))),
-        Ok(_) if deadline_ms == Some(0) => (
-            RpcOutcome::DeadlineExceeded,
-            Some("request deadline already expired".to_string()),
-        ),
-        Ok(Some(msg)) => (RpcOutcome::Error, Some(msg.clone())),
-        Ok(None) if deadline_ms.is_some_and(|d| elapsed_ms > d) => (
-            RpcOutcome::DeadlineExceeded,
-            Some(format!(
-                "elapsed {elapsed_ms}ms exceeded deadline {deadline_ms:?}ms"
-            )),
-        ),
-        Ok(None) => (RpcOutcome::Ok, None),
+        Ok(application_error) => {
+            classify_completed_rpc(application_error.as_deref(), deadline_ms, elapsed_ms)
+        }
     };
 
     state.telemetry.record_rpc(RpcRecord {
@@ -444,6 +436,34 @@ async fn execute_observed_rpc<W: AsyncWriteExt + Unpin>(
     });
 
     exec_result.map(|_| ())
+}
+
+fn classify_completed_rpc(
+    application_error: Option<&str>,
+    deadline_ms: Option<u64>,
+    elapsed_ms: u64,
+) -> (RpcOutcome, Option<String>) {
+    if deadline_ms == Some(0) {
+        return (
+            RpcOutcome::DeadlineExceeded,
+            Some("request deadline already expired".to_string()),
+        );
+    }
+    if deadline_ms.is_some_and(|deadline| elapsed_ms > deadline) {
+        let semantic = application_error
+            .map(|error| format!("; application error: {error}"))
+            .unwrap_or_default();
+        return (
+            RpcOutcome::DeadlineExceeded,
+            Some(format!(
+                "elapsed {elapsed_ms}ms exceeded deadline {deadline_ms:?}ms{semantic}"
+            )),
+        );
+    }
+    match application_error {
+        Some(error) => (RpcOutcome::Error, Some(error.to_string())),
+        None => (RpcOutcome::Ok, None),
+    }
 }
 
 fn is_caller_disconnect(err: &anyhow::Error) -> bool {
@@ -474,6 +494,20 @@ fn is_transient_accept_error(err: &std::io::Error) -> bool {
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    #[test]
+    fn semantic_error_after_deadline_is_latency_degradation() {
+        let (outcome, error) = classify_completed_rpc(Some("identity mismatch"), Some(100), 101);
+        assert_eq!(outcome, RpcOutcome::DeadlineExceeded);
+        assert!(error.is_some_and(|error| error.contains("identity mismatch")));
+    }
+
+    #[test]
+    fn fast_semantic_error_remains_application_error() {
+        let (outcome, error) = classify_completed_rpc(Some("identity mismatch"), Some(100), 22);
+        assert_eq!(outcome, RpcOutcome::Error);
+        assert_eq!(error.as_deref(), Some("identity mismatch"));
+    }
 
     #[test]
     fn transient_accept_errors_include_fd_exhaustion_and_exclude_fatal_errors() {

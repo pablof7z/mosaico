@@ -212,10 +212,11 @@ fn sigchld_wakes_idle_supervisor_on_child_exit_without_polling() {
 
     handle.join().unwrap().unwrap();
     assert!(
-        crate::pty::read_exit_report("sigchld-test").is_some(),
+        crate::pty::read_exit_report("sigchld-test", "test-token").is_some(),
         ".exit.json must still be persisted for daemon-downtime replay"
     );
-    crate::pty::remove_exit_report("sigchld-test");
+    let report = crate::pty::read_exit_report("sigchld-test", "test-token").unwrap();
+    crate::pty::remove_exit_report(&report);
 }
 
 #[test]

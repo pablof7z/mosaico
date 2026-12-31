@@ -30,6 +30,7 @@ pub(in crate::daemon::server) async fn spawn_session(
     let now = now_secs();
     let now_inst = Instant::now();
     let signing_keys = params.keys.clone();
+    let process_probe_pid = process_probe_pid(state, &pubkey, runtime_generation, params.watch_pid);
     let aref = params.identity.agent_ref();
     let profile = Profile::agent(
         aref.clone(),
@@ -66,7 +67,7 @@ pub(in crate::daemon::server) async fn spawn_session(
             MonitoredSession {
                 runtime_generation,
                 signing_keys: signing_keys.clone(),
-                watch_pid: params.watch_pid,
+                watch_pid: process_probe_pid,
                 presence_lease_interval: params.presence_lease_interval,
                 process_probe_interval: params.process_probe_interval,
                 next_lease_at: now_inst + params.presence_lease_interval,
@@ -222,6 +223,23 @@ fn drive_status_close(
         },
         |r| r.close(pubkey, runtime_generation, end_now),
     );
+}
+
+fn process_probe_pid(
+    state: &Arc<DaemonState>,
+    pubkey: &str,
+    runtime_generation: u64,
+    candidate: Option<i32>,
+) -> Option<i32> {
+    let pty_owned = state
+        .with_store(|store| store.locators_for_pubkey(pubkey))
+        .unwrap_or_default()
+        .into_iter()
+        .any(|locator| {
+            locator.locator_kind == crate::state::LOCATOR_PTY
+                && locator.runtime_generation == runtime_generation
+        });
+    (!pty_owned).then_some(candidate).flatten()
 }
 
 fn ensure_session_monitor(state: &Arc<DaemonState>) {

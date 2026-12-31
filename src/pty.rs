@@ -23,7 +23,7 @@ pub use meta::{
     endpoint_socket, read_all_metadata, read_metadata, resolve_socket, session_dir, session_socket,
     write_metadata, LaunchMetadata,
 };
-pub(crate) use meta::{owned_supervisor_state, OwnedSupervisorState};
+pub(crate) use meta::{owned_supervisor_state, remove_metadata_if_instance, OwnedSupervisorState};
 pub(crate) use presentation::{
     kill_if_headless_at, presentation_observation, ConditionalKillOutcome, PresentationSnapshot,
     PresentationUnavailable, SupervisorWatchEvent,
@@ -37,4 +37,13 @@ pub use supervisor::{run_supervisor, SupervisorArgs};
 /// authority after it has classified the caller's intent.
 pub(crate) fn terminate_explicit_owned_supervisor(endpoint_id: &str) -> anyhow::Result<bool> {
     meta::terminate_owned_supervisor(endpoint_id)
+}
+
+/// Destructive executor for a tracked runtime generation. Refuse to act when
+/// endpoint reuse has replaced the supervisor process bound to that generation.
+pub(crate) fn terminate_explicit_owned_supervisor_instance(
+    endpoint_id: &str,
+    expected_supervisor_pid: u32,
+) -> anyhow::Result<bool> {
+    meta::terminate_owned_supervisor_instance(endpoint_id, expected_supervisor_pid)
 }

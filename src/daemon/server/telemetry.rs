@@ -21,6 +21,7 @@ const FLIGHT_RECORDER_CAP: usize = 256;
 const WINDOW_MS: u64 = 60_000;
 const SLOW_LOCK_WAIT_MS: u64 = 200;
 const SLOW_LOCK_HOLD_MS: u64 = 500;
+const SLOW_RPC_MS: u64 = 500;
 const STORE_CONVOY_WAIT_COUNT: u64 = 3;
 const RPC_DEGRADATION_BREACH_COUNT: u64 = 3;
 const INCIDENT_COOLDOWN: Duration = Duration::from_secs(600);
@@ -130,23 +131,29 @@ impl TelemetryInner {
         let mut errors = 0u64;
         let mut deadline_breaches = 0u64;
         let mut caller_disconnects = 0u64;
+        let mut slow_successes = 0u64;
         for rec in self.records.iter().rev() {
             if rec.ts_ms < cutoff {
                 break;
             }
             match rec.outcome {
+                RpcOutcome::Ok if rpc_is_slow(rec) => slow_successes += 1,
                 RpcOutcome::Ok => {}
                 RpcOutcome::Error => errors += 1,
                 RpcOutcome::DeadlineExceeded => deadline_breaches += 1,
                 RpcOutcome::CallerDisconnected => caller_disconnects += 1,
             }
         }
-        let total_breaches = errors + deadline_breaches + caller_disconnects;
+        // Application-level rejections are RPC errors, but they are not daemon
+        // degradation. Transport/deadline failures and repeated slow completion
+        // of immediate RPCs are degradation. Intentional wait RPCs are excluded.
+        let degradation_breaches = deadline_breaches + caller_disconnects + slow_successes;
         RpcWindowStats {
             errors,
             deadline_breaches,
-            total_breaches,
-            degraded: total_breaches >= RPC_DEGRADATION_BREACH_COUNT,
+            slow_successes,
+            degradation_breaches,
+            degraded: degradation_breaches >= RPC_DEGRADATION_BREACH_COUNT,
         }
     }
 }
@@ -162,7 +169,8 @@ struct StoreWindowStats {
 struct RpcWindowStats {
     errors: u64,
     deadline_breaches: u64,
-    total_breaches: u64,
+    slow_successes: u64,
+    degradation_breaches: u64,
     degraded: bool,
 }
 
@@ -218,7 +226,7 @@ impl TelemetryState {
     }
 
     pub(in crate::daemon::server) fn record_rpc(&self, rec: RpcRecord) {
-        let slow = rec.elapsed_ms >= 500 || rec.store_wait_ms >= SLOW_LOCK_WAIT_MS;
+        let slow = rpc_is_slow(&rec) || rec.store_wait_ms >= SLOW_LOCK_WAIT_MS;
         let is_healthy_ok = rec.outcome == RpcOutcome::Ok && !slow;
         if is_healthy_ok {
             tracing::debug!(
@@ -313,6 +321,7 @@ impl TelemetryState {
             store_worst_site_60s: store_stats.worst_site,
             rpc_errors_60s: rpc_stats.errors,
             rpc_deadline_breaches_60s: rpc_stats.deadline_breaches,
+            rpc_slow_successes_60s: rpc_stats.slow_successes,
         }
     }
 
@@ -385,12 +394,15 @@ impl TelemetryState {
             ts_ms: now_ms,
             fingerprint: "daemon:rpc-degradation".to_string(),
             summary: format!(
-                "Daemon RPC degradation: {} failures/deadline breaches in 60s (errors={} deadline_breaches={})",
-                rpc_stats.total_breaches, rpc_stats.errors, rpc_stats.deadline_breaches
+                "Daemon RPC degradation: {} latency/transport breaches in 60s (application_errors={} deadline_breaches={} slow_successes={})",
+                rpc_stats.degradation_breaches,
+                rpc_stats.errors,
+                rpc_stats.deadline_breaches,
+                rpc_stats.slow_successes
             ),
             payload: IncidentPayload::RpcDegradation {
                 caller,
-                breach_count_60s: rpc_stats.total_breaches,
+                breach_count_60s: rpc_stats.degradation_breaches,
                 recent_records,
                 health,
             },
@@ -429,6 +441,14 @@ impl StoreLockObserver for TelemetryState {
             self.enqueue_incident(report);
         }
     }
+}
+
+fn rpc_is_slow(record: &RpcRecord) -> bool {
+    record.elapsed_ms >= SLOW_RPC_MS
+        && !matches!(
+            record.method.as_str(),
+            "session_delivery_wait" | "channel_wait"
+        )
 }
 
 fn recent_slice(records: &VecDeque<RpcRecord>, limit: usize) -> Vec<RpcRecord> {
@@ -489,6 +509,70 @@ mod tests {
         assert_eq!(
             telemetry.build_health_snapshot(&inner, now_ms).readiness,
             ReadinessState::Degraded
+        );
+    }
+
+    #[test]
+    fn application_errors_do_not_degrade_daemon_readiness() {
+        let telemetry = TelemetryState::for_tests();
+        let now_ms = now_millis();
+        let mut inner = telemetry.inner.lock().unwrap();
+        for _ in 0..4 {
+            inner
+                .records
+                .push_back(rpc_record(now_ms, RpcOutcome::Error));
+        }
+
+        let rpc_inc = telemetry.evaluate_rpc_incident(&mut inner, now_ms, CallerKind::Hook);
+        assert!(rpc_inc.is_none());
+        let health = telemetry.build_health_snapshot(&inner, now_ms);
+        assert_eq!(health.rpc_errors_60s, 4);
+        assert_eq!(health.readiness, ReadinessState::Ready);
+    }
+
+    #[test]
+    fn repeated_slow_successful_rpcs_degrade_readiness() {
+        let telemetry = TelemetryState::for_tests();
+        let now_ms = now_millis();
+        let mut inner = telemetry.inner.lock().unwrap();
+        for _ in 0..3 {
+            let mut record = rpc_record(now_ms, RpcOutcome::Ok);
+            record.elapsed_ms = SLOW_RPC_MS;
+            inner.records.push_back(record);
+        }
+
+        let rpc_inc = telemetry.evaluate_rpc_incident(&mut inner, now_ms, CallerKind::Hook);
+        assert!(matches!(
+            rpc_inc.as_ref().map(|r| &r.payload),
+            Some(IncidentPayload::RpcDegradation {
+                breach_count_60s: 3,
+                ..
+            })
+        ));
+        assert_eq!(
+            telemetry.build_health_snapshot(&inner, now_ms).readiness,
+            ReadinessState::Degraded
+        );
+    }
+
+    #[test]
+    fn successful_wait_rpcs_do_not_count_as_latency_degradation() {
+        let telemetry = TelemetryState::for_tests();
+        let now_ms = now_millis();
+        let mut inner = telemetry.inner.lock().unwrap();
+        for _ in 0..3 {
+            let mut record = rpc_record(now_ms, RpcOutcome::Ok);
+            record.method = "session_delivery_wait".into();
+            record.elapsed_ms = 60_000;
+            inner.records.push_back(record);
+        }
+
+        assert!(telemetry
+            .evaluate_rpc_incident(&mut inner, now_ms, CallerKind::Pi)
+            .is_none());
+        assert_eq!(
+            telemetry.build_health_snapshot(&inner, now_ms).readiness,
+            ReadinessState::Ready
         );
     }
 

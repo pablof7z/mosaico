@@ -1,4 +1,4 @@
-use super::{pid_alive, revive_decision, session_still_live, DaemonState};
+use super::{pid_alive, process_probe_pid, revive_decision, session_still_live, DaemonState};
 use crate::reconcile::{PresenceSnapshot, PublishReason, StatusEffect, StatusReconciler};
 use crate::session_state::SessionState;
 use crate::state::{AdmittedRuntimeFacts, RegisterSession, StopReason, Store};
@@ -73,6 +73,47 @@ async fn missing_hosted_locators_never_fall_back_to_a_live_pid() {
             .unwrap();
         assert!(!session_still_live(&state, &session));
     }
+}
+
+#[tokio::test]
+async fn pty_sessions_are_excluded_from_periodic_pid_probes() {
+    let state = DaemonState::new_for_test().await;
+    let pubkey = "pk-pty-probe";
+    let generation = state
+        .with_store(|store| {
+            let generation = store.reserve_session_with_facts(
+                &RegisterSession {
+                    pubkey: pubkey.into(),
+                    observed_harness: "codex".into(),
+                    agent_slug: "codex".into(),
+                    launch_channel_h: "root".into(),
+                    work_root: "root".into(),
+                    child_pid: Some(1234),
+                    now: 1,
+                },
+                &AdmittedRuntimeFacts {
+                    observed_harness: "codex".into(),
+                    claimed_harness: String::new(),
+                    preset: String::new(),
+                    transport: "pty".into(),
+                    endpoint_provenance: "launch".into(),
+                },
+            )?;
+            store.put_session_locator(
+                "codex",
+                crate::state::LOCATOR_PTY,
+                "pty-probe",
+                pubkey,
+                1,
+            )?;
+            Ok::<_, anyhow::Error>(generation)
+        })
+        .unwrap();
+
+    assert_eq!(
+        process_probe_pid(&state, pubkey, generation, Some(1234)),
+        None
+    );
 }
 
 #[test]

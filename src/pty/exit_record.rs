@@ -4,6 +4,8 @@ use anyhow::{Context, Result};
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct SupervisorExitReport {
     pub(crate) pty_id: String,
+    pub(crate) instance_token: String,
+    pub(crate) supervisor_pid: u32,
     pub(crate) child_success: Option<bool>,
     pub(crate) child_exit_code: Option<u32>,
     #[serde(default)]
@@ -17,10 +19,11 @@ pub(crate) struct SupervisorExitReport {
 pub(crate) fn persist(report: &SupervisorExitReport) -> Result<()> {
     let directory = super::session_dir();
     std::fs::create_dir_all(&directory)?;
-    let destination = path(&report.pty_id);
+    let destination = path(&report.pty_id, &report.instance_token);
     let temporary = directory.join(format!(
-        ".{}.exit-{}.tmp",
+        ".{}.{}.exit-{}.tmp",
         report.pty_id,
+        report.instance_token,
         std::process::id()
     ));
     let file = std::fs::File::create(&temporary)
@@ -31,17 +34,17 @@ pub(crate) fn persist(report: &SupervisorExitReport) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn remove(pty_id: &str) {
-    let _ = std::fs::remove_file(path(pty_id));
+pub(crate) fn remove(report: &SupervisorExitReport) {
+    let _ = std::fs::remove_file(path(&report.pty_id, &report.instance_token));
 }
 
-pub(crate) fn read_one(pty_id: &str) -> Option<SupervisorExitReport> {
-    if pty_id.is_empty() || pty_id.contains('/') || pty_id.contains('\\') {
+pub(crate) fn read_one(pty_id: &str, instance_token: &str) -> Option<SupervisorExitReport> {
+    if !valid_component(pty_id) || !valid_component(instance_token) {
         return None;
     }
-    let bytes = std::fs::read(path(pty_id)).ok()?;
+    let bytes = std::fs::read(path(pty_id, instance_token)).ok()?;
     let report = serde_json::from_slice::<SupervisorExitReport>(&bytes).ok()?;
-    (report.pty_id == pty_id).then_some(report)
+    (report.pty_id == pty_id && report.instance_token == instance_token).then_some(report)
 }
 
 pub(crate) fn read_all() -> Vec<SupervisorExitReport> {
@@ -58,6 +61,44 @@ pub(crate) fn read_all() -> Vec<SupervisorExitReport> {
         .collect()
 }
 
-fn path(pty_id: &str) -> std::path::PathBuf {
-    super::session_dir().join(format!("{pty_id}.exit.json"))
+fn path(pty_id: &str, instance_token: &str) -> std::path::PathBuf {
+    super::session_dir().join(format!("{pty_id}.{instance_token}.exit.json"))
+}
+
+fn valid_component(value: &str) -> bool {
+    !value.is_empty() && !value.contains('/') && !value.contains('\\')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(pty_id: &str, instance_token: &str) -> SupervisorExitReport {
+        SupervisorExitReport {
+            pty_id: pty_id.into(),
+            instance_token: instance_token.into(),
+            supervisor_pid: 42,
+            child_success: Some(true),
+            child_exit_code: Some(0),
+            command: Vec::new(),
+            diagnostic_tail: String::new(),
+            presentation: PresentationSnapshot::default(),
+            recorded_at: 1,
+        }
+    }
+
+    #[test]
+    fn old_exit_cleanup_preserves_replacement_exit_report() {
+        let home = tempfile::tempdir().unwrap();
+        let _guard = crate::test_env::EnvGuard::set("MOSAICO_HOME", home.path());
+        let old = report("reused-pty", "old-token");
+        let replacement = report("reused-pty", "new-token");
+        persist(&old).unwrap();
+        persist(&replacement).unwrap();
+
+        remove(&old);
+
+        assert!(read_one("reused-pty", "old-token").is_none());
+        assert_eq!(read_one("reused-pty", "new-token"), Some(replacement));
+    }
 }

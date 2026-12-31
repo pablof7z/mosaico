@@ -55,10 +55,10 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
     let clients = clients::new(watchers.clone());
     let backlog = Arc::new(Mutex::new(VecDeque::with_capacity(BACKLOG_LIMIT)));
     let mut session_exit_guard = session_exit::SessionExitGuard::new(
-        args.id.clone(),
+        &args,
+        std::process::id(),
         clients.clone(),
         watchers.clone(),
-        args.command.clone(),
         backlog.clone(),
     );
 
@@ -103,7 +103,6 @@ pub fn run_supervisor(args: SupervisorArgs) -> Result<()> {
         &mut session_exit_guard,
     )?;
 
-    cleanup_supervisor_files(&args.socket, &args.id);
     Ok(())
 }
 
@@ -444,20 +443,6 @@ fn dispatch_client_command(
             eprintln!("[mosaico pty supervisor] client error: {e:#}");
             None
         }
-    }
-}
-
-fn cleanup_supervisor_files(socket: &std::path::Path, pty_id: &str) {
-    if let Err(err) = std::fs::remove_file(socket) {
-        if err.kind() != ErrorKind::NotFound {
-            eprintln!(
-                "[mosaico pty supervisor] could not remove socket {}: {err}",
-                socket.display()
-            );
-        }
-    }
-    if let Err(err) = super::meta::remove_metadata(pty_id) {
-        eprintln!("[mosaico pty supervisor] could not remove metadata for {pty_id}: {err:#}");
     }
 }
 

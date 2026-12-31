@@ -12,9 +12,9 @@ use std::time::Duration;
 
 /// The compiled-in protocol version, bumped when client and daemon RPC
 /// contracts must agree.
-// Request envelopes now carry required `CallContext` (`caller`, optional
-// `trace_id` and `deadline_ms`) and the daemon exposes the lock-free `health` RPC.
-pub(crate) const PROTOCOL_VERSION_BASE: u32 = 74;
+// Health snapshots distinguish application errors, deadline breaches, and
+// slow successful immediate RPCs.
+pub(crate) const PROTOCOL_VERSION_BASE: u32 = 75;
 
 /// Effective protocol version. A client refuses to talk to a daemon whose
 /// protocol differs (older daemon → ask it to exit & respawn; newer daemon →

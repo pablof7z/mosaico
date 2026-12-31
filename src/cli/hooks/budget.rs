@@ -88,10 +88,10 @@ impl HookBudget {
 
         match outcome {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(err)) => {
-                self.record_breach(method, &err);
-                Err(err)
-            }
+            // An application-level rejection is not a deadline breach. The
+            // daemon records the RPC error; this client incident is reserved
+            // for an exhausted hook budget or an actual timeout below.
+            Ok(Err(err)) => Err(err),
             Err(_) => {
                 let err = anyhow::anyhow!(
                     "hook timed out after {}ms waiting for daemon `{method}`",

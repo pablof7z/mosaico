@@ -45,9 +45,9 @@ pub(super) fn spawn(state: Arc<DaemonState>) {
         // Slow standing repairs must delay the next tick, never trigger a burst.
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut repair_backoff = standing::RepairBackoff::default();
+        replay_supervisor_exits(&state).await;
         loop {
             tick.tick().await;
-            replay_supervisor_exits(&state).await;
             standing::reconcile_running(&state, &mut repair_backoff).await;
             eviction::reconcile_stopping(&state).await;
             sleep::passivate_armed_sessions(&state).await;
@@ -59,28 +59,34 @@ pub(super) fn spawn(state: Arc<DaemonState>) {
 
 pub(super) async fn replay_supervisor_exits(state: &Arc<DaemonState>) {
     for report in crate::pty::read_exit_reports() {
-        match session_for_pty(state, &report.pty_id) {
+        let session = match session_for_exit_report(state, &report) {
             Ok(None) if now_secs().saturating_sub(report.recorded_at) < 300 => continue,
             Ok(None) => {
-                crate::pty::remove_exit_report(&report.pty_id);
+                crate::pty::remove_exit_report(&report);
+                let _ =
+                    crate::pty::remove_metadata_if_instance(&report.pty_id, &report.instance_token);
                 continue;
             }
             Err(error) => {
                 tracing::warn!(pty_id = %report.pty_id, %error, "exit report lookup failed");
                 continue;
             }
-            Ok(Some(_)) => {}
-        }
-        match supervisor_exited(
+            Ok(Some(session)) => session,
+        };
+        match supervisor_exited_session(
             state,
-            &report.pty_id,
+            &session,
             report.child_success,
             report.presentation,
             report.recorded_at,
         )
         .await
         {
-            Ok(_) => crate::pty::remove_exit_report(&report.pty_id),
+            Ok(_) => {
+                crate::pty::remove_exit_report(&report);
+                let _ =
+                    crate::pty::remove_metadata_if_instance(&report.pty_id, &report.instance_token);
+            }
             Err(error) => tracing::warn!(
                 pty_id = %report.pty_id,
                 %error,
@@ -90,16 +96,13 @@ pub(super) async fn replay_supervisor_exits(state: &Arc<DaemonState>) {
     }
 }
 
-pub(super) async fn supervisor_exited(
+async fn supervisor_exited_session(
     state: &Arc<DaemonState>,
-    pty_id: &str,
+    session: &Session,
     child_success: Option<bool>,
     presentation: crate::pty::PresentationSnapshot,
     exited_at: u64,
 ) -> Result<bool> {
-    let Some(session) = session_for_pty(state, pty_id)? else {
-        return Ok(false);
-    };
     if session.runtime_state == RuntimeState::Stopping
         && matches!(
             session.stop_reason,
@@ -153,7 +156,7 @@ pub(super) async fn supervisor_exited(
         (Some(false), _) | (None, _) => StopReason::Crash,
         (Some(true), false) => StopReason::HeadlessExit,
     };
-    let stopped = stop_generation(state, &session, reason, exited_at).await?;
+    let stopped = stop_generation(state, session, reason, exited_at).await?;
     state.with_store(|store| {
         store.clear_runtime_locator_if_generation(
             &session.pubkey,
@@ -211,6 +214,41 @@ async fn stop_generation_locked(
 
 fn session_for_pty(state: &Arc<DaemonState>, pty_id: &str) -> Result<Option<Session>> {
     state.with_store(|store| store.session_for_runtime_locator(crate::state::LOCATOR_PTY, pty_id))
+}
+
+fn session_for_exit_report(
+    state: &Arc<DaemonState>,
+    report: &crate::pty::SupervisorExitReport,
+) -> Result<Option<Session>> {
+    let Some(metadata) = crate::pty::read_metadata(&report.pty_id) else {
+        tracing::warn!(
+            pty_id = %report.pty_id,
+            "ignoring PTY exit report without durable supervisor identity"
+        );
+        return Ok(None);
+    };
+    if metadata.instance_token != report.instance_token
+        || metadata.supervisor_pid != report.supervisor_pid
+    {
+        tracing::warn!(
+            pty_id = %report.pty_id,
+            "ignoring PTY exit report from a different supervisor instance"
+        );
+        return Ok(None);
+    }
+    let Some(session) = session_for_pty(state, &report.pty_id)? else {
+        return Ok(None);
+    };
+    if session.child_pid != i32::try_from(report.supervisor_pid).ok() {
+        tracing::warn!(
+            pty_id = %report.pty_id,
+            report_supervisor_pid = report.supervisor_pid,
+            session_supervisor_pid = ?session.child_pid,
+            "ignoring PTY exit report from a different supervisor process"
+        );
+        return Ok(None);
+    }
+    Ok(Some(session))
 }
 
 fn emit_stopped(state: &Arc<DaemonState>, session: &Session, at: u64) {

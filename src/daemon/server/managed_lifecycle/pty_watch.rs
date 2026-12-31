@@ -1,10 +1,10 @@
 //! Persistent async `WATCH` stream consumer for live PTY supervisors, with
-//! pre-upgrade legacy fallback and zero-polling socket-unlink detection.
+//! zero-polling socket-unlink detection.
 
 use super::*;
 use crate::pty::{OwnedSupervisorState, SupervisorExitReport, SupervisorWatchEvent};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -12,12 +12,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::Notify;
 
-const LEGACY_POLL_INTERVAL: Duration = Duration::from_secs(5);
-const UNAVAILABLE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
-const WATCH_RECONNECT_DELAY: Duration = Duration::from_millis(250);
+const WATCH_INITIAL_FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 const SOCKET_UNLINK_EXIT_GRACE: Duration = Duration::from_millis(50);
 
-type WatchedSockets = Arc<Mutex<HashMap<u64, (PathBuf, Arc<Notify>)>>>;
+type WatchedSockets = Arc<Mutex<HashMap<u64, (PathBuf, PathBuf, Arc<Notify>)>>>;
 
 struct ActiveWatcher {
     id: u64,
@@ -26,48 +24,67 @@ struct ActiveWatcher {
 
 struct SocketDirWatcher {
     watcher: Option<RecommendedWatcher>,
-    watched_dirs: HashSet<PathBuf>,
+    watched_dirs: HashMap<PathBuf, usize>,
     entries: WatchedSockets,
+}
+
+fn canonical_socket_path(socket_path: &std::path::Path) -> PathBuf {
+    match (socket_path.parent(), socket_path.file_name()) {
+        (Some(parent), Some(name)) => {
+            let canonical_parent =
+                std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+            canonical_parent.join(name)
+        }
+        _ => socket_path.to_path_buf(),
+    }
 }
 
 impl SocketDirWatcher {
     fn new() -> Self {
         Self {
             watcher: None,
-            watched_dirs: HashSet::new(),
+            watched_dirs: HashMap::new(),
             entries: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    fn register(&mut self, id: u64, socket_path: PathBuf) -> SocketWatchGuard {
+    fn register(&mut self, id: u64, socket_path: PathBuf, notify_if_missing: bool) -> Arc<Notify> {
         let notify = Arc::new(Notify::new());
+        let match_path = canonical_socket_path(&socket_path);
         self.entries
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .insert(id, (socket_path.clone(), notify.clone()));
+            .insert(id, (socket_path.clone(), match_path, notify.clone()));
         if let Some(parent) = socket_path.parent().map(PathBuf::from) {
             self.ensure_dir_watched(parent);
         }
-        SocketWatchGuard {
-            id,
-            notify,
-            entries: self.entries.clone(),
+        // Close the watch-registration race: an unlink between insertion and
+        // watcher installation is represented by a retained notification.
+        if notify_if_missing && !socket_path.exists() {
+            notify.notify_one();
         }
+        notify
     }
 
     fn ensure_dir_watched(&mut self, parent: PathBuf) {
-        if self.watched_dirs.contains(&parent) || !parent.is_dir() {
+        if let Some(count) = self.watched_dirs.get_mut(&parent) {
+            *count += 1;
+            return;
+        }
+        if !parent.is_dir() {
             return;
         }
         if self.watcher.is_none() {
             let entries = self.entries.clone();
             match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-                if result.is_ok() {
+                if let Ok(event) = result {
                     let targets: Vec<Arc<Notify>> = {
                         let map = entries.lock().unwrap_or_else(|poison| poison.into_inner());
                         map.values()
-                            .filter(|(path, _)| !path.exists())
-                            .map(|(_, notify)| notify.clone())
+                            .filter(|(_, match_path, _)| {
+                                event.paths.iter().any(|changed| changed == match_path)
+                            })
+                            .map(|(_, _, notify)| notify.clone())
                             .collect()
                     };
                     for target in targets {
@@ -84,16 +101,39 @@ impl SocketDirWatcher {
         }
         if let Some(watcher) = self.watcher.as_mut() {
             if watcher.watch(&parent, RecursiveMode::NonRecursive).is_ok() {
-                self.watched_dirs.insert(parent);
+                self.watched_dirs.insert(parent, 1);
             }
         }
+    }
+
+    fn unregister(&mut self, id: u64) {
+        let path = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&id)
+            .map(|(path, _, _)| path);
+        let Some(parent) = path.and_then(|path| path.parent().map(PathBuf::from)) else {
+            return;
+        };
+        let Some(count) = self.watched_dirs.get_mut(&parent) else {
+            return;
+        };
+        if *count > 1 {
+            *count -= 1;
+            return;
+        }
+        if let Some(watcher) = self.watcher.as_mut() {
+            let _ = watcher.unwatch(&parent);
+        }
+        self.watched_dirs.remove(&parent);
     }
 }
 
 struct SocketWatchGuard {
     id: u64,
     notify: Arc<Notify>,
-    entries: WatchedSockets,
+    registry: Arc<Mutex<SocketDirWatcher>>,
 }
 
 impl SocketWatchGuard {
@@ -104,17 +144,17 @@ impl SocketWatchGuard {
 
 impl Drop for SocketWatchGuard {
     fn drop(&mut self) {
-        self.entries
+        self.registry
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .remove(&self.id);
+            .unregister(self.id);
     }
 }
 
 pub(in crate::daemon::server) struct PtyWatchRegistry {
     next_id: AtomicU64,
     watchers: Mutex<HashMap<(String, u64), ActiveWatcher>>,
-    socket_dir: Mutex<SocketDirWatcher>,
+    socket_dir: Arc<Mutex<SocketDirWatcher>>,
 }
 
 impl PtyWatchRegistry {
@@ -122,7 +162,7 @@ impl PtyWatchRegistry {
         Self {
             next_id: AtomicU64::new(1),
             watchers: Mutex::new(HashMap::new()),
-            socket_dir: Mutex::new(SocketDirWatcher::new()),
+            socket_dir: Arc::new(Mutex::new(SocketDirWatcher::new())),
         }
     }
 
@@ -136,11 +176,22 @@ impl PtyWatchRegistry {
         }
     }
 
-    fn register_socket(&self, id: u64, socket_path: PathBuf) -> SocketWatchGuard {
-        self.socket_dir
+    fn register_socket(
+        &self,
+        id: u64,
+        socket_path: PathBuf,
+        notify_if_missing: bool,
+    ) -> SocketWatchGuard {
+        let notify = self
+            .socket_dir
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .register(id, socket_path)
+            .register(id, socket_path, notify_if_missing);
+        SocketWatchGuard {
+            id,
+            notify,
+            registry: self.socket_dir.clone(),
+        }
     }
 
     fn finish(&self, pubkey: &str, generation: u64, id: u64) {
@@ -182,23 +233,16 @@ pub(in crate::daemon::server) fn watch_pty(
     runtime_generation: u64,
     pty_id: String,
 ) {
-    watch_pty_with_intervals(
-        state,
-        pubkey,
-        runtime_generation,
-        pty_id,
-        LEGACY_POLL_INTERVAL,
-        UNAVAILABLE_RETRY_INTERVAL,
-    );
+    let expected_instance = ExpectedSupervisorInstance::from_metadata(&pty_id);
+    watch_pty_with_instance(state, pubkey, runtime_generation, pty_id, expected_instance);
 }
 
-fn watch_pty_with_intervals(
+fn watch_pty_with_instance(
     state: &Arc<DaemonState>,
     pubkey: String,
     runtime_generation: u64,
     pty_id: String,
-    legacy_poll_interval: Duration,
-    unavailable_retry_interval: Duration,
+    expected_instance: Option<ExpectedSupervisorInstance>,
 ) {
     let key = (pubkey.clone(), runtime_generation);
     let mut watchers = state
@@ -231,9 +275,8 @@ fn watch_pty_with_intervals(
             pubkey,
             runtime_generation,
             pty_id,
+            expected_instance,
             watch_id,
-            legacy_poll_interval,
-            unavailable_retry_interval,
         )
         .await;
     });
@@ -246,9 +289,32 @@ fn watch_pty_with_intervals(
     );
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ExpectedSupervisorInstance {
+    pty_id: String,
+    instance_token: String,
+    supervisor_pid: u32,
+}
+
+impl ExpectedSupervisorInstance {
+    fn from_metadata(pty_id: &str) -> Option<Self> {
+        let metadata = crate::pty::read_metadata(pty_id)?;
+        Some(Self {
+            pty_id: pty_id.to_string(),
+            instance_token: metadata.instance_token,
+            supervisor_pid: metadata.supervisor_pid,
+        })
+    }
+
+    fn matches(&self, report: &SupervisorExitReport) -> bool {
+        self.pty_id == report.pty_id
+            && self.instance_token == report.instance_token
+            && self.supervisor_pid == report.supervisor_pid
+    }
+}
+
 enum WatchStep {
     WatchStream,
-    LegacyPoll,
     UnavailableBackoff,
     Done,
 }
@@ -258,9 +324,8 @@ async fn run_watch_machine(
     pubkey: String,
     runtime_generation: u64,
     pty_id: String,
+    expected_instance: Option<ExpectedSupervisorInstance>,
     watch_id: u64,
-    legacy_poll_interval: Duration,
-    unavailable_retry_interval: Duration,
 ) {
     let mut step = WatchStep::WatchStream;
     loop {
@@ -269,15 +334,13 @@ async fn run_watch_machine(
         }
         step = match step {
             WatchStep::WatchStream => {
-                step_watch_stream(&state, &pubkey, runtime_generation, &pty_id, watch_id).await
-            }
-            WatchStep::LegacyPoll => {
-                step_legacy_poll(
+                step_watch_stream(
                     &state,
                     &pubkey,
                     runtime_generation,
                     &pty_id,
-                    legacy_poll_interval,
+                    expected_instance.as_ref(),
+                    watch_id,
                 )
                 .await
             }
@@ -287,7 +350,8 @@ async fn run_watch_machine(
                     &pubkey,
                     runtime_generation,
                     &pty_id,
-                    unavailable_retry_interval,
+                    expected_instance.as_ref(),
+                    watch_id,
                 )
                 .await
             }
@@ -301,6 +365,7 @@ async fn step_watch_stream(
     pubkey: &str,
     runtime_generation: u64,
     pty_id: &str,
+    expected_instance: Option<&ExpectedSupervisorInstance>,
     watch_id: u64,
 ) -> WatchStep {
     let socket_path = crate::pty::resolve_socket(pty_id);
@@ -312,6 +377,7 @@ async fn step_watch_stream(
                 pubkey,
                 runtime_generation,
                 pty_id,
+                expected_instance,
                 error.to_string(),
             )
             .await;
@@ -323,20 +389,23 @@ async fn step_watch_stream(
             pubkey,
             runtime_generation,
             pty_id,
-            false,
+            expected_instance,
             Some(error.to_string()),
         )
         .await;
     }
 
-    let socket_guard = state
-        .runtime
-        .pty_watchers
-        .register_socket(watch_id, socket_path.clone());
+    let socket_guard =
+        state
+            .runtime
+            .pty_watchers
+            .register_socket(watch_id, socket_path.clone(), true);
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     let mut received_any_frame = false;
     let mut control_marked_unavailable = false;
+    let initial_frame_timeout = tokio::time::sleep(WATCH_INITIAL_FRAME_TIMEOUT);
+    tokio::pin!(initial_frame_timeout);
 
     loop {
         tokio::select! {
@@ -357,8 +426,18 @@ async fn step_watch_stream(
                                 }
                             }
                             Ok(SupervisorWatchEvent::Exit { report }) => {
-                                apply_exit_report(state, report).await;
-                                return WatchStep::Done;
+                                received_any_frame = true;
+                                if apply_exit_report(
+                                    state,
+                                    pubkey,
+                                    runtime_generation,
+                                    expected_instance,
+                                    report,
+                                )
+                                .await
+                                {
+                                    return WatchStep::Done;
+                                }
                             }
                             Err(error) => {
                                 tracing::warn!(pubkey, pty_id, %error, "invalid PTY WATCH frame");
@@ -371,6 +450,25 @@ async fn step_watch_stream(
                         break;
                     }
                 }
+            }
+            _ = &mut initial_frame_timeout, if !received_any_frame => {
+                record_unavailable(
+                    state,
+                    pubkey,
+                    runtime_generation,
+                    pty_id,
+                    "PTY supervisor did not send an initial WATCH frame before the deadline",
+                );
+                drop(socket_guard);
+                return classify_unreachable(
+                    state,
+                    pubkey,
+                    runtime_generation,
+                    pty_id,
+                    expected_instance,
+                    "PTY WATCH initial-frame deadline exceeded".to_string(),
+                )
+                .await;
             }
             _ = socket_guard.notified(), if !control_marked_unavailable => {
                 // Allow a brief window for an ordinary Exit frame on the open
@@ -389,8 +487,18 @@ async fn step_watch_stream(
                                     }
                                 }
                                 SupervisorWatchEvent::Exit { report } => {
-                                    apply_exit_report(state, report).await;
-                                    return WatchStep::Done;
+                                    received_any_frame = true;
+                                    if apply_exit_report(
+                                        state,
+                                        pubkey,
+                                        runtime_generation,
+                                        expected_instance,
+                                        report,
+                                    )
+                                    .await
+                                    {
+                                        return WatchStep::Done;
+                                    }
                                 }
                             }
                         }
@@ -415,13 +523,33 @@ async fn step_watch_stream(
         }
     }
 
+    if !received_any_frame {
+        record_unavailable(
+            state,
+            pubkey,
+            runtime_generation,
+            pty_id,
+            "PTY supervisor closed WATCH before its initial frame",
+        );
+        drop(socket_guard);
+        return classify_unreachable(
+            state,
+            pubkey,
+            runtime_generation,
+            pty_id,
+            expected_instance,
+            "PTY control socket disappeared after WATCH was rejected".to_string(),
+        )
+        .await;
+    }
+
     drop(socket_guard);
     handle_watch_eof(
         state,
         pubkey,
         runtime_generation,
         pty_id,
-        received_any_frame,
+        expected_instance,
         None,
     )
     .await
@@ -432,7 +560,7 @@ async fn handle_watch_eof(
     pubkey: &str,
     runtime_generation: u64,
     pty_id: &str,
-    received_any_frame: bool,
+    expected_instance: Option<&ExpectedSupervisorInstance>,
     io_detail: Option<String>,
 ) -> WatchStep {
     let Some(session) = load_active_session(state, pubkey, runtime_generation) else {
@@ -443,48 +571,26 @@ async fn handle_watch_eof(
             if let Err(error) = presentation::apply(state, &session, snapshot) {
                 tracing::warn!(pubkey, pty_id, %error, "PTY presentation update after WATCH EOF failed");
             }
-            if !received_any_frame {
-                // Pre-upgrade supervisor rejected unknown `WATCH` with EOF but
-                // still answers `PRESENTATION`. Monitor it via `PRESENTATION`
-                // until it exits; never reap a live pre-restart session.
-                tracing::info!(
-                    pubkey,
-                    pty_id,
-                    "PTY supervisor does not support WATCH; falling back to PRESENTATION monitoring"
-                );
-                WatchStep::LegacyPoll
-            } else {
-                tokio::time::sleep(WATCH_RECONNECT_DELAY).await;
-                WatchStep::WatchStream
-            }
+            record_unavailable(
+                state,
+                pubkey,
+                runtime_generation,
+                pty_id,
+                "PTY supervisor closed WATCH while remaining reachable",
+            );
+            WatchStep::UnavailableBackoff
         }
         Err(probe_error) => {
             let detail = io_detail.unwrap_or_else(|| probe_error.to_string());
-            classify_unreachable(state, pubkey, runtime_generation, pty_id, detail).await
-        }
-    }
-}
-
-async fn step_legacy_poll(
-    state: &Arc<DaemonState>,
-    pubkey: &str,
-    runtime_generation: u64,
-    pty_id: &str,
-    interval: Duration,
-) -> WatchStep {
-    tokio::time::sleep(interval).await;
-    let Some(session) = load_active_session(state, pubkey, runtime_generation) else {
-        return WatchStep::Done;
-    };
-    match probe_presentation(pty_id).await {
-        Ok(snapshot) => {
-            if let Err(error) = presentation::apply(state, &session, snapshot) {
-                tracing::warn!(pubkey, pty_id, %error, "legacy PTY presentation poll update failed");
-            }
-            WatchStep::LegacyPoll
-        }
-        Err(error) => {
-            classify_unreachable(state, pubkey, runtime_generation, pty_id, error.to_string()).await
+            classify_unreachable(
+                state,
+                pubkey,
+                runtime_generation,
+                pty_id,
+                expected_instance,
+                detail,
+            )
+            .await
         }
     }
 }
@@ -494,14 +600,41 @@ async fn step_unavailable_backoff(
     pubkey: &str,
     runtime_generation: u64,
     pty_id: &str,
-    interval: Duration,
+    expected_instance: Option<&ExpectedSupervisorInstance>,
+    watch_id: u64,
 ) -> WatchStep {
-    tokio::time::sleep(interval).await;
+    if let Some(report) = read_bound_exit_report(pty_id, expected_instance) {
+        apply_exit_report(state, pubkey, runtime_generation, expected_instance, report).await;
+        return WatchStep::Done;
+    }
     let Some(session) = load_active_session(state, pubkey, runtime_generation) else {
         return WatchStep::Done;
     };
-    if let Some(report) = crate::pty::read_exit_report(pty_id) {
-        apply_exit_report(state, report).await;
+
+    let socket_guard = state.runtime.pty_watchers.register_socket(
+        watch_id,
+        crate::pty::resolve_socket(pty_id),
+        false,
+    );
+    let process_pid = expected_instance
+        .and_then(|instance| i32::try_from(instance.supervisor_pid).ok())
+        .or(session.child_pid)
+        .filter(|pid| *pid > 0);
+    if let Some(pid) = process_pid {
+        tokio::select! {
+            _ = socket_guard.notified() => {}
+            _ = wait_for_process_exit_or_pending(pid) => {}
+        }
+    } else {
+        socket_guard.notified().await;
+    }
+    drop(socket_guard);
+
+    let Some(session) = load_active_session(state, pubkey, runtime_generation) else {
+        return WatchStep::Done;
+    };
+    if let Some(report) = read_bound_exit_report(pty_id, expected_instance) {
+        apply_exit_report(state, pubkey, runtime_generation, expected_instance, report).await;
         return WatchStep::Done;
     }
     match probe_presentation(pty_id).await {
@@ -510,8 +643,23 @@ async fn step_unavailable_backoff(
             WatchStep::WatchStream
         }
         Err(error) => {
-            classify_unreachable(state, pubkey, runtime_generation, pty_id, error.to_string()).await
+            classify_unreachable(
+                state,
+                pubkey,
+                runtime_generation,
+                pty_id,
+                expected_instance,
+                error.to_string(),
+            )
+            .await
         }
+    }
+}
+
+async fn wait_for_process_exit_or_pending(pid: i32) {
+    if let Err(error) = crate::liveness::wait_for_pid_exit(pid).await {
+        tracing::warn!(pid, %error, "PTY process exit watch failed; retaining socket-only watch");
+        std::future::pending::<()>().await;
     }
 }
 
@@ -520,10 +668,11 @@ async fn classify_unreachable(
     pubkey: &str,
     runtime_generation: u64,
     pty_id: &str,
+    expected_instance: Option<&ExpectedSupervisorInstance>,
     detail: String,
 ) -> WatchStep {
-    if let Some(report) = crate::pty::read_exit_report(pty_id) {
-        apply_exit_report(state, report).await;
+    if let Some(report) = read_bound_exit_report(pty_id, expected_instance) {
+        apply_exit_report(state, pubkey, runtime_generation, expected_instance, report).await;
         return WatchStep::Done;
     }
     let Some(session) = load_active_session(state, pubkey, runtime_generation) else {
@@ -535,8 +684,9 @@ async fn classify_unreachable(
             WatchStep::UnavailableBackoff
         }
         Ok(OwnedSupervisorState::Gone) => {
-            if let Some(report) = crate::pty::read_exit_report(pty_id) {
-                apply_exit_report(state, report).await;
+            if let Some(report) = read_bound_exit_report(pty_id, expected_instance) {
+                apply_exit_report(state, pubkey, runtime_generation, expected_instance, report)
+                    .await;
             } else {
                 tracing::warn!(pubkey, pty_id, detail = %detail, "PTY supervisor is gone");
                 let _ =
@@ -545,15 +695,17 @@ async fn classify_unreachable(
             WatchStep::Done
         }
         Ok(OwnedSupervisorState::Missing) => {
-            if session
-                .child_pid
-                .is_some_and(super::super::engine_lifecycle::pid_alive)
+            if crate::pty::resolve_socket(pty_id).exists()
+                || session
+                    .child_pid
+                    .is_some_and(super::super::engine_lifecycle::pid_alive)
             {
                 record_unavailable(state, pubkey, runtime_generation, pty_id, &detail);
                 WatchStep::UnavailableBackoff
             } else {
-                if let Some(report) = crate::pty::read_exit_report(pty_id) {
-                    apply_exit_report(state, report).await;
+                if let Some(report) = read_bound_exit_report(pty_id, expected_instance) {
+                    apply_exit_report(state, pubkey, runtime_generation, expected_instance, report)
+                        .await;
                 } else {
                     tracing::warn!(pubkey, pty_id, detail = %detail, "PTY supervisor is gone");
                     let _ = super::stop_generation(state, &session, StopReason::Crash, now_secs())
@@ -593,7 +745,37 @@ fn record_unavailable(
     );
 }
 
-async fn apply_exit_report(state: &Arc<DaemonState>, report: SupervisorExitReport) {
+async fn apply_exit_report(
+    state: &Arc<DaemonState>,
+    pubkey: &str,
+    runtime_generation: u64,
+    expected_instance: Option<&ExpectedSupervisorInstance>,
+    report: SupervisorExitReport,
+) -> bool {
+    let Some(expected_instance) = expected_instance else {
+        tracing::warn!(
+            pty_id = %report.pty_id,
+            "ignored PTY exit report because the watcher has no bound supervisor identity"
+        );
+        return false;
+    };
+    if !expected_instance.matches(&report) {
+        tracing::warn!(
+            pty_id = %report.pty_id,
+            "ignored PTY exit report from a different bound supervisor instance"
+        );
+        return false;
+    }
+    let Some(session) = load_active_session(state, pubkey, runtime_generation) else {
+        return true;
+    };
+    if session.child_pid != i32::try_from(expected_instance.supervisor_pid).ok() {
+        tracing::warn!(
+            pty_id = %report.pty_id,
+            "ignored PTY exit report after the session supervisor identity changed"
+        );
+        return true;
+    }
     if report.child_success == Some(true) {
         tracing::info!(
             pty_id = %report.pty_id,
@@ -615,22 +797,35 @@ async fn apply_exit_report(state: &Arc<DaemonState>, report: SupervisorExitRepor
             "PTY child exited unsuccessfully"
         );
     }
-    match super::supervisor_exited(
+    match super::supervisor_exited_session(
         state,
-        &report.pty_id,
+        &session,
         report.child_success,
         report.presentation,
         report.recorded_at,
     )
     .await
     {
-        Ok(_) => crate::pty::remove_exit_report(&report.pty_id),
+        Ok(_) => {
+            crate::pty::remove_exit_report(&report);
+            let _ = crate::pty::remove_metadata_if_instance(&report.pty_id, &report.instance_token);
+        }
         Err(error) => tracing::warn!(
             pty_id = %report.pty_id,
             %error,
             "failed to apply PTY exit report; leaving exit record for replay"
         ),
     }
+    true
+}
+
+fn read_bound_exit_report(
+    pty_id: &str,
+    expected_instance: Option<&ExpectedSupervisorInstance>,
+) -> Option<SupervisorExitReport> {
+    let expected_instance = expected_instance?;
+    crate::pty::read_exit_report(pty_id, &expected_instance.instance_token)
+        .filter(|report| expected_instance.matches(report))
 }
 
 fn load_active_session(

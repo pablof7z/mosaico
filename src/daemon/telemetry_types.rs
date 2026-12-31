@@ -55,6 +55,7 @@ pub struct HealthSnapshot {
     pub store_worst_site_60s: Option<String>,
     pub rpc_errors_60s: u64,
     pub rpc_deadline_breaches_60s: u64,
+    pub rpc_slow_successes_60s: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
