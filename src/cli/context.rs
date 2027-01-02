@@ -230,4 +230,50 @@ mod tests {
         assert_eq!(json["pty_session"], "pty-live");
         assert!(json.get("session").is_none());
     }
+
+    #[test]
+    fn invocation_context_is_accepted_by_channel_send_rpcs_and_preserved_by_caller_params() {
+        let ctx = InvocationContext::from_env_and_anchor(
+            |key| match key {
+                "MOSAICO_PUBKEY" => Some("ambient-pubkey".into()),
+                "MOSAICO_PTY_SESSION" => Some("pty-live".into()),
+                "MOSAICO_AGENT" => Some("worker".into()),
+                _ => None,
+            },
+            || None,
+            Some("/work/mosaico".into()),
+        );
+        let identity = ctx.to_rpc_json();
+
+        let send = merge_rpc_params(
+            identity.clone(),
+            serde_json::json!({
+                "channel": "#cauce",
+                "message": "hello",
+                "tags": ["tide-075-agy"],
+            }),
+        );
+        let reply = merge_rpc_params(
+            identity.clone(),
+            serde_json::json!({
+                "id": "abc123",
+                "message": "hello",
+            }),
+        );
+        let answer = merge_rpc_params(
+            identity.clone(),
+            serde_json::json!({
+                "id": "abc123",
+                "answers": [],
+            }),
+        );
+
+        crate::daemon::server::validate_send(&send).unwrap();
+        crate::daemon::server::validate_reply(&reply).unwrap();
+        crate::daemon::server::validate_answer(&answer).unwrap();
+        assert_eq!(
+            crate::daemon::server::channel_send_caller_params(&send),
+            identity
+        );
+    }
 }

@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 const CALLER_FIELDS: &[&str] = &[
     "session",
     "pubkey",
+    "env_pubkey",
     "pty_session",
     "harness_session",
     "watch_pid",
@@ -23,19 +24,19 @@ const SEND_FIELDS: &[&str] = &[
 const REPLY_FIELDS: &[&str] = &["id", "message", "attachments"];
 const ANSWER_FIELDS: &[&str] = &["id", "answers", "content"];
 
-pub(super) fn validate_send(params: &Value) -> Result<()> {
+pub(crate) fn validate_send(params: &Value) -> Result<()> {
     validate(params, "channel_send", SEND_FIELDS)
 }
 
-pub(super) fn validate_reply(params: &Value) -> Result<()> {
+pub(crate) fn validate_reply(params: &Value) -> Result<()> {
     validate(params, "channel_reply", REPLY_FIELDS)
 }
 
-pub(super) fn validate_answer(params: &Value) -> Result<()> {
+pub(crate) fn validate_answer(params: &Value) -> Result<()> {
     validate(params, "channel_answer", ANSWER_FIELDS)
 }
 
-pub(in crate::daemon::server) fn caller_params(params: &Value) -> Value {
+pub(crate) fn caller_params(params: &Value) -> Value {
     let mut caller = Map::new();
     if let Some(source) = params.as_object() {
         for field in CALLER_FIELDS {
@@ -68,6 +69,7 @@ mod tests {
         let caller = serde_json::json!({
             "session": "session",
             "pubkey": "pubkey",
+            "env_pubkey": "env-pubkey",
             "pty_session": "pty",
             "harness_session": "native",
             "watch_pid": 42,
@@ -89,9 +91,16 @@ mod tests {
             .unwrap()
             .clone(),
         );
-        let mut reply = caller;
+        let mut reply = caller.clone();
         reply.as_object_mut().unwrap().extend(
             serde_json::json!({"id": "abc123", "message": "hello", "attachments": []})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let mut answer = caller;
+        answer.as_object_mut().unwrap().extend(
+            serde_json::json!({"id": "abc123", "answers": [], "content": "ok"})
                 .as_object()
                 .unwrap()
                 .clone(),
@@ -99,15 +108,20 @@ mod tests {
 
         validate_send(&send).unwrap();
         validate_reply(&reply).unwrap();
+        validate_answer(&answer).unwrap();
     }
 
     #[test]
     fn caller_projection_drops_operation_fields() {
         let projected = caller_params(&serde_json::json!({
             "session": "session",
+            "env_pubkey": "env-pubkey",
             "message": "chat",
             "unexpected": true,
         }));
-        assert_eq!(projected, serde_json::json!({"session": "session"}));
+        assert_eq!(
+            projected,
+            serde_json::json!({"session": "session", "env_pubkey": "env-pubkey"})
+        );
     }
 }

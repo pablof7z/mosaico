@@ -17,6 +17,10 @@ mod session;
 mod tests;
 pub(in crate::daemon::server) use answer::rpc_channel_answer;
 pub(in crate::daemon::server) use params::caller_params;
+#[cfg(test)]
+pub(crate) use params::{
+    caller_params as channel_send_caller_params, validate_answer, validate_reply, validate_send,
+};
 pub(in crate::daemon::server) use react::rpc_channel_react;
 pub(in crate::daemon::server) use recipient::resolve_recipient;
 use recipient::TaggedRecipient;

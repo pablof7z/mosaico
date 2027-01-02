@@ -19,6 +19,8 @@ struct InviteParams {
     #[serde(default)]
     session: Option<String>,
     #[serde(default)]
+    env_pubkey: Option<String>,
+    #[serde(default)]
     harness_session: Option<String>,
     #[serde(default)]
     harness: Option<String>,
@@ -79,6 +81,7 @@ async fn maybe_post_add_message(
 
 fn resolve_target_channel(state: &Arc<DaemonState>, p: &InviteParams) -> Result<String> {
     let anchor = CallerAnchor {
+        env_pubkey: p.env_pubkey.as_deref(),
         pty_session: p.pty_session.as_deref(),
         harness_session: p.harness_session.as_deref(),
         watch_pid: p.watch_pid,

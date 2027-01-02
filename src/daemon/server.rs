@@ -229,6 +229,10 @@ use channel_resolve::{
     absolute, resolve_channel_path, root_channel, rpc_channel_resolve, ChannelResolution,
 };
 use channel_send::rpc_channel_send;
+#[cfg(test)]
+pub(crate) use channel_send::{
+    channel_send_caller_params, validate_answer, validate_reply, validate_send,
+};
 use channels_rpc::{
     ensure_session_room, rpc_channel_archive, rpc_channel_create, rpc_channel_delete,
     rpc_channel_edit, rpc_channel_list,
